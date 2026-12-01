@@ -2,7 +2,8 @@
 // webget_modem_harness: the WebGet modem's ModemText.h, driven from stdin one command a line:
 //   petscii            prints HostToPETSCII of 0..127, one decimal value a line
 //   case HEX           prints CaseKept of the key HEX, as a decimal value
-//   size N             prints 1 if PrgSizeFits takes a file of N bytes, else 0
+//   stored N HEX       prints 1 if TypedKeyStored takes the key HEX at offset N, else 0
+//   size N          prints 1 if PrgSizeFits takes a file of N bytes, else 0
 //   place LOAD LEN     prints 1 if PrgPlaceFits takes the load address and length (hex), else 0
 #include <cstdint>
 #include <cstdio>
@@ -28,6 +29,12 @@ int main()
          unsigned key;
          if (sscanf(line + 4, "%x", &key) != 1) return 2;
          printf("%u\n", (unsigned)(uint8_t)CaseKept(key));
+      }
+      else if (!strcmp(cmd, "stored"))
+      {
+         unsigned offset, key;
+         if (sscanf(line + 6, "%u %x", &offset, &key) != 2) return 2;
+         printf("%d\n", TypedKeyStored(offset, key));
       }
       else if (!strcmp(cmd, "size"))
       {

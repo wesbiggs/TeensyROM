@@ -665,6 +665,9 @@ void PollingHndlr_SwiftLink()
          else 
          {
             if (EchoOn) AddRawCharToRxQueue(SwiftTxBuf); //echo it at end of buffer
+#ifdef SwiftHostTxKey
+            SwiftHostTxKey(SwiftTxBuf); //the key this poll takes, before its case is lost; a copy taken before the poll can miss it
+#endif
             SwiftTxBufToLcaseASSCII();
          }
          //Printf_dbg_sw("%02x: %c\n", SwiftTxBuf);

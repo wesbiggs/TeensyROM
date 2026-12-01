@@ -111,6 +111,8 @@ ModemClient client;
 #define malloc(size) mbedtls_calloc(1, (size))
 #define free(ptr) mbedtls_free(ptr)
 #define RxQueueNumBlocks 4
+FLASHMEM static void KeepTypedKey(uint8_t key);
+#define SwiftHostTxKey(key) KeepTypedKey(key)
 #define SwiftHostATDecls ATRespCode AT_HostDial(char *); ATRespCode AT_HostBrowse(char *);
 #define SwiftHostATCommands "dt", &AT_HostDial, "browse", &AT_HostBrowse,
 #define SwiftHostATHelp \
@@ -460,7 +462,7 @@ FLASHMEM Result ModemClient::dial(Url &url, bool fetch)
 // ---- The dial strings ----------------------------------------------------------
 
 // The line as typed, case and all: the SwiftLink lower-cases what it keeps in
-// TxMsg, and a URL's path is case-sensitive. ModemPoll keeps this copy at the
+// TxMsg, and a URL's path is case-sensitive. KeepTypedKey keeps this copy at the
 // same offsets, so a pointer into TxMsg finds its own text here.
 static char TypedLine[TxMsgMaxSize];
 
@@ -530,19 +532,11 @@ FLASHMEM ATRespCode AT_HostBrowse(char *)
    return ATRC_ERROR;
 }
 
-// The SwiftLink's poll, after keeping the case of a key it is about to take
-// into TxMsg: the same conditions, the same offset, so TypedLine lines up.
-FLASHMEM static void ModemPoll()
+// Called by the SwiftLink's poll with each key it takes into TxMsg, before it
+// lower-cases it.
+FLASHMEM static void KeepTypedKey(uint8_t key)
 {
-   if ((SwiftRegStatus & SwiftStatusTxEmpty) == 0 && SwiftTxOutLen < SwiftTxOutSize &&
-       !(client.connected() && !BrowserMode) && TxMsgOffset < TxMsgMaxSize)
-   {
-      const uint8_t key = SwiftTxBuf;
-      uint8_t lower = key & 0x7f;
-      if (lower & 0x40) lower |= 0x20;
-      if (!(TxMsgOffset && (lower == 0x08 || lower == 0x14))) TypedLine[TxMsgOffset] = CaseKept(key);
-   }
-   PollingHndlr_SwiftLink();
+   if (TypedKeyStored(TxMsgOffset, key)) TypedLine[TxMsgOffset] = CaseKept(key);
 }
 
 // ---- Starting the C64 ------------------------------------------------------------
@@ -698,6 +692,6 @@ FLASHMEM static void ModemSession()
    {
       FollowVideoStd();
       if (BtnPressed) Exit(Done, 0);
-      ModemPoll();
+      PollingHndlr_SwiftLink();
    }
 }

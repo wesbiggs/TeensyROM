@@ -60,6 +60,20 @@ test('a typed key keeps its case where the SwiftLink lower-cases it, and only th
   }
 });
 
+test('the case-kept line stores a key where the SwiftLink stores it, and skips a backspace where it does', { skip }, () => {
+  const stock = (offset, key) => { let c = key & 0x7f; if (c & 0x40) c |= 0x20; return !(offset && (c === 0x08 || c === 0x14)); };
+  const lines = [];
+  for (const offset of [0, 1, 40]) for (let key = 0; key < 256; key++) lines.push(`stored ${offset} ${key.toString(16)}`);
+  const got = run(lines);
+  let i = 0;
+  for (const offset of [0, 1, 40]) for (let key = 0; key < 256; key++) {
+    assert.equal(got[i++], stock(offset, key) ? 1 : 0, `offset ${offset} key $${key.toString(16)}`);
+  }
+  assert.equal(got[256 + 0x14], 0);   // DEL
+  assert.equal(got[256 + 0x94], 0);   // INST, which the SwiftLink also takes as DEL
+  assert.equal(got[0x14], 1);         // nothing to delete at the start of a line
+});
+
 test('a .tls file is empty or a program DMA can place between the screen and I/O', { skip }, () => {
   const size = (n) => run([`size ${n}`])[0];
   const place = (load, len) => run([`place ${load.toString(16)} ${len.toString(16)}`])[0];

@@ -42,6 +42,15 @@ FLASHMEM static char CaseKept(uint8_t key)
    return key;
 }
 
+// Whether the SwiftLink stores `key` at `offset` in TxMsg, rather than taking
+// it as a backspace: IOH_Swiftlink.c's test, on the key it has lower-cased.
+inline bool TypedKeyStored(uint32_t offset, uint8_t key)
+{
+   key &= 0x7f;
+   if (key & 0x40) key |= 0x20;
+   return !(offset && (key == 0x08 || key == 0x14));
+}
+
 // What DMA may write: from the screen up to the I/O area, which DMA would
 // write instead of RAM. Below $0400 are the zero page, the stack and the
 // KERNAL's and BASIC's pages, which a running BASIC is using.
