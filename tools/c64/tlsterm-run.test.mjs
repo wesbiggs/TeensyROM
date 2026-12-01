@@ -107,7 +107,7 @@ class Term {
     this.ram[0xfffb] = this.L.nmi >> 8;
     this.ram[this.L.ascii] = 0;
     this.status = 0x10;   // carrier up
-    this.cmd = 0x09;      // as start leaves it: DTR, RTS up, receive interrupt on
+    this.cmd = 0x0b;      // as start leaves it: DTR, RTS up, receive interrupt off until rxon
     this.cpu.pc = S;
     this.cpu.s = 0xff;
     let next = 0, wait = 0, lowest = 0xff;
