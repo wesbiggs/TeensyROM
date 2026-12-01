@@ -87,7 +87,9 @@ export function flashResidentLibraryAround(dir) {
 // The extension image: relocated to its own slot, its ITCM footprint pinned and
 // its heap capped, with five ASSERTs that turn a host/module layout regression
 // into a link error instead of a hang on hardware.
-export function extensionLinkerScript(linkers, hostCodeKiB = DEFAULT_HOST_CODE_KIB) {
+// `flashLibraries` names further libraries whose code runs from flash, for a host that
+// links one too large for ITCM (--host-tls: FNET, which carries mbedTLS).
+export function extensionLinkerScript(linkers, hostCodeKiB = DEFAULT_HOST_CODE_KIB, { flashLibraries = [] } = {}) {
   assert(HOST_CODE_KIB.includes(hostCodeKiB), 'Host code budget must be 64 or 96 KiB');
   let ld = read(path.join(linkers, 'imxrt1062_t41.ld.orig'));
   ld = replaceOnce(ld, `ORIGIN = 0x${FLASH_BASE.toString(16)}, LENGTH = ${STOCK_MINIMAL_KB}K`,
@@ -95,10 +97,26 @@ export function extensionLinkerScript(linkers, hostCodeKiB = DEFAULT_HOST_CODE_K
   // .text.progmem precedes .text.itcm, so ld places these here before
   // .text.itcm's own *(.text*) can claim them.
   ld = replaceOnce(ld, '\t\t*(.progmem*)\n', '\t\t*(.progmem*)\n' +
-    Object.entries(FLASH_RESIDENT_LIBRARIES).map(([name, staying]) =>
-      `\t\t*${PATH_SEPARATOR}libraries${PATH_SEPARATOR}${name}${PATH_SEPARATOR}*(` +
-      (staying.length ? `EXCLUDE_FILE(${staying.map((file) => `*${PATH_SEPARATOR}${file}`).join(' ')}) ` : '') +
-      '.text*)\n').join(''));
+    // Each library gets a rule for its loose objects and one for the same objects inside
+    // an archive. arduino-cli links each library's objects through an objs.a of its own
+    // once the link command would grow too long, and ld matches an archive member only by
+    // the archive:member form, so without the second rule every library here would
+    // silently land in ITCM, SdioTeensy's exclusion included.
+    // A `flashLibraries` library moves its constants too: the core script puts .rodata in
+    // DTCM, and mbedTLS's tables alone would push the host's data into the module window.
+    [...Object.entries(FLASH_RESIDENT_LIBRARIES).map(([name, staying]) => [name, staying, '.text*']),
+     ...flashLibraries.map((name) => [name, [], '.text* .rodata*'])].map(([name, staying, sections]) => {
+      // arduino-cli passes object paths relative to the build directory when the
+      // absolute ones would make the link command too long (a deep checkout), so each
+      // rule also has a form that starts at `libraries`.
+      const exclude = (prefix) => staying.length
+        ? `EXCLUDE_FILE(${staying.map((file) => `${prefix}${file}`).join(' ')}) ` : '';
+      return [`*${PATH_SEPARATOR}`, ''].map((lead) => {
+        const dir = `${lead}libraries${PATH_SEPARATOR}${name}${PATH_SEPARATOR}*`;
+        return `\t\t${dir}(${exclude(`*${PATH_SEPARATOR}`)}${sections})\n` +
+          `\t\t${dir}:*(${exclude('*:')}${sections})\n`;
+      }).join('');
+    }).join(''));
   // Pin the host to six 32 KiB ITCM blocks, so the module window at 0x18000
   // cannot be pushed around by a change in host code size.
   ld = replaceOnce(ld, '_itcm_block_count = (SIZEOF(.text.itcm) + SIZEOF(.ARM.exidx) + 0x7FFF) >> 15;',
