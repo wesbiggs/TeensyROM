@@ -19,6 +19,10 @@ const CHROUT = 0xffd2;
 const SENTINEL = 0x0200;
 const ST_DCD = 0x40;     // high while no carrier
 const ST_RXFULL = 0x08;
+const ST_IRQ = 0x80;
+const CMD_RXOFF = 0x02;
+const CMD_RTS = 0x0c;
+const CMD_RTSON = 0x08;
 
 function assemble() {
   const out = fs.mkdtempSync(path.join(os.tmpdir(), 'tlsterm-test-'));
@@ -49,16 +53,27 @@ class Term {
     this.cpu = new Mos6502({
       read: (a) => {
         if (a === L.sw_data) { this.status &= ~ST_RXFULL; return this.data; }
-        if (a === L.sw_stat) return this.status;
+        if (a === L.sw_stat) { const v = this.status | (this.irq ? ST_IRQ : 0); this.irq = false; return v; }
         if (a === L.sw_cmd) return this.cmd;
         return this.ram[a];
       },
       write: (a, v) => {
-        if (a === L.sw_cmd) this.cmd = v;
+        if (a === L.sw_cmd) { this.cmd = v; if (this.status & ST_RXFULL) this.raise(); }
         else this.ram[a] = v;
       },
     });
     this.ram[L.ascii] = 1;
+    this.irq = false;
+    this.nmiPending = false;
+  }
+
+  // IOH_Swiftlink.c's rule: an NMI edge when a received byte waits, none is
+  // signaled yet, the receive interrupt is on and RTS is up.
+  raise() {
+    if (!this.irq && (this.cmd & (CMD_RXOFF | CMD_RTS)) === CMD_RTSON) {
+      this.irq = true;
+      this.nmiPending = true;
+    }
   }
 
   until(stop) {
@@ -78,6 +93,40 @@ class Term {
     this.cpu.s = 0xff;
     this.cpu.nmi();
     this.until(SENTINEL);
+  }
+
+  // `bytes` arriving as the emulated SwiftLink sends them while the main loop
+  // runs rxon, charin and show: the next only once the last was read, `period`
+  // instructions after the last came (Swift_RxQueue.c's ReadyToSendRx), and
+  // only while RTS is up. Returns the lowest the stack pointer went.
+  stream(bytes, period) {
+    const S = SENTINEL;
+    this.ram.set([0x20, this.L.rxon & 0xff, this.L.rxon >> 8, 0x20, this.L.charin & 0xff, this.L.charin >> 8,
+      0xb0, 0xf8, 0x20, this.L.show & 0xff, this.L.show >> 8, 0x4c, S & 0xff, S >> 8], S);   // jsr rxon; jsr charin; bcs S; jsr show; jmp S
+    this.ram[0xfffa] = this.L.nmi & 0xff;
+    this.ram[0xfffb] = this.L.nmi >> 8;
+    this.ram[this.L.ascii] = 0;
+    this.status = 0x10;   // carrier up
+    this.cmd = 0x09;      // as start leaves it: DTR, RTS up, receive interrupt on
+    this.cpu.pc = S;
+    this.cpu.s = 0xff;
+    let next = 0, wait = 0, lowest = 0xff;
+    for (let steps = 0; this.printed.length < bytes.length; steps++) {
+      if (steps > 500_000) throw new Error(`${this.printed.length} of ${bytes.length} shown after ${steps} steps`);
+      if (this.nmiPending) { this.nmiPending = false; this.cpu.nmi(); }
+      if (this.cpu.pc === CHROUT) this.printed.push(this.cpu.a);
+      this.cpu.step();
+      lowest = Math.min(lowest, this.cpu.s);
+      if (lowest < 0x80) throw new Error(`period ${period}: stack down to $${lowest.toString(16)} with ${this.printed.length} bytes shown`);
+      if (wait) wait--;
+      if (next < bytes.length && !wait && !(this.status & ST_RXFULL) && !this.irq && (this.cmd & CMD_RTS) === CMD_RTSON) {
+        this.data = bytes[next++];
+        this.status |= ST_RXFULL;
+        wait = period;
+        this.raise();
+      }
+    }
+    return lowest;
   }
 
   // The main loop's charin and show, for everything waiting.
@@ -110,4 +159,27 @@ test('bytes received with carrier up are translated even if carrier drops before
   t.receive(0x4e, false);  // NO CARRIER's "N"
   t.drain();
   assert.deepEqual(t.printed, [0x41, 0x4e]);
+});
+
+// Instructions between bytes, as SetBaud paces them: 985250*8/baud cycles, at
+// about three cycles an instruction.
+for (const [baud, period] of [[38400, 68], [115200, 23], [230400, 11]]) {
+  test(`at ${baud} every byte reaches the screen in order, and the NMI handler does not nest`, { skip }, () => {
+    const t = new Term(assemble());
+    const bytes = Array.from({ length: 1000 }, (_, i) => 0x20 + (i % 0x5f));
+    const lowest = t.stream(bytes, period);
+    assert.deepEqual(t.printed, bytes);
+    assert.ok(lowest >= 0xf0, `stack down to $${lowest.toString(16)}`);
+  });
+}
+
+test('at any spacing of bytes every byte reaches the screen, and the NMI handler does not nest', { skip }, () => {
+  const program = assemble();
+  for (let period = 1; period <= 80; period++) {
+    const t = new Term(program);
+    const bytes = Array.from({ length: 300 }, (_, i) => 0x20 + ((i * 7) % 0x5f));
+    const lowest = t.stream(bytes, period);
+    assert.deepEqual(t.printed, bytes, `period ${period}`);
+    assert.ok(lowest >= 0xf0, `period ${period}: stack down to $${lowest.toString(16)}`);
+  }
 });

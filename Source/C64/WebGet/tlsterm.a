@@ -105,11 +105,9 @@ start
    lda #<msghelp
    ldy #>msghelp
    jsr print
-   lda sw_cmd
-   and #!CMD_RXOFF & $FF
-   sta sw_cmd
 
 main
+   jsr rxon
    jsr charin
    bcs +
    jsr show
@@ -265,35 +263,51 @@ charin
    lda ring,x
    inc rhead
    dec rused
-   pha
-   lda rused
-   cmp #RING_GO
-   bcs +
-   lda sw_cmd             ; room again: RTS up
-   and #!CMD_RTS & $FF
-   ora #CMD_RTSON
-   sta sw_cmd
-+  pla
    clc
    rts
 
-; Tests receive-full rather than the IRQ bit: a status read in the main loop,
-; waiting to send, clears IRQ, and a byte left unread stops the modem for good.
+; The receive interrupt back on after the NMI handler, and RTS up once the ring
+; has room again. It changes the register only while the interrupt is off or
+; RTS is down, when the SwiftLink raises no NMI, so none lands between the
+; read and the write and has its own change undone.
+rxon
+   lda sw_cmd
+   tax
+   and #CMD_RXOFF | CMD_RTS
+   cmp #CMD_RTSON
+   beq ++                 ; on, with RTS up
+   txa
+   and #!CMD_RXOFF & $FF
+   ldy rused
+   cpy #RING_GO
+   bcs +
+   and #!CMD_RTS & $FF    ; room again: RTS up
+   ora #CMD_RTSON
++  sta sw_cmd
+++ rts
+
+; Takes every byte waiting, and any that come while it runs, and returns with
+; the receive interrupt still off: rxon, in the main loop, turns it back on.
+; Turned on here, before the RTI, a byte already waiting raised the next NMI
+; at once, and at 115200 and up each nested inside the one before until the
+; stack wrapped. Tests receive-full rather than the IRQ bit: a status read in
+; the main loop, waiting to send, clears IRQ, and a byte left unread stops the
+; modem for good.
 nmi
    pha
    txa
    pha
-   lda sw_stat
+   lda sw_cmd
+   ora #CMD_RXOFF
+   sta sw_cmd
+-  lda sw_stat
    tax
    and #ST_DCD
    eor #ST_DCD
    sta carrier            ; nonzero while carrier is up
    txa
    and #ST_RXFULL
-   beq ++                 ; RESTORE, not the SwiftLink
-   lda sw_cmd
-   ora #CMD_RXOFF
-   sta sw_cmd
+   beq +                  ; none left, or RESTORE rather than the SwiftLink
    ldx rtail
    lda carrier
    sta rcarrier,x
@@ -303,14 +317,12 @@ nmi
    inc rused
    lda rused
    cmp #RING_STOP
-   bcc +
+   bcc -
    lda sw_cmd             ; nearly full: RTS down, so the modem waits
    and #!CMD_RTS & $FF
    sta sw_cmd
-+  lda sw_cmd
-   and #!CMD_RXOFF & $FF
-   sta sw_cmd
-++ pla
+   jmp -
++  pla
    tax
    pla
    rti
