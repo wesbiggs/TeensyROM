@@ -108,7 +108,6 @@ FLASHMEM static bool UnzipInto(UnzipDrive *D, struct UnzipWork *W)
                    (unsigned long)(Sum.Bytes / 1024 + (Sum.Bytes % 1024 != 0)));
    if (UnzipWrite(W, &IO, D->Zip.size(), MaxName, &Sum, Error)) return true;
 
-   if (D->Out) D->Out.close();
    UnzipReport(Error);
    D->Path[D->RootLen] = 0;
    if (!UnzipRemoveTree(D->Fs, D->Path, sizeof D->Path))
@@ -120,8 +119,12 @@ FLASHMEM void DoUnzip(FS *sourceFS, const char *ZipPath)
 {
    UnzipDrive D;
    D.Fs = sourceFS;
-   // The item type says the name ends in ".zip"
-   D.RootLen = strrchr(ZipPath, '.') - ZipPath;
+   D.RootLen = UnzipFolderLen(ZipPath);
+   if (!D.RootLen)
+   {
+      SendMsgPrintfln(PSTR("Path too long to open"));
+      return;
+   }
    memcpy(D.Path, ZipPath, D.RootLen);
    D.Path[D.RootLen] = 0;
    const char *Folder = strrchr(D.Path, '/') + 1;
@@ -147,10 +150,12 @@ FLASHMEM void DoUnzip(FS *sourceFS, const char *ZipPath)
    D.Zip.close();
    if (!Done) return;
 
-   char FolderItem[MaxItemNameLength + 2];
-   snprintf(FolderItem, sizeof FolderItem, "/%s", Folder);
    SendMsgPrintfln(PSTR("Done"));
    LoadDirectory(sourceFS);
    for (uint16_t Idx = 0; Idx < NumDrvDirMenuItems; Idx++)
-      if (strcmp(DriveDirMenu[Idx].Name, FolderItem) == 0) SetCursorToItemNum(Idx);
+      if (DriveDirMenu[Idx].ItemType == rtDirectory && strcmp(DriveDirMenu[Idx].Name + 1, Folder) == 0)
+      {
+         SetCursorToItemNum(Idx);
+         break;
+      }
 }

@@ -189,6 +189,43 @@ test('the firmware unzips what zlib zips', { skip }, async (t) => {
     }
   });
 
+  await t.test('a damaged or unsupported directory is refused before anything is written', () => {
+    // Each patches one field of a good two-entry archive; e is the end record's offset, c the central directory's
+    const patched = (patch, entries = [{ name: 'a.prg', data: 'aaa' }, { name: 'b.prg', data: 'bbb' }]) => {
+      const zip = makeZip(entries);
+      const e = zip.length - 22;
+      patch(zip, e, zip.readUInt32LE(e + 16));
+      return zip;
+    };
+    const secondCentral = (zip, c) => c + 46 + zip.readUInt16LE(c + 28);
+    const cases = [
+      [(z, e) => z.writeUInt16LE(1, e + 4), /^check: Multi-part/],
+      [(z, e) => { z.writeUInt16LE(0xffff, e + 8); z.writeUInt16LE(0xffff, e + 10); }, /^check: ZIP64/],
+      [(z, e) => z.writeUInt32LE(e + 1, e + 16), /^check: Damaged zip directory/],
+      [(z, e) => { z.writeUInt16LE(3, e + 8); z.writeUInt16LE(3, e + 10); }, /^check: Damaged zip directory/],
+      [(z, e, c) => z.writeUInt16LE(0x8000, secondCentral(z, c) + 30), /^check: Damaged zip directory/],
+      [(z, e, c) => z.writeUInt32LE(0xffffffff, secondCentral(z, c) + 24), /^check: ZIP64/],
+      [(z, e, c) => z.writeUInt32LE(c, secondCentral(z, c) + 42), /^check: Damaged entry: b\.prg/],
+      [(z, e, c) => z.writeUInt32LE(1, secondCentral(z, c) + 42), /^check: Damaged entry: b\.prg/],
+      [(z, e, c) => z.writeUInt32LE(c, secondCentral(z, c) + 20), /^check: Damaged entry: b\.prg/],
+      [(z, e, c) => { z.writeUInt32LE(0x80000000, c + 24); z.writeUInt32LE(0x80000000, secondCentral(z, c) + 24); },
+        /^check: Too big/],
+    ];
+    for (const [patch, error] of cases) {
+      const r = unzip(patched(patch));
+      assert.equal(r.status, 1, String(error));
+      assert.match(r.stderr, error);
+      assert.deepEqual(listing(r.out), []);
+    }
+    const r = unzip(makeZip([{ name: 'x'.repeat(256), data: 'x' }]));
+    assert.match(r.stderr, /^check: Name too long/);
+  });
+
+  await t.test('an entry under a name a file already took is refused', () => {
+    const r = unzip(makeZip([{ name: 'a', data: 'file' }, { name: 'a/b.prg', data: 'x' }]));
+    assert.match(r.stderr, /^Can't make folder: a/);
+  });
+
   await t.test('a comment holding an end-record signature does not fool the search', () => {
     const fake = Buffer.alloc(30);
     fake.writeUInt32LE(0x06054b50, 4);
@@ -219,6 +256,16 @@ test('the firmware unzips what zlib zips', { skip }, async (t) => {
   await t.test('a second entry of the same name is refused', () => {
     const r = unzip(makeZip([{ name: 'a.prg', data: '1' }, { name: 'a.prg', data: '2' }]));
     assert.match(r.stderr, /^Can't create: a\.prg/);
+  });
+
+  await t.test('the folder is the path without its .zip, and a path cut short is refused', () => {
+    const folder = (p) => spawnSync(harness, ['--folder', p], { encoding: 'utf8' }).stdout.trim();
+    assert.equal(folder('/games/pack.zip'), String('/games/pack'.length));
+    assert.equal(folder('/games/PACK.ZIP'), String('/games/PACK'.length));
+    // What the menu's 358-byte path keeps of a long name in a long folder: no extension, maybe no dot at all
+    assert.equal(folder(`/${'d'.repeat(250)}/${'n'.repeat(106)}`), '0');
+    assert.equal(folder('/v1.2/long-name-cut-sho'), '0');
+    assert.equal(folder('/games/.zip'), '0');
   });
 
   await t.test('a full drive is reported as a failed write', () => {

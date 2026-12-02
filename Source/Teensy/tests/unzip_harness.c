@@ -3,6 +3,7 @@
 // firmware's Unzip.h. Prints "files=<n> folders=<n> bytes=<n>"; on a refusal prints it on stderr and exits 1,
 // with "check:" before it if the check pass refused and nothing was written. FAIL_WRITE_AFTER=<n> makes the
 // drive refuse a write once n bytes are written, as a full card does.
+// unzip_harness --folder PATH prints UnzipFolderLen(PATH).
 #define _POSIX_C_SOURCE 200809L
 #include <errno.h>
 #include <fcntl.h>
@@ -68,6 +69,11 @@ static struct UnzipWork Work;
 
 int main(int argc, char **argv)
 {
+   if (argc == 3 && strcmp(argv[1], "--folder") == 0)
+   {
+      printf("%u\n", (unsigned)UnzipFolderLen(argv[2]));
+      return 0;
+   }
    if (argc < 3)
    {
       fprintf(stderr, "usage: unzip_harness IN.zip OUTDIR [MAXNAME]\n");

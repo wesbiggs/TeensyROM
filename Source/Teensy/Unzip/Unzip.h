@@ -528,6 +528,18 @@ FLASHMEM static bool UnzipWrite(struct UnzipWork *W, const struct UnzipIO *IO, u
    return UnzipWalk(W, IO, ZipSize, MaxName, true, Sum, Error);
 }
 
+// The length of ZipPath without its ".zip", which is the folder it extracts into; 0 if it does not end in
+// ".zip" after a name. The menu's path to a file is cut short when the folder and the name together are too
+// long for it, and a cut path no longer ends in the extension its item type was read from.
+FLASHMEM static size_t UnzipFolderLen(const char *ZipPath)
+{
+   const size_t Len = strlen(ZipPath);
+   if (Len < 5 || ZipPath[Len - 5] == '/') return 0;
+   const char *Ext = ZipPath + Len - 4;
+   if (Ext[0] != '.' || (Ext[1] | 0x20) != 'z' || (Ext[2] | 0x20) != 'i' || (Ext[3] | 0x20) != 'p') return 0;
+   return Len - 4;
+}
+
 #ifdef ARDUINO
 // The firmware's side, in Unzip.ino. Declared here so the sketch's generated prototypes can name it.
 struct UnzipDrive
