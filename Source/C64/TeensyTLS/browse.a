@@ -2,7 +2,7 @@
 ;
 ; Browse: a text-only web browser for the TeensyTLS host's modem
 ; (Source/Teensy/TeensyTLS/TlsModem.h), a proof of its HTTPS fetch. Packaged as
-; browse.tls, which the host loads and RUNs with its SwiftLink at $DE00.
+; "TeensyTLS Web Browser.tls", which the host loads and RUNs with its SwiftLink at $DE00.
 ;
 ; It dials a page as "atdt <url>": everything the modem sends with carrier up
 ; (DCD, status bit 6, low) is the page, and the NO CARRIER that follows with

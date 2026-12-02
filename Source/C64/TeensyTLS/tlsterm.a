@@ -1,8 +1,8 @@
 ; SPDX-License-Identifier: MIT
 ;
 ; TlsTerm: a dumb SwiftLink terminal, the test program for the TeensyTLS host's
-; modem (Source/Teensy/TeensyTLS/TlsModem.h). Packaged as tlsterm.tls, which the
-; host loads and RUNs with its SwiftLink at $DE00.
+; modem (Source/Teensy/TeensyTLS/TlsModem.h). Packaged as
+; "TeensyTLS Terminal.tls", which the host loads and RUNs with its SwiftLink at $DE00.
 ;
 ; It offers the three speeds the host is tested at, 38400, 115200 and 230400,
 ; the last two through the Turbo232 enhanced-speed register at $DE07, as
