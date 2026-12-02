@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// A .zip selected on SD or USB is extracted into a new folder of the same name beside it.
+// A .zip selected on SD or USB is extracted into the folder it is in.
 // Unzip/Unzip.h does the work against the callbacks below; this file is the drive and the menu.
 
 FLASHMEM static const char *UnzipDrivePath(UnzipDrive *D, const char *Rel)
@@ -14,15 +14,22 @@ FLASHMEM static bool UnzipDriveRead(void *Ctx, uint32_t Offset, uint8_t *Buf, ui
    return D->Zip.seek(Offset) && (size_t)D->Zip.read(Buf, Len) == Len;
 }
 
+FLASHMEM static enum UnzipKind UnzipDriveKind(void *Ctx, const char *Rel)
+{
+   UnzipDrive *D = (UnzipDrive *)Ctx;
+   const char *Path = UnzipDrivePath(D, Rel);
+   if (!D->Fs->exists(Path)) return UnzipNothing;
+   File Existing = D->Fs->open(Path);
+   const bool IsDir = Existing && Existing.isDirectory();
+   Existing.close();
+   return IsDir ? UnzipFolder : UnzipFile;
+}
+
 FLASHMEM static bool UnzipDriveMakeDir(void *Ctx, const char *Rel)
 {
    UnzipDrive *D = (UnzipDrive *)Ctx;
    const char *Path = UnzipDrivePath(D, Rel);
-   if (!D->Fs->exists(Path)) return D->Fs->mkdir(Path);
-   File Existing = D->Fs->open(Path);
-   const bool IsDir = Existing && Existing.isDirectory();
-   Existing.close();
-   return IsDir;
+   return !D->Fs->exists(Path) && D->Fs->mkdir(Path);
 }
 
 // FILE_WRITE appends to a file that is there already, so a second entry of one name is refused instead
@@ -46,33 +53,11 @@ FLASHMEM static bool UnzipDriveClose(void *Ctx)
    return true;
 }
 
-// Removes the folder and everything in it. Not recursive: each pass walks down from Path to the first
-// leaf it finds, so the stack holds no path per level and only one folder is open at a time.
-FLASHMEM static bool UnzipRemoveTree(FS *Fs, char *Path, size_t Size)
+FLASHMEM static bool UnzipDriveRemove(void *Ctx, const char *Rel, bool IsDir)
 {
-   const size_t RootLen = strlen(Path);
-   for (;;)
-   {
-      File Dir = Fs->open(Path);
-      if (!Dir) return false;
-      File Entry = Dir.openNextFile();
-      Dir.close();
-      if (!Entry)
-      {
-         if (!Fs->rmdir(Path)) return false;
-         if (strlen(Path) == RootLen) return true;
-         *strrchr(Path, '/') = 0;
-         continue;
-      }
-      const size_t Len = strlen(Path);
-      const bool IsDir = Entry.isDirectory();
-      const int Wrote = snprintf(Path + Len, Size - Len, "/%s", Entry.name());
-      Entry.close();
-      if (Wrote < 0 || (size_t)Wrote >= Size - Len) return false;
-      if (IsDir) continue;
-      if (!Fs->remove(Path)) return false;
-      Path[Len] = 0;
-   }
+   UnzipDrive *D = (UnzipDrive *)Ctx;
+   const char *Path = UnzipDrivePath(D, Rel);
+   return IsDir ? D->Fs->rmdir(Path) : D->Fs->remove(Path);
 }
 
 FLASHMEM static void UnzipReport(const char *Error)
@@ -80,12 +65,11 @@ FLASHMEM static void UnzipReport(const char *Error)
    SendMsgPrintfln(PSTR("%s"), Error);
 }
 
-// Every check that can fail runs before the folder is made, and a failure after that removes it
 FLASHMEM static bool UnzipInto(UnzipDrive *D, struct UnzipWork *W)
 {
-   const struct UnzipIO IO = { D, UnzipDriveRead, UnzipDriveMakeDir, UnzipDriveCreate, UnzipDriveWrite, UnzipDriveClose };
+   const struct UnzipIO IO = { D, UnzipDriveRead, UnzipDriveKind, UnzipDriveMakeDir, UnzipDriveCreate,
+                               UnzipDriveWrite, UnzipDriveClose, UnzipDriveRemove };
    const uint32_t MaxName = sizeof D->Path - D->RootLen - 2;  // the '/' after the folder, the terminator
-   const char *Folder = strrchr(D->Path, '/') + 1;
    struct UnzipSummary Sum;
    char Error[UNZIP_ERROR_SIZE];
 
@@ -94,24 +78,12 @@ FLASHMEM static bool UnzipInto(UnzipDrive *D, struct UnzipWork *W)
       UnzipReport(Error);
       return false;
    }
-   if (D->Fs->exists(D->Path))
-   {
-      SendMsgPrintfln(PSTR("%s already exists"), Folder);
-      return false;
-   }
-   if (!D->Fs->mkdir(D->Path))
-   {
-      SendMsgPrintfln(PSTR("Can't make folder %s"), Folder);
-      return false;
-   }
    SendMsgPrintfln(PSTR("Extracting %lu files, %luK"), (unsigned long)Sum.Files,
                    (unsigned long)(Sum.Bytes / 1024 + (Sum.Bytes % 1024 != 0)));
    if (UnzipWrite(W, &IO, D->Zip.size(), MaxName, &Sum, Error)) return true;
 
    UnzipReport(Error);
-   D->Path[D->RootLen] = 0;
-   if (!UnzipRemoveTree(D->Fs, D->Path, sizeof D->Path))
-      SendMsgPrintfln(PSTR("Couldn't remove the partial folder"));
+   if (Sum.Left) SendMsgPrintfln(PSTR("%lu extracted items couldn't be removed"), (unsigned long)Sum.Left);
    return false;
 }
 
@@ -119,16 +91,17 @@ FLASHMEM void DoUnzip(FS *sourceFS, const char *ZipPath)
 {
    UnzipDrive D;
    D.Fs = sourceFS;
-   D.RootLen = UnzipFolderLen(ZipPath);
-   if (!D.RootLen)
+   const long FolderLen = UnzipFolderOf(ZipPath);
+   if (FolderLen < 0)
    {
       SendMsgPrintfln(PSTR("Path too long to open"));
       return;
    }
+   D.RootLen = FolderLen;
    memcpy(D.Path, ZipPath, D.RootLen);
    D.Path[D.RootLen] = 0;
-   const char *Folder = strrchr(D.Path, '/') + 1;
-   SendMsgPrintfln(PSTR("Unzip to %s/"), Folder);
+   const char *ZipName = ZipPath + D.RootLen + 1;
+   SendMsgPrintfln(PSTR("Unzipping %s"), ZipName);
 
    D.Zip = sourceFS->open(ZipPath, FILE_READ);
    if (!D.Zip)
@@ -145,15 +118,15 @@ FLASHMEM void DoUnzip(FS *sourceFS, const char *ZipPath)
       return;
    }
    const bool Done = UnzipInto(&D, W);
-   D.Path[D.RootLen] = 0;  // back to the folder alone, for Folder
    free(W);
    D.Zip.close();
    if (!Done) return;
 
    SendMsgPrintfln(PSTR("Done"));
+   // The listing gains what was extracted; the cursor stays on the zip
    LoadDirectory(sourceFS);
    for (uint16_t Idx = 0; Idx < NumDrvDirMenuItems; Idx++)
-      if (DriveDirMenu[Idx].ItemType == rtDirectory && strcmp(DriveDirMenu[Idx].Name + 1, Folder) == 0)
+      if (DriveDirMenu[Idx].ItemType == rtFileZip && strcasecmp(DriveDirMenu[Idx].Name, ZipName) == 0)
       {
          SetCursorToItemNum(Idx);
          break;

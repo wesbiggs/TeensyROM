@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: MIT
 // unzip_harness IN.zip OUTDIR [MAXNAME]: checks IN.zip, then extracts it into OUTDIR, which must exist, with the
 // firmware's Unzip.h. Prints "files=<n> folders=<n> bytes=<n>"; on a refusal prints it on stderr and exits 1,
-// with "check:" before it if the check pass refused and nothing was written. FAIL_WRITE_AFTER=<n> makes the
-// drive refuse a write once n bytes are written, as a full card does.
-// unzip_harness --folder PATH prints UnzipFolderLen(PATH).
+// with "check:" before it if the check pass refused and nothing was written, and " left=<n>" after it if the
+// undo could not remove everything. FAIL_WRITE_AFTER=<n> makes the drive refuse a write once n bytes are
+// written, as a full card does. unzip_harness --folder PATH prints UnzipFolderOf(PATH).
 #define _POSIX_C_SOURCE 200809L
-#include <errno.h>
 #include <fcntl.h>
 #include <stdlib.h>
 #include <sys/stat.h>
@@ -34,12 +33,22 @@ static bool Read(void *Ctx, uint32_t Offset, uint8_t *Buf, uint32_t Len)
    return fseek(D->Zip, Offset, SEEK_SET) == 0 && fread(Buf, 1, Len, D->Zip) == Len;
 }
 
-static bool MakeDir(void *Ctx, const char *Path)
+static enum UnzipKind Kind(void *Ctx, const char *Path)
 {
    struct stat St;
+   if (stat(Join((struct Drive *)Ctx, Path), &St) != 0) return UnzipNothing;
+   return S_ISDIR(St.st_mode) ? UnzipFolder : UnzipFile;
+}
+
+static bool MakeDir(void *Ctx, const char *Path)
+{
+   return mkdir(Join((struct Drive *)Ctx, Path), 0777) == 0;
+}
+
+static bool Remove(void *Ctx, const char *Path, bool IsDir)
+{
    const char *Full = Join((struct Drive *)Ctx, Path);
-   if (mkdir(Full, 0777) == 0) return true;
-   return errno == EEXIST && stat(Full, &St) == 0 && S_ISDIR(St.st_mode);
+   return (IsDir ? rmdir(Full) : unlink(Full)) == 0;
 }
 
 static bool Create(void *Ctx, const char *Path)
@@ -71,7 +80,7 @@ int main(int argc, char **argv)
 {
    if (argc == 3 && strcmp(argv[1], "--folder") == 0)
    {
-      printf("%u\n", (unsigned)UnzipFolderLen(argv[2]));
+      printf("%ld\n", UnzipFolderOf(argv[2]));
       return 0;
    }
    if (argc < 3)
@@ -86,7 +95,7 @@ int main(int argc, char **argv)
    const uint32_t Size = ftell(D.Zip);
    const uint32_t MaxName = argc > 3 ? (uint32_t)atol(argv[3]) : UNZIP_MAX_NAME;
 
-   const struct UnzipIO IO = { &D, Read, MakeDir, Create, Write, Close };
+   const struct UnzipIO IO = { &D, Read, Kind, MakeDir, Create, Write, Close, Remove };
    struct UnzipSummary Sum;
    char Error[UNZIP_ERROR_SIZE];
    if (!UnzipCheck(&Work, &IO, Size, MaxName, &Sum, Error))
@@ -96,8 +105,7 @@ int main(int argc, char **argv)
    }
    if (!UnzipWrite(&Work, &IO, Size, MaxName, &Sum, Error))
    {
-      if (D.Out) fclose(D.Out);
-      fprintf(stderr, "%s\n", Error);
+      fprintf(stderr, Sum.Left ? "%s left=%u\n" : "%s\n", Error, (unsigned)Sum.Left);
       return 1;
    }
    printf("files=%u folders=%u bytes=%u\n", (unsigned)Sum.Files, (unsigned)Sum.Folders, (unsigned)Sum.Bytes);

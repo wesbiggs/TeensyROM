@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: MIT
-// Extracts a .zip from the SD card or a USB drive into a folder: stored and deflated entries only, no encryption,
+// Extracts a .zip from the SD card or a USB drive into the folder it is in: stored and deflated entries only, no encryption,
 // no ZIP64, every entry's CRC-32 checked -- the subset tools/lib/zip.mjs reads. The inflater decodes the way
 // zlib's contrib/puff does, one bit at a time with no lookup tables, so its tables fit in a few hundred bytes.
-// Every name and header is checked in a pass that writes nothing, before the first write.
+// Every name and header is checked, and every name looked up on the drive, in a pass that writes nothing, before
+// the first write; a failure after that removes what the extraction made, and nothing that was there before.
 #pragma once
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #ifdef ARDUINO
 #include <avr/pgmspace.h>
@@ -31,15 +33,27 @@
 #define UNZIP_EOCD_LEN   22u
 #define UNZIP_MAX_COMMENT 65535u
 
+enum UnzipKind { UnzipNothing, UnzipFile, UnzipFolder };
+
 // What extraction needs from the drive. Paths are relative to the destination folder and use '/'.
 struct UnzipIO
 {
    void *Ctx;
    bool (*Read)(void *Ctx, uint32_t Offset, uint8_t *Buf, uint32_t Len);  // from the .zip
-   bool (*MakeDir)(void *Ctx, const char *Path);   // true if it exists as a folder afterwards
+   enum UnzipKind (*Kind)(void *Ctx, const char *Path);  // what is at Path now
+   bool (*MakeDir)(void *Ctx, const char *Path);   // a new folder
    bool (*Create)(void *Ctx, const char *Path);    // a new file; false if anything is there already
    bool (*Write)(void *Ctx, const uint8_t *Buf, uint32_t Len);
    bool (*Close)(void *Ctx);                       // the file Create opened; false if it did not reach the drive
+   bool (*Remove)(void *Ctx, const char *Path, bool IsDir);  // undoes MakeDir or Create
+};
+
+// What the write pass made, newest first, so a failure can remove it in the order that empties each folder first
+struct UnzipMade
+{
+   struct UnzipMade *Next;
+   bool IsDir;
+   char Name[];
 };
 
 struct UnzipHuffman { int16_t Count[UNZIP_MAX_BITS + 1]; int16_t *Symbol; };
@@ -61,9 +75,11 @@ struct UnzipWork
    uint32_t Out, OutLimit, WinPos, Crc;
    bool Failed;        // the archive ran out or could not be read
    bool WriteFailed;   // the drive refused a write
+   struct UnzipMade *Made;
 };
 
-struct UnzipSummary { uint32_t Files, Folders, Bytes; };
+// Left: what a failed extraction made and could not remove again
+struct UnzipSummary { uint32_t Files, Folders, Bytes, Left; };
 
 FLASHMEM static void UnzipFail(char *Error, const char *Fmt, const char *Name)
 {
@@ -369,6 +385,82 @@ FLASHMEM static bool UnzipFindEnd(struct UnzipWork *W, const struct UnzipIO *IO,
    return false;
 }
 
+// Logged before it is made, so nothing made goes unlogged; Unlog drops the entry when making it failed
+FLASHMEM static bool UnzipLog(struct UnzipWork *W, const char *Name, bool IsDir)
+{
+   struct UnzipMade *M = (struct UnzipMade *)malloc(sizeof *M + strlen(Name) + 1);
+   if (!M) return false;
+   M->Next = W->Made;
+   M->IsDir = IsDir;
+   strcpy(M->Name, Name);
+   W->Made = M;
+   return true;
+}
+
+FLASHMEM static void UnzipUnlog(struct UnzipWork *W)
+{
+   struct UnzipMade *M = W->Made;
+   W->Made = M->Next;
+   free(M);
+}
+
+// Removes what the log holds when Undo is set, and frees the log; returns how many it could not remove
+FLASHMEM static uint32_t UnzipEndLog(struct UnzipWork *W, const struct UnzipIO *IO, bool Undo)
+{
+   uint32_t Left = 0;
+   while (W->Made)
+   {
+      if (Undo && !IO->Remove(IO->Ctx, W->Made->Name, W->Made->IsDir)) Left++;
+      UnzipUnlog(W);
+   }
+   return Left;
+}
+
+// Makes each folder Name lives in, and Name itself if it ends in '/'
+FLASHMEM static bool UnzipMakeFolders(struct UnzipWork *W, const struct UnzipIO *IO, char *Error)
+{
+   for (char *Slash = strchr(W->Name, '/'); Slash; Slash = strchr(Slash + 1, '/'))
+   {
+      *Slash = 0;
+      const enum UnzipKind Kind = IO->Kind(IO->Ctx, W->Name);
+      bool Ok = Kind == UnzipFolder;
+      if (Kind == UnzipNothing)
+      {
+         if (!UnzipLog(W, W->Name, true))
+         {
+            *Slash = '/';
+            UnzipFail(Error, PSTR("Not enough memory"), "");
+            return false;
+         }
+         Ok = IO->MakeDir(IO->Ctx, W->Name);
+         if (!Ok) UnzipUnlog(W);
+      }
+      if (!Ok) UnzipFail(Error, PSTR("Can't make folder: %.40s"), W->Name);
+      *Slash = '/';
+      if (!Ok) return false;
+   }
+   return true;
+}
+
+// The check pass's look at the drive: every folder the entry needs is a folder or nothing yet, and a file is new
+FLASHMEM static bool UnzipFree(struct UnzipWork *W, const struct UnzipIO *IO, bool IsDir, char *Error)
+{
+   for (char *Slash = strchr(W->Name, '/'); Slash; Slash = strchr(Slash + 1, '/'))
+   {
+      *Slash = 0;
+      const bool Taken = IO->Kind(IO->Ctx, W->Name) == UnzipFile;
+      if (Taken) UnzipFail(Error, PSTR("Already exists: %.40s"), W->Name);
+      *Slash = '/';
+      if (Taken) return false;
+   }
+   if (!IsDir && IO->Kind(IO->Ctx, W->Name) != UnzipNothing)
+   {
+      UnzipFail(Error, PSTR("Already exists: %.40s"), W->Name);
+      return false;
+   }
+   return true;
+}
+
 // One pass over the central directory: with Extract false it only checks, writing nothing; with Extract true it writes.
 FLASHMEM static bool UnzipWalk(struct UnzipWork *W, const struct UnzipIO *IO, uint32_t ZipSize, uint32_t MaxName,
                                bool Extract, struct UnzipSummary *Sum, char *Error)
@@ -478,23 +570,23 @@ FLASHMEM static bool UnzipWalk(struct UnzipWork *W, const struct UnzipIO *IO, ui
          }
          Sum->Bytes += Size;
       }
-      if (!Extract) continue;
+      if (!Extract)
+      {
+         if (!UnzipFree(W, IO, IsDir, Error)) return false;
+         continue;
+      }
 
       // Folders an entry lives in need no entry of their own
-      for (char *Slash = strchr(W->Name, '/'); Slash; Slash = strchr(Slash + 1, '/'))
-      {
-         *Slash = 0;
-         const bool Made = IO->MakeDir(IO->Ctx, W->Name);
-         *Slash = '/';
-         if (!Made)
-         {
-            UnzipFail(Error, PSTR("Can't make folder: %.40s"), W->Name);
-            return false;
-         }
-      }
+      if (!UnzipMakeFolders(W, IO, Error)) return false;
       if (IsDir) continue;
+      if (!UnzipLog(W, W->Name, false))
+      {
+         UnzipFail(Error, PSTR("Not enough memory"), "");
+         return false;
+      }
       if (!IO->Create(IO->Ctx, W->Name))
       {
+         UnzipUnlog(W);
          UnzipFail(Error, PSTR("Can't create: %.40s"), W->Name);
          return false;
       }
@@ -513,31 +605,36 @@ FLASHMEM static bool UnzipWalk(struct UnzipWork *W, const struct UnzipIO *IO, ui
    return true;
 }
 
-// Checks every entry and writes nothing. MaxName is the longest relative path the destination can take.
+// Checks every entry, and that nothing on the drive is in its way, and writes nothing. MaxName is the longest
+// relative path the destination can take.
 FLASHMEM static bool UnzipCheck(struct UnzipWork *W, const struct UnzipIO *IO, uint32_t ZipSize, uint32_t MaxName,
                                 struct UnzipSummary *Sum, char *Error)
 {
    return UnzipWalk(W, IO, ZipSize, MaxName, false, Sum, Error);
 }
 
-// Writes every entry, after UnzipCheck passed. On false, Error says why and some entries may be written already:
-// the caller removes the destination.
+// Writes every entry, after UnzipCheck passed. On false, Error says why, and what was made is removed again;
+// Sum->Left counts what could not be.
 FLASHMEM static bool UnzipWrite(struct UnzipWork *W, const struct UnzipIO *IO, uint32_t ZipSize, uint32_t MaxName,
                                 struct UnzipSummary *Sum, char *Error)
 {
-   return UnzipWalk(W, IO, ZipSize, MaxName, true, Sum, Error);
+   W->Made = NULL;
+   const bool Ok = UnzipWalk(W, IO, ZipSize, MaxName, true, Sum, Error);
+   Sum->Left = UnzipEndLog(W, IO, !Ok);
+   return Ok;
 }
 
-// The length of ZipPath without its ".zip", which is the folder it extracts into; 0 if it does not end in
+// The length of the folder ZipPath is in, which it extracts into ("/a.zip" gives 0); -1 if it does not end in
 // ".zip" after a name. The menu's path to a file is cut short when the folder and the name together are too
 // long for it, and a cut path no longer ends in the extension its item type was read from.
-FLASHMEM static size_t UnzipFolderLen(const char *ZipPath)
+FLASHMEM static long UnzipFolderOf(const char *ZipPath)
 {
    const size_t Len = strlen(ZipPath);
-   if (Len < 5 || ZipPath[Len - 5] == '/') return 0;
+   if (Len < 5 || ZipPath[Len - 5] == '/') return -1;
    const char *Ext = ZipPath + Len - 4;
-   if (Ext[0] != '.' || (Ext[1] | 0x20) != 'z' || (Ext[2] | 0x20) != 'i' || (Ext[3] | 0x20) != 'p') return 0;
-   return Len - 4;
+   if (Ext[0] != '.' || (Ext[1] | 0x20) != 'z' || (Ext[2] | 0x20) != 'i' || (Ext[3] | 0x20) != 'p') return -1;
+   const char *Slash = strrchr(ZipPath, '/');
+   return Slash ? Slash - ZipPath : -1;
 }
 
 #ifdef ARDUINO
@@ -546,7 +643,7 @@ struct UnzipDrive
 {
    FS *Fs;
    File Zip, Out;
-   char Path[MaxNamePathLength];  // the new folder, then a path inside it
+   char Path[MaxNamePathLength];  // the zip's folder, then a path inside it
    size_t RootLen;
 };
 #endif

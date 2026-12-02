@@ -102,11 +102,19 @@ test('the firmware unzips what zlib zips', { skip }, async (t) => {
   assert.equal(asCpp.status, 0, asCpp.stderr);
 
   let n = 0;
-  function unzip(zip, { maxName, env = {} } = {}) {
+  // `before` maps paths to what is in the folder already: a string for a file, null for a folder
+  function unzip(zip, { maxName, env = {}, before = {} } = {}) {
     const zipPath = path.join(dir, `${n}.zip`);
     const out = path.join(dir, `out${n++}`);
     fs.writeFileSync(zipPath, zip);
     fs.mkdirSync(out);
+    for (const [name, data] of Object.entries(before)) {
+      if (data === null) fs.mkdirSync(path.join(out, name), { recursive: true });
+      else {
+        fs.mkdirSync(path.dirname(path.join(out, name)), { recursive: true });
+        fs.writeFileSync(path.join(out, name), data);
+      }
+    }
     const r = spawnSync(harness, [zipPath, out, ...(maxName === undefined ? [] : [String(maxName)])],
       { encoding: 'utf8', env: { ...process.env, ...env } });
     assert.ok(r.status === 0 || r.status === 1, `harness crashed: ${r.status} ${r.signal}\n${r.stderr}`);
@@ -221,9 +229,44 @@ test('the firmware unzips what zlib zips', { skip }, async (t) => {
     assert.match(r.stderr, /^check: Name too long/);
   });
 
-  await t.test('an entry under a name a file already took is refused', () => {
+  await t.test('an entry under a name a file already took is refused, and the file is removed again', () => {
     const r = unzip(makeZip([{ name: 'a', data: 'file' }, { name: 'a/b.prg', data: 'x' }]));
-    assert.match(r.stderr, /^Can't make folder: a/);
+    assert.match(r.stderr, /^Can't make folder: a$/);
+    assert.deepEqual(listing(r.out), []);
+  });
+
+  await t.test('a file already on the drive refuses the zip before anything is written', () => {
+    const before = { 'old.prg': 'mine', 'games/a.prg': 'mine too' };
+    const entries = [{ name: 'new.prg', data: 'x' }, { name: 'games/a.prg', data: 'theirs' }];
+    const r = unzip(makeZip(entries), { before });
+    assert.equal(r.stderr, 'check: Already exists: games/a.prg');
+    assert.deepEqual(listing(r.out), ['games', 'games/a.prg', 'old.prg']);
+    assert.equal(fs.readFileSync(path.join(r.out, 'games/a.prg'), 'utf8'), 'mine too');
+
+    const blocked = unzip(makeZip([{ name: 'games/x.prg', data: 'x' }]), { before: { games: 'a file' } });
+    assert.equal(blocked.stderr, 'check: Already exists: games');
+    const folderOverFile = unzip(makeZip([{ name: 'games/', method: 0 }]), { before: { games: 'a file' } });
+    assert.equal(folderOverFile.stderr, 'check: Already exists: games');
+  });
+
+  await t.test('files go into folders that are there already, beside what is in them', () => {
+    const r = unzip(makeZip([{ name: 'games/', method: 0 }, { name: 'games/new.prg', data: 'new' }]),
+      { before: { 'games/old.prg': 'old', 'pack.zip': 'the zip itself' } });
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(listing(r.out), ['games', 'games/new.prg', 'games/old.prg', 'pack.zip']);
+  });
+
+  await t.test('a failure removes what was made, and only that', () => {
+    const before = { 'games/old.prg': 'old', 'empty/': null, 'readme.txt': 'keep' };
+    const entries = [
+      { name: 'games/new.prg', data: 'new' },
+      { name: 'empty/inside.prg', data: 'x' },
+      { name: 'fresh/deep/a.prg', data: 'a' },
+      { name: 'fresh/b.prg', data: 'bad', crc: 1 },
+    ];
+    const r = unzip(makeZip(entries), { before });
+    assert.equal(r.stderr, 'Damaged data: fresh/b.prg');
+    assert.deepEqual(listing(r.out), ['empty', 'games', 'games/old.prg', 'readme.txt']);
   });
 
   await t.test('a comment holding an end-record signature does not fool the search', () => {
@@ -253,23 +296,27 @@ test('the firmware unzips what zlib zips', { skip }, async (t) => {
     }
   });
 
-  await t.test('a second entry of the same name is refused', () => {
+  await t.test('a second entry of the same name is refused, and the first removed again', () => {
     const r = unzip(makeZip([{ name: 'a.prg', data: '1' }, { name: 'a.prg', data: '2' }]));
-    assert.match(r.stderr, /^Can't create: a\.prg/);
+    assert.equal(r.stderr, "Can't create: a.prg");
+    assert.deepEqual(listing(r.out), []);
   });
 
-  await t.test('the folder is the path without its .zip, and a path cut short is refused', () => {
+  await t.test('the zip extracts into its own folder, and a path cut short is refused', () => {
     const folder = (p) => spawnSync(harness, ['--folder', p], { encoding: 'utf8' }).stdout.trim();
-    assert.equal(folder('/games/pack.zip'), String('/games/pack'.length));
-    assert.equal(folder('/games/PACK.ZIP'), String('/games/PACK'.length));
+    assert.equal(folder('/games/pack.zip'), String('/games'.length));
+    assert.equal(folder('/games/PACK.ZIP'), String('/games'.length));
+    assert.equal(folder('/pack.zip'), '0');
     // What the menu's 358-byte path keeps of a long name in a long folder: no extension, maybe no dot at all
-    assert.equal(folder(`/${'d'.repeat(250)}/${'n'.repeat(106)}`), '0');
-    assert.equal(folder('/v1.2/long-name-cut-sho'), '0');
-    assert.equal(folder('/games/.zip'), '0');
+    assert.equal(folder(`/${'d'.repeat(250)}/${'n'.repeat(106)}`), '-1');
+    assert.equal(folder('/v1.2/long-name-cut-sho'), '-1');
+    assert.equal(folder('/games/.zip'), '-1');
   });
 
-  await t.test('a full drive is reported as a failed write', () => {
-    const r = unzip(makeZip([{ name: 'a.prg', data: words(prng(5), 80000) }]), { env: { FAIL_WRITE_AFTER: '40000' } });
-    assert.match(r.stderr, /^Write failed: a\.prg/);
+  await t.test('a full drive is reported as a failed write, and the partial file removed', () => {
+    const r = unzip(makeZip([{ name: 'done.prg', data: 'x' }, { name: 'a.prg', data: words(prng(5), 80000) }]),
+      { env: { FAIL_WRITE_AFTER: '40000' } });
+    assert.equal(r.stderr, 'Write failed: a.prg');
+    assert.deepEqual(listing(r.out), []);
   });
 });

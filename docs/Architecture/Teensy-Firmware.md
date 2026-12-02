@@ -19,7 +19,7 @@ Source/Teensy/
 ├── ServiceTCP.ino                Ethernet TCP -> same command parser as SerUSBIO
 ├── MeatloafComm.ino             serial protocol to a "Meatloaf" IEC companion device
 ├── nfcScan.ino                  NFC tag scanning (PN532)
-├── Unzip.ino, Unzip/Unzip.h     .zip extraction into a folder (SD/USB); the header is pure C, host-tested
+├── Unzip.ino, Unzip/Unzip.h     .zip extraction beside the zip (SD/USB); the header is pure C, host-tested
 ├── StartupHooks.c               Teensyduino core startup-hook overrides (boot-time work that can't wait for setup()); USB name strings
 ├── src/PN532/                   vendored PN532 NFC reader library
 ├── Flash/                       Teensyduino in-app flash-update helper (FlashTxx, FXUtil)

@@ -132,10 +132,10 @@
     * **.HEX files:**
       * Used for TeensyROM firmware updates (see below)
     * **.ZIP files (SD or USB):**
-      * Selecting one extracts it into a new folder of the same name beside it (`games.zip` makes `games/`), and the cursor moves to that folder
+      * Selecting one extracts it into the folder it is in, beside the zip; folders inside the zip are created as needed, or added to if they are there already
       * Supports the usual stored and deflated entries; encrypted, multi-part and ZIP64 archives are refused
-      * Nothing is written unless the whole archive checks out first, and if extraction fails partway the new folder is removed
-      * If the folder already exists the zip is not extracted; rename or delete the folder first
+      * Nothing is written unless the whole archive checks out first, including that none of its files is on the card already; rename or delete those first
+      * If extraction fails partway, everything it created is removed again, and nothing that was there before is touched
 
 ## The Settings Menu 
   * (as of FW v0.9)
