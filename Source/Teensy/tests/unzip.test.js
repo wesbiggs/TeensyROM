@@ -269,6 +269,29 @@ test('the firmware unzips what zlib zips', { skip }, async (t) => {
     assert.deepEqual(listing(r.out), ['empty', 'games', 'games/old.prg', 'readme.txt']);
   });
 
+  await t.test('a folder the drive will not make is reported, and what came before it removed', () => {
+    const r = unzip(makeZip([{ name: 'a.prg', data: 'a' }, { name: 'dir/b.prg', data: 'b' }]),
+      { env: { FAIL_MKDIR: '1' } });
+    assert.equal(r.stderr, "Can't make folder: dir");
+    assert.deepEqual(listing(r.out), []);
+  });
+
+  await t.test('what the undo cannot remove is counted', () => {
+    const entries = [{ name: 'keep.prg', data: 'k' }, { name: 'dir/a.prg', data: 'a' }, { name: 'bad.prg', data: 'x', crc: 1 }];
+    const r = unzip(makeZip(entries), { env: { FAIL_REMOVE: 'dir/a.prg' } });
+    assert.equal(r.stderr, 'Damaged data: bad.prg left=2');
+    assert.deepEqual(listing(r.out), ['dir', 'dir/a.prg']);
+  });
+
+  await t.test('running out of memory for the undo log stops the extraction and removes what it made', () => {
+    const zip = makeZip([{ name: 'a.prg', data: 'a' }, { name: 'dir/b.prg', data: 'b' }]);
+    for (const after of ['1', '2']) {
+      const r = unzip(zip, { env: { FAIL_ALLOC_AFTER: after } });
+      assert.equal(r.stderr, 'Not enough memory');
+      assert.deepEqual(listing(r.out), []);
+    }
+  });
+
   await t.test('a comment holding an end-record signature does not fool the search', () => {
     const fake = Buffer.alloc(30);
     fake.writeUInt32LE(0x06054b50, 4);

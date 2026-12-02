@@ -203,7 +203,7 @@ FLASHMEM void HandleExecution()
          }
 #endif
          
-         if (MenuSelCpy.ItemType == rtFileZip)  //extract into a folder beside it
+         if (MenuSelCpy.ItemType == rtFileZip)  //extract into the folder it is in
          {
             char FullFilePath[MaxNamePathLength];
             

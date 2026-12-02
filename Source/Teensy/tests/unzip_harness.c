@@ -3,14 +3,26 @@
 // firmware's Unzip.h. Prints "files=<n> folders=<n> bytes=<n>"; on a refusal prints it on stderr and exits 1,
 // with "check:" before it if the check pass refused and nothing was written, and " left=<n>" after it if the
 // undo could not remove everything. FAIL_WRITE_AFTER=<n> makes the drive refuse a write once n bytes are
-// written, as a full card does. unzip_harness --folder PATH prints UnzipFolderOf(PATH).
+// written, as a full card does. FAIL_MKDIR=1 makes every new folder fail, FAIL_REMOVE=<path> makes removing
+// that path fail, and FAIL_ALLOC_AFTER=<n> makes every allocation after the first n fail.
+// unzip_harness --folder PATH prints UnzipFolderOf(PATH).
 #define _POSIX_C_SOURCE 200809L
 #include <fcntl.h>
 #include <stdlib.h>
 #include <sys/stat.h>
+#include <string.h>
 #include <unistd.h>
 
+static long AllocsLeft = -1;
+static void *HarnessMalloc(size_t Size)
+{
+   if (AllocsLeft == 0) return NULL;
+   if (AllocsLeft > 0) AllocsLeft--;
+   return malloc(Size);
+}
+#define malloc HarnessMalloc
 #include "../Unzip/Unzip.h"
+#undef malloc
 
 struct Drive
 {
@@ -42,11 +54,14 @@ static enum UnzipKind Kind(void *Ctx, const char *Path)
 
 static bool MakeDir(void *Ctx, const char *Path)
 {
+   if (getenv("FAIL_MKDIR")) return false;
    return mkdir(Join((struct Drive *)Ctx, Path), 0777) == 0;
 }
 
 static bool Remove(void *Ctx, const char *Path, bool IsDir)
 {
+   const char *Fail = getenv("FAIL_REMOVE");
+   if (Fail && strcmp(Fail, Path) == 0) return false;
    const char *Full = Join((struct Drive *)Ctx, Path);
    return (IsDir ? rmdir(Full) : unlink(Full)) == 0;
 }
@@ -91,6 +106,7 @@ int main(int argc, char **argv)
    struct Drive D = { fopen(argv[1], "rb"), argv[2], NULL, -1, 0, { 0 } };
    if (!D.Zip) return 2;
    if (getenv("FAIL_WRITE_AFTER")) D.FailAfter = atol(getenv("FAIL_WRITE_AFTER"));
+   if (getenv("FAIL_ALLOC_AFTER")) AllocsLeft = atol(getenv("FAIL_ALLOC_AFTER"));
    fseek(D.Zip, 0, SEEK_END);
    const uint32_t Size = ftell(D.Zip);
    const uint32_t MaxName = argc > 3 ? (uint32_t)atol(argv[3]) : UNZIP_MAX_NAME;
