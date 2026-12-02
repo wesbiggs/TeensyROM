@@ -10,19 +10,19 @@
 static constexpr size_t MaxNameLen = 255;   // a FAT long file name
 
 // A name the card can take as one file in Dir: printable ASCII, no character
-// FAT refuses, and not "." or "..". Content-Disposition comes from the network,
-// so its "../x" or a control character is refused here, not passed to SD.
+// FAT refuses. Content-Disposition comes from the network, so its "../x" or a
+// control character is refused here, not passed to SD. SdFat drops leading
+// spaces and trailing dots and spaces, so " x" and "x." would open x and get
+// past NameReserved's compare; refusing them also refuses "." and "..".
 FLASHMEM static bool SavableName(const char *name, size_t len)
 {
-   if (len == 0 || len > MaxNameLen) return false;
-   bool allDots = true;
+   if (len == 0 || len > MaxNameLen || name[0] == ' ' || name[len - 1] == ' ' || name[len - 1] == '.') return false;
    for (size_t i = 0; i < len; i++)
    {
       const char c = name[i];
       if (c < ' ' || c >= 0x7F || strchr("/\\:*?\"<>|", c)) return false;
-      if (c != '.') allDots = false;
    }
-   return !allDots;
+   return true;
 }
 
 // The last segment of a URL path, before any query or fragment.

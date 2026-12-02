@@ -59,6 +59,11 @@ test('a name from the network that is a path or no FAT name is refused', { skip 
   for (const name of ['../ca.pem', 'dir/x.prg', 'a\\b', 'c:x', 'what?', 'a*b', '..', '.', '']) {
     assert.equal(run(`savable ${name}`), '0', name);
   }
+  // SdFat drops leading spaces and trailing dots and spaces, so these open
+  // WebGet.txt and would get past NameReserved's compare with the list's name.
+  for (const name of [' WebGet.txt', 'WebGet.txt.', 'WebGet.txt ', 'WebGet.txt. .']) {
+    assert.equal(run(`savable ${name}`), '0', JSON.stringify(name));
+  }
   assert.equal(run(`savable ${'x'.repeat(255)}`), '1');
   assert.equal(run(`savable ${'x'.repeat(256)}`), '0');
 });
