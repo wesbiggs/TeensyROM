@@ -57,10 +57,13 @@ A plain text file, one URL per line:
   https://github.com/someone/somegame/releases/download/v1.0/somegame.d64
   http://example.com/files/demo.prg
 
-Blank lines and lines starting with # are skipped. Each file is named after
-the last part of its URL. A URL that has no file name of its own (one ending in
-"/", for example) is saved as download.bin, or download1.bin, download2.bin and
-so on when that name is taken. A file of the same name is replaced.
+Blank lines and lines starting with # are skipped. Each file takes the name
+the server gives it, or else the last part of the URL it finally came from, so
+a link that redirects, such as https://csdb.dk/release/download.php?id=328137,
+is saved under the name it redirects to (OutRun-PETSCII.zip). A download with
+no file name of its own (one ending in "/", for example) is saved as
+download.bin, or download1.bin, download2.bin and so on when that name is
+taken. A file of the same name is replaced.
 
 Redirects are followed, so a GitHub release link works as given. A download
 that starts on https:// is never redirected to plain http://.

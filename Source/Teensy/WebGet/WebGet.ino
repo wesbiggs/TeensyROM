@@ -16,10 +16,11 @@
 // line can hold a stable link such as a GitHub release download, whose signed
 // target expires in minutes. Its body goes to download.tmp beside the list and
 // is renamed to <name> there only once all of it has arrived, where <name> is the
-// last segment of the line's path, query and fragment removed. A URL whose path
-// ends in '/', or whose last segment is no FAT long name or names the list, its
-// log or the temp file, saves as download.bin, or download1.bin, download2.bin...
-// when that name is taken.
+// final response's Content-Disposition filename, else the last segment of the
+// path it was fetched from after redirects, query and fragment removed. When
+// neither is a FAT long name that is not the list, its log or the temp file, it
+// saves as download.bin, or download1.bin, download2.bin... when that name is
+// taken.
 //
 // A failed URL is skipped and the rest are still tried. <list>.log beside the
 // list gets one "$<stage> <value> <ms> <url>" line per URL, value being the
@@ -52,6 +53,7 @@
 #include "Common/NativeEthernet/src/NativeEthernet.h"
 #include "Common/NativeEthernet/src/NativeDns.h"
 #include "WebGetTypes.h"
+#include "SaveName.h"
 #include "third_party/mbedtls-2.12.0/src/mbedtls/platform.h"
 #include "third_party/mbedtls-2.12.0/src/mbedtls/ssl.h"
 #include "third_party/mbedtls-2.12.0/src/mbedtls/ctr_drbg.h"
@@ -96,7 +98,6 @@ enum Stage : uint8_t {
 
 static constexpr size_t MaxUrlsBytes = 16 * 1024;
 static constexpr char TempName[] = "download.tmp";
-static constexpr size_t MaxNameLen = 255;   // a FAT long file name
 // Set from the launch record: the selected list's folder, ending in '/', and
 // the files this host writes there. Dir and the list's stem are both cut from
 // the record's content, so together they fit in it, and ".log" adds 4.
@@ -425,19 +426,17 @@ FLASHMEM static bool NameReserved(const char *name, size_t len)
    return false;
 }
 
-// The file the body is saved as, named for the last segment of the URL's path.
-// That is the name a user asked for: a redirect target, such as a GitHub
-// release asset's, ends in an opaque identifier.
-FLASHMEM static void OutputPath(const Url &url, char *path)
+// The file the body is saved as: the final response's Content-Disposition
+// name, else the last segment of the URL that response came from, after any
+// redirects. GitHub's release asset URLs end in an opaque identifier, but that
+// host sends Content-Disposition.
+FLASHMEM static void OutputPath(const Url &url, const char *disposition, char *path)
 {
-   size_t end = strcspn(url.path, "?#");
-   const char *name = url.path + end;
-   while (name[-1] != '/') name--;
-   size_t len = url.path + end - name;
-   bool usable = len > 0 && len <= MaxNameLen && strcspn(name, "\\:*\"<>|") >= len && strspn(name, ".") < len &&
-      !NameReserved(name, len);
+   size_t len = strlen(disposition);
+   const char *name = disposition;
+   if (!SavableName(name, len) || NameReserved(name, len)) name = UrlFileName(url.path, len);
    strcpy(path, Dir);
-   if (usable) { strncat(path, name, len); return; }
+   if (SavableName(name, len) && !NameReserved(name, len)) { strncat(path, name, len); return; }
    // No name of its own: download.bin, or the first of download1.bin,
    // download2.bin... not already in Dir, so one unnamed file does not replace
    // another.
@@ -594,8 +593,11 @@ FLASHMEM int Connection::write(const unsigned char *buf, size_t len)
 // One GET on a fresh connection. Fetched leaves the body in TempPath with its
 // size in `bodyBytes`; Redirected leaves `url` at the redirect's target.
 // `line` (LineSize bytes) holds the request and then each header line in turn.
-FLASHMEM static Outcome Exchange(Url &url, mbedtls_ssl_config &conf, char *line, uint32_t &bodyBytes, Result &result)
+// `disposition` (MaxNameLen + 1 bytes) gets a 200's Content-Disposition name.
+FLASHMEM static Outcome Exchange(Url &url, mbedtls_ssl_config &conf, char *line, char *disposition, uint32_t &bodyBytes,
+   Result &result)
 {
+   disposition[0] = 0;
    Connection c;
    IPAddress remote;
    DNSClient dns;
@@ -685,6 +687,12 @@ FLASHMEM static Outcome Exchange(Url &url, mbedtls_ssl_config &conf, char *line,
          else if (lineLen == 0) inBody = true;
          else if (strncasecmp(line, "Content-Length:", 15) == 0) contentLength = strtol(line + 15, nullptr, 10);
          else if (IsRedirect(status) && strncasecmp(line, "Location:", 9) == 0) location = !overflow && ResolveLocation(line + 9, url);
+         else if (status == 200 && !overflow && strncasecmp(line, "Content-Disposition:", 20) == 0)
+         {
+            size_t len;
+            const char *name = DispositionFileName(line + 20, len);
+            if (name && len <= MaxNameLen) { memcpy(disposition, name, len); disposition[len] = 0; }
+         }
          lineLen = 0;
          overflow = false;
          if (!inBody) continue;
@@ -717,7 +725,7 @@ FLASHMEM static Outcome Exchange(Url &url, mbedtls_ssl_config &conf, char *line,
    return Fetched;
 }
 
-// The name the last download saved, or would have, as.
+// The name the last download saved as.
 static const char *LastName;
 
 // One URL, through its redirects, to its file on the card. Success's value is
@@ -727,19 +735,19 @@ FLASHMEM static Result Download(const char *text, mbedtls_ssl_config &conf, char
 {
    Url &url = *DownloadUrl;
    if (!ParseUrl(text, url)) return Result{ UrlParse, 0 };
-   static char outPath[sizeof(Dir) + MaxNameLen + 1];
-   OutputPath(url, outPath);
-   LastName = outPath + strlen(Dir);
-
    Result result{ Done, 0 };
    uint32_t bodyBytes = 0;
+   char disposition[MaxNameLen + 1];
    for (uint8_t hops = 0; ; hops++)
    {
-      Outcome outcome = Exchange(url, conf, line, bodyBytes, result);
+      Outcome outcome = Exchange(url, conf, line, disposition, bodyBytes, result);
       if (outcome == Failed) return result;
       if (outcome == Fetched) break;
       if (hops == MaxRedirects) return Result{ Redirect, 0 };
    }
+   static char outPath[sizeof(Dir) + MaxNameLen + 1];
+   OutputPath(url, disposition, outPath);
+   LastName = outPath + strlen(Dir);
    SD.remove(outPath);
    if (!SD.rename(TempPath, outPath)) { SD.remove(TempPath); return Result{ Rename, bodyBytes }; }
    return Result{ Done, bodyBytes };
