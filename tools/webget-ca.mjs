@@ -29,6 +29,8 @@ export const ROOTS = [
   { cn: 'AAA Certificate Services' },                        // Comodo, cross-signing SSL.com
   { cn: 'GlobalSign Root CA' },                              // GlobalSign R1
   { cn: 'GlobalSign', ou: 'GlobalSign Root CA - R3' },
+  { cn: 'GlobalSign', ou: 'GlobalSign ECC Root CA - R5' },   // cross-signs Root E46, as lite.cnn.com's chain sends it
+  { cn: 'GlobalSign Root E46' },
   { cn: 'Go Daddy Root Certificate Authority - G2' },        // GoDaddy
   { cn: 'Starfield Root Certificate Authority - G2' },
   { cn: 'DigiCert Global Root CA' },                         // DigiCert

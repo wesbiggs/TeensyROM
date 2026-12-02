@@ -19,6 +19,13 @@
 //   ATDT http://...                       then NO CARRIER. Redirects followed as
 //                                         WebGet follows them; a body that ends
 //                                         short ends "*cut short*" first.
+//   ATDT https+tr://... http+tr://...     the same, the body cut to the text and
+//                                         links a C64 browser uses (HtmlStrip.h);
+//                                         a body that is no text (TextContent)
+//                                         is saved beside the .tls file, named
+//                                         as a .www download is but numbered
+//                                         rather than replacing a file, and the
+//                                         C64 sent a page saying where, or why not
 //   ATDT tls://<host>[:<port>]            a TLS session both ways (port 443
 //                                         unless given), for a BBS that speaks it
 //
@@ -35,6 +42,7 @@ uint8_t nfcState;   // the main image pauses NFC through it; this host has none
 #define nfcStateBitPaused 2
 
 #include "ModemText.h"
+#include "HtmlStrip.h"
 
 #define ToPETSCII(x) HostToPETSCII(x)
 
@@ -86,23 +94,41 @@ public:
    void flush() {}
    int printf(const char *format, ...);
 
-   // This host's: `url` fetched (fetch) or opened both ways.
-   Result dial(Url &url, bool fetch);
+   // This host's: `url` fetched (fetch), its HTML cut down (strip), or opened
+   // both ways.
+   Result dial(Url &url, bool fetch, bool strip);
 
 private:
    enum class Kind : uint8_t { Idle, Stream, Fetch };
    Kind kind = Kind::Idle;
-   bool tls = false, ended = false;
+   // saving: a +tr fetch whose body is no text, going to TempPath and not to the C64
+   bool tls = false, ended = false, strip = false, saving = false;
    fnet_socket_t sock = nullptr;
    int32_t remaining = -1;   // a fetch's body bytes still to come, -1 with no Content-Length
-   uint32_t lastData = 0;
+   uint32_t lastData = 0, saved = 0;
    uint16_t inPos = 0, inLen = 0;
    static constexpr uint16_t InSize = 1024;
-   struct Buffers { mbedtls_ssl_context ssl; uint8_t in[InSize]; } *b = nullptr;
+   // `in` as received; with strip, inPos and inLen index `out`, what HtmlStrip
+   // makes of it, or while saving the messages the C64 is sent instead.
+   static constexpr uint16_t OutSize = 2 * InSize + HtmlStrip::Slack;
+   struct Buffers
+   {
+      mbedtls_ssl_context ssl;
+      uint8_t in[InSize];
+      uint8_t out[OutSize];
+      HtmlStrip html;
+      char path[sizeof(Dir) + MaxNameLen + 1];   // where a saved body goes
+   } *b = nullptr;
+   const uint8_t *data() const;
+   void filter(uint16_t from);
 
    bool open(IPAddress ip, uint16_t port);
    void fill();
    void finish(bool cut);
+   Result startSave();
+   void saveSome();
+   void endSave(const char *why);
+   void say(const char *format, ...);
 };
 ModemClient client;
 
@@ -117,6 +143,7 @@ FLASHMEM static void KeepTypedKey(uint8_t key);
 #define SwiftHostATCommands "dt", &AT_HostDial, "browse", &AT_HostBrowse,
 #define SwiftHostATHelp \
    AddToPETSCIIStrToRxQueueLN(PSTR(" ATDT https://<URL>  Fetch, read-only")); \
+   AddToPETSCIIStrToRxQueueLN(PSTR(" ATDT https+tr://<URL>  Fetch as text")); \
    AddToPETSCIIStrToRxQueueLN(PSTR(" ATDT tls://<Host>:<Port>  TLS connect"));
 #include "Common/IO_Handlers/IOH_Swiftlink.c"
 #undef malloc
@@ -242,6 +269,7 @@ FLASHMEM void ModemClient::finish(bool cut)
 // what WebGet takes as complete: TLS's close_notify, or plain HTTP's FIN.
 FLASHMEM void ModemClient::fill()
 {
+   if (saving) { saveSome(); return; }
    inPos = inLen = 0;
    int got = tls ? mbedtls_ssl_read(&b->ssl, b->in, InSize) : RecvNow(sock, b->in, InSize);
    if (got > 0)
@@ -253,6 +281,7 @@ FLASHMEM void ModemClient::fill()
          remaining -= got;
       }
       inLen = got;
+      if (strip) filter(0);
       if (remaining == 0) finish(false);
       return;
    }
@@ -271,7 +300,7 @@ FLASHMEM int ModemClient::available()
 {
    if (inPos < inLen) return inLen - inPos;
    if (kind == Kind::Idle || ended) return 0;
-   if (RxQueueSize - RxQueueUsed < InSize + 64)   // and room for "*cut short*"
+   if (RxQueueSize - RxQueueUsed < (strip ? OutSize : InSize) + 64)   // and room for "*cut short*"
    {
       lastData = millis();   // the wait is the C64's, not the server's
       return 0;
@@ -280,7 +309,7 @@ FLASHMEM int ModemClient::available()
    return inLen - inPos;
 }
 
-FLASHMEM int ModemClient::read() { return available() ? b->in[inPos++] : -1; }
+FLASHMEM int ModemClient::read() { return available() ? data()[inPos++] : -1; }
 
 FLASHMEM int ModemClient::read(uint8_t *buf, size_t size)
 {
@@ -288,7 +317,7 @@ FLASHMEM int ModemClient::read(uint8_t *buf, size_t size)
    while (got < size && available())
    {
       size_t n = min((size_t)(inLen - inPos), size - got);
-      memcpy(buf + got, b->in + inPos, n);
+      memcpy(buf + got, data() + inPos, n);
       inPos += n;
       got += n;
    }
@@ -323,8 +352,14 @@ FLASHMEM void ModemClient::stop()
    mbedtls_ssl_init(&b->ssl);
    if (sock) fnet_socket_close(sock);
    sock = nullptr;
+   if (saving)   // a hang-up mid-file: nothing of it kept
+   {
+      Output.close();
+      SD.remove(TempPath);
+      saving = false;
+   }
    kind = Kind::Idle;
-   tls = ended = false;
+   tls = ended = strip = false;
    remaining = -1;
    inPos = inLen = 0;
 }
@@ -345,11 +380,115 @@ FLASHMEM int ModemClient::printf(const char *format, ...)
 
 // Connected and, for TLS, verified; for a fetch, through its redirects to a
 // 200 with the start of its body in `in`. Every failure leaves it stopped.
-FLASHMEM Result ModemClient::dial(Url &url, bool fetch)
+FLASHMEM const uint8_t *ModemClient::data() const { return strip ? b->out : b->in; }
+
+// in[from, inLen) through HtmlStrip into out.
+FLASHMEM void ModemClient::filter(uint16_t from)
+{
+   inLen = b->html.run(b->in + from, inLen - from, b->out);
+   inPos = 0;
+}
+
+// A message to the C64 after what `out` holds, as HTML for the browser.
+FLASHMEM void ModemClient::say(const char *format, ...)
+{
+   va_list args;
+   va_start(args, format);
+   const int n = vsnprintf((char *)b->out + inLen, OutSize - inLen, format, args);
+   va_end(args);
+   if (n > 0) inLen += min(n, (int)(OutSize - inLen - 1));
+}
+
+// A +tr fetch that is no page: its body to TempPath, then to b->path, as a
+// .www download is saved, and the C64 told where. The body's start is in[inPos,
+// inLen). Done even if the card fails, so the C64 gets the message saying so.
+FLASHMEM Result ModemClient::startSave()
+{
+   SD.remove(TempPath);
+   Output = SD.open(TempPath, FILE_WRITE);
+   saving = strip = true;   // strip, so data() is `out`, where the messages go
+   saved = 0;
+   const uint16_t from = inPos, first = inLen - inPos;
+   inPos = inLen = 0;
+
+   // A page names the file, so it never replaces one: name1.zip, name2.zip...
+   char *const name = b->path + strlen(Dir);
+   bool named = !SD.exists(b->path);
+   if (!named)
+   {
+      char base[MaxNameLen + 1];
+      strcpy(base, name);
+      for (unsigned n = 1; n < 1000 && !named && NumberedName(name, sizeof(base), base, n); n++) named = !SD.exists(b->path);
+      if (!named) strcpy(name, base);
+   }
+
+   char title[96], where[160];
+   HtmlText(title, sizeof(title), name);
+   HtmlText(where, sizeof(where), b->path);
+   say(PSTR("<title>%s</title><p>Saving to %s"), title, where);
+   if (remaining >= 0) say(PSTR(", expecting %lu bytes"), (unsigned long)(remaining + first));
+   say(PSTR(".</p>"));
+
+   if (!named) { endSave(PSTR("no name for it was free")); return Result{ Done, 0 }; }
+   if (!Output) { endSave(PSTR("the card would not open it")); return Result{ Done, 0 }; }
+   if (first && Output.write(b->in + from, first) != first) { endSave(PSTR("the card would not take it")); return Result{ Done, 0 }; }
+   saved = first;
+   if (remaining == 0) endSave(nullptr);
+   return Result{ Done, 0 };
+}
+
+// What has arrived, to the file: a few buffers a poll, so +++ and the TR
+// button are still seen. Complete as fill() takes a page to be.
+FLASHMEM void ModemClient::saveSome()
+{
+   inPos = inLen = 0;
+   for (uint8_t reads = 0; reads < 16; reads++)
+   {
+      int got = tls ? mbedtls_ssl_read(&b->ssl, b->in, InSize) : RecvNow(sock, b->in, InSize);
+      if (got == MBEDTLS_ERR_SSL_WANT_READ || got == MBEDTLS_ERR_SSL_WANT_WRITE)
+      {
+         if (millis() - lastData > IoTimeoutMs) endSave(PSTR("the server stopped sending"));
+         return;
+      }
+      if (got <= 0)
+      {
+         const bool whole = remaining < 0 && (tls ? got == MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY : got == 0);
+         endSave(whole ? nullptr : PSTR("it was cut short"));
+         return;
+      }
+      lastData = millis();
+      if (remaining >= 0)
+      {
+         if (got > remaining) got = remaining;
+         remaining -= got;
+      }
+      if (Output.write(b->in, got) != (size_t)got) { endSave(PSTR("the card would not take it")); return; }
+      saved += got;
+      if (remaining == 0) { endSave(nullptr); return; }
+   }
+}
+
+// The file kept under its name (why null), or removed, and the C64 told which.
+FLASHMEM void ModemClient::endSave(const char *why)
+{
+   Output.close();
+   saving = false;
+   ended = true;
+   if (!why)
+   {
+      if (SD.rename(TempPath, b->path)) { say(PSTR("<p>Saved, %lu bytes.</p>"), (unsigned long)saved); return; }
+      why = PSTR("it could not be renamed");
+   }
+   SD.remove(TempPath);
+   say(PSTR("<p>Not saved: %s, after %lu bytes.</p>"), why, (unsigned long)saved);
+}
+
+FLASHMEM Result ModemClient::dial(Url &url, bool fetch, bool cut)
 {
    char *line = fetch ? (char *)mbedtls_calloc(1, LineSize) : nullptr;
    if (fetch && !line) return Result{ Request, 0 };
    struct Freed { char *p; ~Freed() { mbedtls_free(p); } } freed{ line };
+   char disposition[MaxNameLen + 1];
 
    for (uint8_t hops = 0; ; hops++)
    {
@@ -399,51 +538,32 @@ FLASHMEM Result ModemClient::dial(Url &url, bool fetch)
          off += ret;
       }
 
-      // The headers as Exchange takes them, a buffer at a time, so what follows
-      // the blank line is the start of the body, already in `in`.
-      int status = 0;
-      remaining = -1;
-      bool location = false, overflow = false, inBody = false;
-      size_t lineLen = 0, headBytes = 0;
-      while (!inBody)
+      // The headers as Exchange takes them, so what follows the blank line is
+      // the start of the body, already in `in`.
+      HeadReader head(line, disposition);
+      while (!head.done)
       {
          ret = tls ? mbedtls_ssl_read(&b->ssl, b->in, InSize) : NetRecv(sock, b->in, InSize);
          if (ret == MBEDTLS_ERR_SSL_WANT_READ || ret == MBEDTLS_ERR_SSL_WANT_WRITE) continue;
          if (ret == MBEDTLS_ERR_SSL_TIMEOUT) FAIL(ReadTimeout, 0);
          if (ret <= 0) FAIL(Response, ret < 0 ? -ret : 0);
          size_t at = 0;
-         while (!inBody && at < (size_t)ret)
-         {
-            char ch = b->in[at++];
-            if (++headBytes > MaxHeadBytes) FAIL(Response, headBytes);
-            if (ch != '\n')
-            {
-               if (lineLen < LineSize - 1) line[lineLen++] = ch; else overflow = true;
-               continue;
-            }
-            while (lineLen && strchr("\r \t", line[lineLen - 1])) lineLen--;
-            line[lineLen] = 0;
-            if (status == 0)
-            {
-               status = ParseStatus(line);
-               if (status == 0) FAIL(Response, 0);
-            }
-            else if (lineLen == 0) inBody = true;
-            else if (strncasecmp(line, "Content-Length:", 15) == 0) remaining = strtol(line + 15, nullptr, 10);
-            else if (IsRedirect(status) && strncasecmp(line, "Location:", 9) == 0) location = !overflow && ResolveLocation(line + 9, url);
-            lineLen = 0;
-            overflow = false;
-         }
+         if (!head.take(b->in, ret, at, url)) FAIL(Response, head.error);
          inPos = at;
          inLen = ret;
       }
-      if (IsRedirect(status))
+      if (IsRedirect(head.status))
       {
-         if (!location) FAIL(Redirect, status);
+         if (!head.location) FAIL(Redirect, head.status);
          if (hops == MaxRedirects) FAIL(Redirect, 0);
          continue;   // open() stops this connection
       }
-      if (status != 200) FAIL(HttpStatus, status);
+      if (head.status != 200) FAIL(HttpStatus, head.status);
+      remaining = head.length;
+      const bool text = head.text;
+      // Named as a .www download is, from the response and the URL it came from
+      // after any redirects.
+      if (cut && !text) OutputPath(url, disposition, b->path);
 
       kind = Kind::Fetch;
       lastData = millis();
@@ -453,6 +573,13 @@ FLASHMEM Result ModemClient::dial(Url &url, bool fetch)
          if (inLen - inPos > remaining) inLen = inPos + remaining;
          remaining -= inLen - inPos;
          if (remaining == 0) ended = true;
+      }
+      if (cut && !text) return startSave();
+      if (cut)
+      {
+         strip = true;
+         b->html.reset();
+         filter(inPos);
       }
       return Result{ Done, 0 };
    }
@@ -491,7 +618,8 @@ FLASHMEM static const char *StageText(uint8_t stage)
 FLASHMEM ATRespCode AT_HostDial(char *CmdArg)
 {
    const char *typed = TypedLine + (CmdArg - TxMsg);
-   const bool fetch = strncasecmp(typed, "https://", 8) == 0 || strncasecmp(typed, "http://", 7) == 0;
+   const bool cut = strncasecmp(typed, PSTR("https+tr://"), 11) == 0 || strncasecmp(typed, PSTR("http+tr://"), 10) == 0;
+   const bool fetch = cut || strncasecmp(typed, "https://", 8) == 0 || strncasecmp(typed, "http://", 7) == 0;
    const bool stream = strncasecmp(typed, PSTR("tls://"), 6) == 0;
    if (!fetch && !stream) return AT_DT(CmdArg);
 
@@ -504,6 +632,11 @@ FLASHMEM ATRespCode AT_HostDial(char *CmdArg)
    if (stream) snprintf(text, sizeof(text), PSTR("https://%.*s"), (int)strlen(CmdArg) - 6, typed + 6);
    else snprintf(text, sizeof(text), "%.*s", (int)strlen(CmdArg), typed);
    for (char *c = text; *c != ':'; c++) *c = tolower(*c);   // ParseUrl takes the scheme in lower case
+   if (cut)   // and knows only https:// and http://
+   {
+      char *colon = strchr(text, ':');
+      memmove(colon - 3, colon, strlen(colon) + 1);
+   }
    size_t len = strlen(text);
    if (len && text[len - 1] == '"') text[--len] = 0;
    Url *url = (Url *)mbedtls_calloc(1, sizeof(Url));
@@ -519,7 +652,7 @@ FLASHMEM ATRespCode AT_HostDial(char *CmdArg)
    snprintf(msg, sizeof(msg), PSTR("Trying %s..."), url->host);
    AddVerboseToPETSCIIStrToRxQueueLN(msg);
    FlushRxQueue();
-   Result r = client.dial(*url, fetch);
+   Result r = client.dial(*url, fetch, cut);
    if (r.stage == Done) return ATRC_CONNECT;
    snprintf(msg, sizeof(msg), PSTR("*%s ($%02X/%lu)*"), StageText(r.stage), r.stage, (unsigned long)r.value);
    AddVerboseToPETSCIIStrToRxQueueLN(msg);

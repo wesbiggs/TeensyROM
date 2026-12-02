@@ -1,0 +1,2955 @@
+; SPDX-License-Identifier: MIT
+;
+; Browse: a text-only web browser for the WebGet host's modem
+; (Source/Teensy/WebGet/TlsModem.h), a proof of its HTTPS fetch. Packaged as
+; browse.tls, which the host loads and RUNs with its SwiftLink at $DE00.
+;
+; It dials a page as "atdt <url>": everything the modem sends with carrier up
+; (DCD, status bit 6, low) is the page, and the NO CARRIER that follows with
+; carrier down ends it. The HTML is parsed here, a byte at a time as it
+; arrives: the title and the body's text are kept, wrapped at word breaks to
+; 39 columns and paged a screen at a time; scripts, styles, comments and every
+; other tag are dropped, except that <p>, headings and lists break paragraphs
+; and <br>, <div> and the like break lines. Links that resolve to an http(s)
+; URL short enough to dial are kept, up to 200 or while the pool has room.
+; Every link on the screen being shown is also a region the cursor keys move
+; between, the chosen one in reverse (all of it, over as many lines as it
+; takes), and RETURN follows it; R reloads the page, left arrow goes back
+; through the last ten URLs, / types a new one and ? shows the keys. A page
+; still coming is hung up first, as RUN/STOP hangs it up where it is, a
+; download the modem is saving included. After the page, its links (up to
+; 200) are a list to scroll through and follow. The URL line recalls the last
+; ten URLs with the cursor keys.
+;
+; It dials https+tr:// for https:// (and http+tr:// for http://), so the modem
+; sends the page already cut down to text and the tags used here (HtmlStrip.h);
+; the URL is shown, kept and resolved against as plain https://.
+; Q at the pager stops showing the page; once no more links can be kept, Browse
+; hangs up with +++ rather than read the rest.
+;
+; It polls the SwiftLink with its receive interrupt off. The emulated SwiftLink
+; (IOH_Swiftlink.c's ReadyToSendRx) holds each byte until the data register is
+; read, so a page waiting at the pager holds the modem, and through its queue
+; the server, without the ring, NMI and RTS flow control a real 6551 needs:
+; each byte costs a status read and a data read.
+
+   !convtab pet
+
+CHROUT     = $FFD2
+GETIN      = $FFE4
+JIFFY      = $A1          ; the jiffy clock's middle and low bytes
+QTSW       = $D4          ; quote mode
+INSRT      = $D8          ; inserts pending
+STKEY      = $91          ; the IRQ's scan of the RUN/STOP key's row, $7F with it down
+
+ptr        = $FB          ; two zero-page pointers BASIC does not use
+dst        = $FD
+scr        = $22          ; BASIC's, which is not running: the screen and the
+                          ; regions, used from inside the pager while ptr is in use
+PLOT       = $FFF0
+SCREEN     = $0400
+
+swift      = $DE00
+sw_data    = swift
+sw_stat    = swift+1
+sw_cmd     = swift+2
+sw_ctrl    = swift+3
+sw_turbo   = swift+7
+
+ST_DCD     = %01000000    ; high while no carrier
+ST_TXEMPTY = %00010000
+ST_RXFULL  = %00001000
+
+GUARD      = 70           ; jiffies: past the modem's one second without a key, before and after +++
+
+WIDTH      = 39           ; one short of the screen, so a full line never wraps by itself
+PAGELINES  = 24           ; rows 0-23; row 24 holds the prompts, so nothing scrolls
+URLMAX     = 119          ; the SwiftLink's 128-byte command line, less "atdt ", "+tr" and RETURN
+NMAX       = 200          ; links kept from a page, while the pool has room
+POOLEND    = $A000        ; the pool runs from the program's end to BASIC's ROM
+HISTN      = 10           ; URLs back
+REGMAX     = 32           ; link regions on one screen
+LTMAX      = 36           ; a link's text, as the list shows it after "0 "
+HREFMAX    = 127
+EROW       = 21           ; the URL line's rows, over a page: 21-24 hold "url: " and 119 characters
+ETOP       = 8            ; and under the greeting
+NAMEMAX    = 10           ; "blockquote", the longest tag name looked up
+
+; ASCII, which the page and the URLs are kept in. Constants here are codes, not
+; quoted characters, which !convtab would convert.
+A_SP       = $20
+A_BANG     = $21
+A_QUOT     = $22
+A_HASH     = $23
+A_AMP      = $26
+A_APOS     = $27
+A_DASH     = $2D
+A_SLASH    = $2F
+A_COLON    = $3A
+A_SEMI     = $3B
+A_LT       = $3C
+A_EQ       = $3D
+A_GT       = $3E
+A_QUES     = $3F
+
+; PETSCII
+P_WHITE    = $05
+P_CR       = $0D
+P_DEL      = $14
+P_CLS      = $93
+P_CYAN     = $9F
+P_YELLOW   = $9E
+P_LBLUE    = $9A
+P_SLASH    = $2F
+P_ZERO     = $30
+P_Q        = $51          ; "q", unshifted
+P_R        = $52
+P_BACK     = $5F          ; left arrow
+P_QUES     = $3F
+P_STOP     = $03          ; RUN/STOP, as GETIN gives it
+P_RVSON    = $12
+P_RVSOFF   = $92
+COLOR      = $0286        ; CHROUT's color
+COLORRAM   = $D800
+SAVE       = $C000        ; the screen and its colors, under the help page
+SFDX       = $CB          ; the key held now, $40 for none
+NDX        = $C6          ; keys in the keyboard buffer
+K_DOWN     = $11
+K_RIGHT    = $1D
+K_UP       = $91
+K_LEFT     = $9D
+
+; Parser states, in the order of the dispatch tables.
+S_TEXT     = 0
+S_TAG      = 1            ; after "<"
+S_NAME     = 2
+S_ATTRS    = 3
+S_ANAME    = 4
+S_AEQ      = 5            ; after an attribute's name, before any "="
+S_AVAL0    = 6            ; after "="
+S_AVALQ    = 7
+S_AVALU    = 8
+S_SKIP     = 9            ; to the ">"
+S_BANG     = 10           ; after "<!"
+S_COMMENT  = 11
+S_ENT      = 12           ; after "&"
+S_RAW      = 13           ; a script's or style's content
+
+; Tag ids, as tagnames lists them.
+T_A        = 1
+T_TITLE    = 2
+T_HEAD     = 3
+T_BODY     = 4
+T_SCRIPT   = 5
+T_STYLE    = 6
+
+ACT_PARA   = 1
+ACT_LINE   = 2
+ACT_BR     = 3
+
+   * = $0801
+   !word basicend
+   !word 2026
+   !byte $9e
+   !byte $30 + start / 1000, $30 + (start / 100) % 10, $30 + (start / 10) % 10, $30 + start % 10
+   !byte 0
+basicend
+   !word 0
+
+start
+   lda #0
+   sta $D020
+   sta $D021
+   sta linkcount
+   lda #<msgtitle
+   ldy #>msgtitle
+   jsr print
+   lda #0
+   sta sw_stat            ; a write to status resets the chip
+   lda #%00001011         ; DTR, RTS, receive interrupt off
+   sta sw_cmd
+   lda #0
+   sta sw_turbo           ; enhanced speed 230400
+   sta sw_ctrl            ; which a zero baud field selects
+   lda #ETOP
+   bne askat
+
+askurl
+   lda #EROW
+askat
+   sta erow
+   jsr pushhist
+   ldx #0
+-  lda prefill,x
+   sta urlbuf,x
+   beq +
+   inx
+   bne -
++  stx urllen
+   jsr editurl
+
+; Fetch urlbuf. The modem's own text, before carrier, goes to the screen as is:
+; the echo, "Trying...", then CONNECT, or why it failed and NO ANSWER.
+dial
+   lda #P_CLS
+   jsr out
+   jsr clrregs
+   lda #0
+   sta linkcount
+   sta plussent
+   sta follow
+   jsr resync
+   ldx #0
+-  lda atdt,x
+   beq +
+   jsr send
+   inx
+   bne -
++  jsr trat
+   stx tratx
+   ldx #0
+-  cpx tratx
+   bne ++
+   lda #$2B               ; "+tr", before the scheme's ":"
+   jsr send
+   lda #$54
+   jsr send
+   lda #$52
+   jsr send
+++ lda urlbuf,x
+   beq +
+   jsr asc2key
+   jsr send
+   inx
+   bne -
++  lda #P_CR
+   jsr send
+   jsr lineclr
+dloop
+   jsr getbyte
+   ldx rxcarrier
+   bne pagestart
+   pha
+   jsr out
+   pla
+   cmp #P_CR
+   beq +
+   jsr lineadd
+   jmp dloop
++  lda #<msgno            ; NO ANSWER, NO CARRIER
+   ldy #>msgno
+   jsr startsw
+   bcs +
+   lda #<msgerr
+   ldy #>msgerr
+   jsr startsw
+   bcs +
+   jsr lineclr
+   jmp dloop
++  jmp endmenu
+
+; A RETURN, and its ERROR read: whatever a hang-up's +++ left in the modem's
+; command line goes with it, as does anything still unread from the last page.
+; A page still coming (Browse run again after RUN/STOP-RESTORE) takes that
+; RETURN as data: its NO CARRIER asks for another.
+resync
+   lda #P_CR
+   jsr send
+   jsr lineclr
+-  jsr getbyte
+   cmp #P_CR
+   beq +
+   jsr lineadd
+   jmp -
++  lda #<msgerr
+   ldy #>msgerr
+   jsr startsw
+   bcs ++
+   lda #<msgnocarr
+   ldy #>msgnocarr
+   jsr endsw
+   bcs resync
+   jsr lineclr
+   jmp -
+++ rts
+
+; The modem's second before +++ runs from the end of the dial, which returns
+; only once the page's headers are in: from its first byte, not the RETURN.
+pagestart
+   pha
+   jsr marktime
+   jsr pageinit
+   pla
+ploop
+   jsr parse
+   lda hangup
+   bne quit
+   lda pstate
+   cmp #S_RAW
+   beq rawskip
+-  jsr charin             ; a download sends nothing for as long as it takes
+   bcc +
+   lda STKEY
+   cmp #$7F
+   bne -
+   lda #1                 ; RUN/STOP: hang up, keeping what is shown
+   sta hangup
+   sta stopped
+   bne quit
++  ldx rxcarrier
+   bne ploop
+   beq trailer
+
+; A script's or style's content, where only a "<" can matter, read as fast as
+; it comes: 26 cycles a byte, inside the 34 the modem spaces them at 230400.
+; A page's head can be hundreds of KB of these (lite.cnn.com's is 243 KB).
+rawskip
+-  lda sw_stat
+   tax
+   and #ST_RXFULL
+   beq -
+   txa
+   and #ST_DCD
+   bne +
+   lda sw_data
+   cmp #A_LT
+   bne -
+   beq ploop
++  lda #0
+   sta rxcarrier
+   lda sw_data
+
+; Carrier gone: through NO CARRIER's line. A last page byte read just as carrier
+; dropped can start that line, so its end is what is matched.
+trailer
+   pha
+   jsr lineclr
+   pla
+-  cmp #P_CR
+   beq +
+   jsr lineadd
+   jmp ++
++  lda #<msgnocarr
+   ldy #>msgnocarr
+   jsr endsw
+   bcs pagedone
+   jsr lineclr
+++ jsr getbyte
+   jmp -
+
+; Q, and no more links can be kept: hang up. The modem takes +++ only after a
+; second without a key, and answers it after another, while the page goes on
+; arriving, unread here.
+quit
+   lda #0
+   sta hangup
+-  jsr elapsed
+   cmp #GUARD
+   bcs +
+   jsr charin
+   bcs -
+   ldx rxcarrier
+   bne -
+   jmp trailer
++  lda sw_stat
+   and #ST_DCD
+   bne +                  ; the page ended first: nothing to hang up
+   lda #$2B               ; "+"
+   jsr send
+   jsr send
+   jsr send
+   jsr marktime
+   lda #1
+   sta plussent
++
+-  jsr getbyte
+   ldx rxcarrier
+   bne -
+   jmp trailer
+
+pagedone
+   lda plussent           ; +++ sent: past the modem's answer, which comes a
+   beq ++                 ; second after it even if the page had ended by then
+-  jsr elapsed
+   cmp #GUARD+20
+   bcs +
+   jsr charin
+   jmp -
++  lda #0
+   sta plussent
+++ lda follow             ; a link chosen, R or back while the page was coming
+   bne pgo
+   jsr endlink
+   jsr newline
+   lda stopped
+   beq +
+   ldx #0
+-  lda msgstop,x
+   beq +
+   stx tx
+   jsr putc
+   ldx tx
+   inx
+   bne -
++  jsr newline
+   lda follow             ; or at the pager, on the page's last line
+   bne pgo
+   lda linkcount
+   beq endmenu
+   lda skip
+   bne +                  ; Q: straight to the list
+   lda lines
+   beq +
+   jsr more               ; the page's last screen, as any other
+   lda follow
+   bne pgo
++  jmp listview
+pgo
+   ldx follow
+   lda #0
+   sta follow
+   cpx #2
+   bne +
+   jmp askurl             ; / at the pager
++  jmp dial
+
+; A page with no links, or a fetch that failed: what it showed stays.
+endmenu
+   jsr bottom
+   lda #<msgend
+   ldy #>msgend
+   jsr print
+   jsr release
+emkeys
+   jsr charin             ; nothing is expected: anything that comes is dropped
+   jsr GETIN
+   beq emkeys
+   cmp #P_SLASH
+   bne +
+   jmp askurl
++  jsr navkey
+   cpx #2
+   bne emkeys
+   jmp dial
+
+; ---- The link list -------------------------------------------------------------
+
+; The page's links, a row each: "n text". The cursor keys choose one, the list
+; scrolling past either end of the screen; SPACE pages on; RETURN, or a digit
+; for the first ten, follows one.
+listview
+   lda #0
+   sta lsel
+   sta ltop
+   jsr release            ; the key that ended the page: let go first
+lvdraw
+   lda #P_CLS
+   jsr out
+   jsr clrregs
+   lda ltop
+   sta li
+-  lda li
+   cmp linkcount
+   bcs +
+   sec
+   sbc ltop
+   cmp #PAGELINES
+   bcs +
+   jsr lvrow
+   inc li
+   bne -
++  jsr bottom
+   lda #<msglist
+   ldy #>msglist
+   jsr print
+   jsr lvmark
+lvkeys
+   jsr charin
+   jsr GETIN
+   beq lvkeys
+   cmp #K_DOWN
+   beq lvnext
+   cmp #K_RIGHT
+   beq lvnext
+   cmp #K_UP
+   beq lvprev
+   cmp #K_LEFT
+   beq lvprev
+   cmp #A_SP
+   bne +
+   jmp lvpage
++  cmp #P_CR
+   bne +
+   ldx lsel
+   jmp lvgo
++  cmp #P_SLASH
+   bne +
+   jmp askurl
++  cmp #P_ZERO
+   bcc +
+   cmp #P_ZERO+10
+   bcs +
+   sbc #P_ZERO-1          ; carry clear: less P_ZERO
+   cmp linkcount
+   bcs lvkeys
+   tax
+   jmp lvgo
++  jsr navkey             ; R, and back
+   cpx #2
+   bne lvkeys
+   jmp dial
+lvgo
+   jsr golink
+   jmp dial
+lvnext
+   jsr rvs
+   inc lsel
+   lda lsel
+   cmp linkcount
+   bcc +
+   lda #0                 ; past the last: the first
+   sta lsel
+   sta ltop
+   jmp lvdraw
++  sec
+   sbc ltop
+   cmp #PAGELINES
+   bcc lvmove
+   lda lsel               ; past the screen: the next, from it
+   sta ltop
+   jmp lvdraw
+lvprev
+   jsr rvs
+   lda lsel
+   bne +
+   ldx linkcount          ; before the first: the last
+   dex
+   stx lsel
+   jmp lvback
++  dec lsel
+   lda lsel
+   cmp ltop
+   bcs lvmove
+lvback                    ; above the screen: the one that ends with it
+   lda lsel
+   sec
+   sbc #PAGELINES-1
+   bcs +
+   lda #0
++  sta ltop
+   jmp lvdraw
+lvmove
+   jsr lvmark
+   jmp lvkeys
+lvpage
+   jsr release            ; SPACE pages once a press; a cursor key held scrolls on
+   lda ltop
+   clc
+   adc #PAGELINES
+   cmp linkcount
+   bcc +
+   lda #0
++  sta ltop
+   sta lsel
+   jmp lvdraw
+
+; lsel's row in reverse.
+lvmark
+   lda lsel
+   sec
+   sbc ltop
+   sta sel
+   jmp rvs
+
+; Link li as a row: its number, then its text in cyan, to the 39th column.
+lvrow
+   lda #P_WHITE
+   jsr out
+   lda li
+   jsr prdec
+   iny                    ; and the space
+   sty lcol
+   lda #A_SP
+   jsr out
+   lda #P_CYAN
+   jsr out
+   ldx li
+   lda txtplo,x
+   sta scr
+   lda txtphi,x
+   sta scr+1
+   ldy #0
+-  lda (scr),y
+   beq +
+   jsr asc2pet
+   jsr out
+   iny
+   tya
+   clc
+   adc lcol
+   cmp #WIDTH
+   bcc -
++  ldx regcount           ; its region: at most PAGELINES of them, under REGMAX
+   tya
+   sta reglen,x
+   lda lcol
+   sta regcol,x
+   lda li
+   sec
+   sbc ltop
+   sta regrow,x
+   lda li
+   clc
+   adc #1
+   sta reglink,x
+   inc regcount
+   lda #P_CR
+   jmp out
+
+; A, 0-255, in decimal; Y the digits printed.
+prdec
+   ldy #0
+   ldx #0
+-  cmp #100
+   bcc +
+   sbc #100
+   inx
+   bne -
++  sta pd
+   txa
+   beq +
+   ora #P_ZERO
+   jsr out
+   iny
++  ldx #0
+   lda pd
+-  cmp #10
+   bcc +
+   sbc #10
+   inx
+   bne -
++  sta pd
+   txa
+   bne +
+   cpy #0                 ; a tens 0 only after a hundreds digit
+   beq ++
++  txa
+   ora #P_ZERO
+   jsr out
+   iny
+++ lda pd
+   ora #P_ZERO
+   jsr out
+   iny
+   rts
+
+; The modem's lines: the first three characters in mline, the last three in
+; mtail.
+lineclr
+   lda #0
+   sta mlen
+   ldx #2
+-  sta mline,x
+   sta mtail,x
+   dex
+   bpl -
+   rts
+
+; A to the line, A kept.
+lineadd
+   ldx mtail+1
+   stx mtail
+   ldx mtail+2
+   stx mtail+1
+   sta mtail+2
+   ldx mlen
+   cpx #3
+   bcs +
+   sta mline,x
+   inc mlen
++  rts
+
+; Carry set if the line starts (startsw) or ends (endsw) with the three bytes
+; at A/Y.
+startsw
+   sta ptr
+   sty ptr+1
+   ldy #2
+-  lda (ptr),y
+   cmp mline,y
+   bne +
+   dey
+   bpl -
+   sec
+   rts
++  clc
+   rts
+endsw
+   sta ptr
+   sty ptr+1
+   ldy #2
+-  lda (ptr),y
+   cmp mtail,y
+   bne +
+   dey
+   bpl -
+   sec
+   rts
++  clc
+   rts
+
+; The jiffy clock now, and the jiffies since then in A, at most 255. Read with
+; the IRQ masked: one between the two bytes carries into the second, 255 ahead.
+marktime
+   sei
+   lda JIFFY+1
+   sta since
+   lda JIFFY
+   cli
+   sta since+1
+   rts
+; X where "+tr" goes in urlbuf, at its ":", for http:// and https://; $FF for
+; any other.
+trat
+   ldx #0
+-  lda urlbuf,x
+   ora #$20
+   cmp httpname,x
+   bne ++
+   inx
+   cpx #4
+   bne -
+   lda urlbuf,x
+   ora #$20
+   cmp #$73               ; "s"
+   bne +
+   inx
++  lda urlbuf,x
+   cmp #A_COLON
+   beq +
+++ ldx #$FF
++  rts
+
+; The cursor to the bottom row, where the prompts go.
+bottom
+   clc
+   ldx #24
+   ldy #0
+   jmp PLOT
+
+; ---- Links on the screen ------------------------------------------------------
+
+clrregs
+   lda #0
+   sta regcount
+   lda #$FF
+   sta sel
+   rts
+
+; The first link on the screen chosen, if it has one.
+selfirst
+   lda #$FF
+   sta sel
+   lda regcount
+   beq +
+   lda #0
+   sta sel
+   jsr rvs
++  rts
+
+; Every region of the chosen link in reverse, or back: a link wrapped onto
+; more than one line shows, and is chosen, as one.
+rvs
+   ldx sel
+   lda reglink,x
+   sta rvlink
+   ldx #0
+--
+   lda reglink,x
+   cmp rvlink
+   bne ++
+   ldy regrow,x
+   lda rowlo,y
+   clc
+   adc regcol,x
+   sta scr
+   lda rowhi,y
+   adc #0
+   sta scr+1
+   ldy #0
+-  lda (scr),y
+   eor #$80
+   sta (scr),y
+   iny
+   tya
+   cmp reglen,x
+   bcc -
+++ inx
+   cpx regcount
+   bcc --
+   rts
+
+; A key at the pager or the end of a page, in A. X is 0 for a key not handled
+; here (A kept), 1 for one handled, 2 for urlbuf to be dialed: a link chosen,
+; R, or the last URL back.
+navkey
+   cmp #K_DOWN
+   beq nnext
+   cmp #K_RIGHT
+   beq nnext
+   cmp #K_UP
+   beq nprev
+   cmp #K_LEFT
+   beq nprev
+   cmp #P_CR
+   bne +
+   jmp ngo
++  cmp #P_R
+   beq +
+   cmp #P_BACK
+   beq ++
+   cmp #P_QUES
+   bne +++
+   jsr help
+   ldx #1
+   rts
++++
+   ldx #0
+   rts
++  ldx #2
+   rts
+++ jsr pophist
+   ldx #1
+   bcs +
+   inx
++  rts
+
+; The next link's first region; the regions of one link are consecutive.
+nnext
+   ldx sel
+   cpx regcount
+   bcs ndone              ; none on this screen
+   jsr rvs
+   ldx sel
+   lda reglink,x
+   ldy regcount           ; once round at most: back here if it is the only one
+-  inx
+   cpx regcount
+   bcc +
+   ldx #0
++  cmp reglink,x
+   bne +
+   dey
+   bne -
++  stx sel
+   jsr rvs
+ndone
+   ldx #1
+   rts
+
+; The last link's first region.
+nprev
+   ldx sel
+   cpx regcount
+   bcs ndone
+   jsr rvs
+   ldx sel
+   lda reglink,x
+   ldy regcount
+-  dex
+   bpl +
+   ldx regcount
+   dex
++  cmp reglink,x
+   bne +
+   dey
+   bne -
+   beq ++                 ; the only one
++  lda reglink,x          ; its last region: back to its first
+-  cpx #0
+   beq ++
+   cmp reglink-1,x
+   bne ++
+   dex
+   bne -
+++ stx sel
+   jsr rvs
+   jmp ndone
+
+ngo
+   ldx sel
+   cpx regcount
+   bcs ndone
+   lda reglink,x
+   tax
+   dex
+   jsr golink
+   ldx #2
+   rts
+
+; Link X's URL to urlbuf, the page left kept for back.
+golink
+   stx gl
+   jsr pushhist
+   ldx gl
+   lda urlplo,x
+   sta scr
+   lda urlphi,x
+   sta scr+1
+   ldy #0
+-  lda (scr),y
+   sta urlbuf,y
+   beq +
+   iny
+   bne -
++  sty urllen
+   rts
+
+; urlbuf onto the history, the oldest going once it holds HISTN.
+pushhist
+   lda urlbuf
+   beq +++
+   ldx histtop
+   lda histlo,x
+   sta scr
+   lda histhi,x
+   sta scr+1
+   ldy #0
+-  lda urlbuf,y
+   sta (scr),y
+   beq +
+   iny
+   bne -
++  inx
+   cpx #HISTN
+   bcc +
+   ldx #0
++  stx histtop
+   lda histn
+   cmp #HISTN
+   bcs +++
+   inc histn
++++
+   rts
+
+; The last URL off the history into urlbuf; carry set for none.
+pophist
+   lda histn
+   bne +
+   sec
+   rts
++  dec histn
+   ldx histtop
+   bne +
+   ldx #HISTN
++  dex
+   stx histtop
+   jsr histget
+   clc
+   rts
+
+; History slot X into urlbuf.
+histget
+   lda histlo,x
+   sta scr
+   lda histhi,x
+   sta scr+1
+   ldy #0
+-  lda (scr),y
+   sta urlbuf,y
+   beq +
+   iny
+   bne -
++  sty urllen
+   rts
+
+; The keys, over whatever the screen shows, until a key; the screen is put
+; back as it was.
+help
+   sec
+   jsr PLOT
+   stx hrow
+   sty hcol
+   lda COLOR
+   sta hcolor
+   ldx #0
+-  lda SCREEN,x
+   sta SAVE,x
+   lda SCREEN+$100,x
+   sta SAVE+$100,x
+   lda SCREEN+$200,x
+   sta SAVE+$200,x
+   lda SCREEN+$2E8,x
+   sta SAVE+$2E8,x
+   lda COLORRAM,x
+   sta SAVE+$400,x
+   lda COLORRAM+$100,x
+   sta SAVE+$500,x
+   lda COLORRAM+$200,x
+   sta SAVE+$600,x
+   lda COLORRAM+$2E8,x
+   sta SAVE+$6E8,x
+   inx
+   bne -
+   lda #<msghelp
+   ldy #>msghelp
+   jsr print
+   jsr release
+-  jsr GETIN
+   beq -
+   jsr release
+   ldx #0
+-  lda SAVE,x
+   sta SCREEN,x
+   lda SAVE+$100,x
+   sta SCREEN+$100,x
+   lda SAVE+$200,x
+   sta SCREEN+$200,x
+   lda SAVE+$2E8,x
+   sta SCREEN+$2E8,x
+   lda SAVE+$400,x
+   sta COLORRAM,x
+   lda SAVE+$500,x
+   sta COLORRAM+$100,x
+   lda SAVE+$600,x
+   sta COLORRAM+$200,x
+   lda SAVE+$6E8,x
+   sta COLORRAM+$2E8,x
+   inx
+   bne -
+   lda hcolor
+   sta COLOR
+   ldx hrow
+   ldy hcol
+   clc
+   jmp PLOT
+
+; Waits for every key to be let go, then empties the keyboard buffer: a key
+; held, repeating or bouncing from the screen before does not act on this one.
+release
+-  lda SFDX
+   cmp #$40
+   bne -
+   lda #0
+   sta NDX
+   rts
+
+; The character at column X of the line being shown is part of link A (0 for
+; none): its region begun or grown. X kept.
+addreg
+   bne +
+   sta prevmark
+   rts
++  cmp prevmark
+   bne +
+   ldy regcount           ; the same link on: one more character
+   lda reglen-1,y
+   clc
+   adc #1
+   sta reglen-1,y
+   rts
++  ldy regcount
+   cpy #REGMAX
+   bcs addfull
+   sta prevmark
+   sta reglink,y
+   lda lines
+   sta regrow,y
+   txa
+   sta regcol,y
+   lda #1
+   sta reglen,y
+   inc regcount
+   rts
+addfull
+   lda #0
+   sta prevmark
+   rts
+
+; Carry set once no more links can be kept: NMAX of them, or the pool under a
+; page from its end, short of room for another URL and text.
+listfull
+   lda linkcount
+   cmp #NMAX
+   bcs +
+   lda pend+1
+   cmp #>POOLEND-1
++  rts
+
+elapsed
+   sec
+   sei
+   lda JIFFY+1
+   sbc since
+   tax
+   lda JIFFY
+   cli
+   sbc since+1
+   beq +
+   ldx #$FF
++  txa
+   rts
+
+; ---- The URL line ------------------------------------------------------------
+
+; urlbuf edited on rows erow to erow+3, drawn into screen memory with a block
+; for the cursor at its end. Up and down step through the history, the line
+; as typed kept to come back to.
+editurl
+   lda #0
+   sta hpos
+   ldx erow
+   lda rowlo,x
+   sta dst
+   sta ptr
+   lda rowhi,x
+   sta dst+1
+   clc
+   adc #>(COLORRAM-SCREEN)
+   sta ptr+1
+   ldy #0
+-  lda #A_SP
+   sta (dst),y
+   lda #1                 ; white
+   sta (ptr),y
+   iny
+   cpy #160
+   bne -
+   ldy #3
+-  lda urlword,y
+   sta (dst),y
+   lda #7                 ; yellow
+   sta (ptr),y
+   dey
+   bpl -
+   lda dst
+   clc
+   adc #5
+   sta dst
+   bcc +
+   inc dst+1
++
+edraw
+   ldy #0
+-  cpy urllen
+   bcc +
+   beq ecur
+   lda #A_SP
+   bne ++
+ecur
+   lda #A_SP+$80          ; the cursor
+   bne ++
++  lda urlbuf,y
+   jsr asc2pet
+   jsr p2s
+++ sta (dst),y
+   iny
+   cpy #URLMAX+1
+   bcc -
+ekey
+   jsr charin
+   jsr GETIN
+   beq ekey
+   cmp #P_CR
+   bne +
+   ldx urllen
+   beq ekey
+   rts
++  cmp #P_DEL
+   bne +
+   ldx urllen
+   beq ekey
+   dex
+   stx urllen
+   lda #0
+   sta urlbuf,x
+   beq edraw
++  cmp #K_UP
+   beq eolder
+   cmp #K_DOWN
+   beq enewer
+   jsr key2asc
+   beq ekey
+   ldx urllen
+   cpx #URLMAX
+   bcs ekey
+   sta urlbuf,x
+   inx
+   stx urllen
+   lda #0
+   sta urlbuf,x
+   beq edraw
+eolder
+   ldx hpos
+   cpx histn
+   bcs ekey
+   txa
+   bne +
+-  lda urlbuf,x           ; leaving the line as typed: kept
+   sta draft,x
+   inx
+   cpx #URLMAX+1
+   bcc -
++  inc hpos
+   jmp eload
+enewer
+   ldx hpos
+   beq ekey
+   dex
+   stx hpos
+   bne eload
+-  lda draft,x
+   sta urlbuf,x
+   beq +
+   inx
+   bne -
++  stx urllen
+   jmp edraw
+eload                     ; entry hpos back: slot histtop - hpos
+   lda histtop
+   sec
+   sbc hpos
+   bcs +
+   adc #HISTN
++  tax
+   jsr histget
+   jmp edraw
+
+; PETSCII in A, as asc2pet gives it, as a screen code.
+p2s
+   cmp #$40
+   bcc p2sdone            ; $20-$3F as they are
+   cmp #$60
+   bcc p2s3f              ; $40-$5F
+   cmp #$80
+   bcc p2s60              ; $60-$7F
+   cmp #$C0
+   bcc p2sa0              ; $A0-$BF
+   and #$7F               ; $C0-$DF
+   rts
+p2sa0
+   eor #$C0
+   rts
+p2s3f
+   and #$3F
+   rts
+p2s60
+   and #$DF
+p2sdone
+   rts
+
+; A typed key in A as ASCII, or 0 (Z set) for one a URL cannot hold. Unshifted
+; letters are lower case, as the screen shows them; left arrow is "_", up
+; arrow "~".
+key2asc
+   cmp #$41
+   bcc +
+   cmp #$5B
+   bcs +
+   ora #$20
+   rts
++  cmp #$C1
+   bcc +
+   cmp #$DB
+   bcs +
+   and #$7F
+   rts
++  cmp #$5F
+   bne +
+   ora #0                 ; Z clear, as for any key kept
+   rts
++  cmp #$5E
+   bne +
+   lda #$7E
+   rts
++  cmp #$20
+   bcc +
+   cmp #$5E
+   bcc ++
++  lda #0
+++ rts
+
+; ASCII in A as the key that types it, for the modem's case-keeping line
+; (ModemText.h's CaseKept): lower case unshifted, capitals shifted.
+asc2key
+   cmp #$61
+   bcc +
+   cmp #$7B
+   bcs ++
+   and #$DF
+   rts
++  cmp #$41
+   bcc ++
+   cmp #$5B
+   bcs ++
+   ora #$80
+++ rts
+
+; ASCII in A as PETSCII for the lower-case character set; X and Y kept.
+asc2pet
+   cmp #$41
+   bcc ++
+   cmp #$5B
+   bcs +
+   ora #$80               ; capitals
+   rts
++  cmp #$61
+   bcc +++
+   cmp #$7B
+   bcs ++++
+   and #$DF               ; lower case
+   rts
+++ cmp #$20
+   bcs +
+   lda #$20
++  rts
++++
+   cmp #$5C               ; "\" is the pound sign
+   bne +
+   lda #$2F
+   rts
++  cmp #$5F
+   bne +
+   lda #$A4               ; "_"
+   rts
++  cmp #$60
+   bne +
+   lda #$27
++  rts
+++++
+   cmp #$7B
+   bne +
+   lda #$28
+   rts
++  cmp #$7D
+   bne +
+   lda #$29
+   rts
++  cmp #$7C
+   bne +
+   lda #$7D               ; the vertical bar graphic
+   rts
++  cmp #$7E
+   bne +
+   lda #$2D
+   rts
++  lda #$20
+   rts
+
+; ---- Output: lines, wrapping and the pager -------------------------------------
+
+pageinit
+   lda #P_CLS
+   jsr out
+   lda #P_WHITE
+   sta curcolor
+   sta lastcol
+   jsr out
+   lda #0
+   sta lines
+   sta linelen
+   sta pstate
+   sta rawtag
+   sta inlink
+   sta intitle
+   sta inhead
+   sta skip
+   sta upend
+   sta cpbig
+   sta linkcount
+   sta hangup
+   sta stopped
+   sta follow
+   sta curlink
+   jsr clrregs
+   lda #<pool
+   sta pend
+   lda #>pool
+   sta pend+1
+   lda #1
+   sta blanks             ; no blank line at the top
+   rts
+
+; ASCII in A onto the line, in curcolor. Spaces collapse, none starts a line,
+; and a full line breaks at its last space.
+putc
+   cmp #A_SP
+   bne pchar
+   ldx linelen
+   beq pret
+   lda linebuf-1,x
+   cmp #A_SP
+   beq pret
+   cpx #WIDTH
+   bcc +
+   jmp newline
++  lda #A_SP
+   bne pstore
+pchar
+   ldx linelen
+   cpx #WIDTH
+   bcc pstore
+   pha
+   jsr wrap
+   pla
+   ldx linelen
+pstore
+   sta linebuf,x
+   lda curcolor
+   sta linecol,x
+   lda curlink
+   sta linelink,x
+   inc linelen
+pret
+   rts
+
+wrap
+   ldx #WIDTH-1
+-  lda linebuf,x
+   cmp #A_SP
+   beq +
+   dex
+   bne -
+   lda #WIDTH             ; one word fills it: break mid-word
+   jsr emitline
+   lda #0
+   sta linelen
+   rts
++  stx wpos
+   txa
+   jsr emitline
+   ldy #0
+   ldx wpos
+   inx
+-  cpx #WIDTH
+   beq +
+   lda linebuf,x
+   sta linebuf,y
+   lda linecol,x
+   sta linecol,y
+   lda linelink,x
+   sta linelink,y
+   inx
+   iny
+   bne -
++  sty linelen
+   rts
+
+newline
+   ldx linelen
+   beq +
+   lda linebuf-1,x
+   cmp #A_SP
+   bne ++
+   dex
+   beq +++
+++ txa
+   jsr emitline
++++
+   lda #0
+   sta linelen
++  rts
+
+; One blank line at most, wherever breaks pile up.
+blankline
+   lda blanks
+   bne +
+   lda #0
+   jmp emitline
++  rts
+
+para
+   jsr newline
+   jmp blankline
+
+linebrk
+   lda linelen
+   bne newline
+   jmp blankline
+
+; The first A characters of linebuf to the screen, and RETURN.
+emitline
+   sta ecount
+   ldx skip
+   bne ++
+   ldx #0
+   stx prevmark
+-  cpx ecount
+   beq +
+   lda linecol,x
+   cmp lastcol
+   beq +++
+   sta lastcol
+   jsr out
++++
+   lda linebuf,x
+   jsr asc2pet
+   jsr out
+   lda linelink,x
+   jsr addreg
+   inx
+   bne -
++  lda #P_CR
+   jsr out
+   lda ecount
+   beq +
+   lda #0
+   sta blanks
+   beq ++++
++  inc blanks
+++++
+   inc lines
+   lda lines
+   cmp #PAGELINES
+   bcc ++
+   jmp more
+++ rts
+
+more
+   jsr bottom
+   lda #<msgmore
+   ldy #>msgmore
+   jsr print
+   jsr selfirst
+   jsr release
+mkeys
+   jsr GETIN
+   beq mkeys
+   jsr navkey
+   cpx #1
+   beq mkeys
+   bcc +
+   lda #1                 ; a link, R or back: no more output, and hang up
+   sta follow
+   sta hangup
+   sta skip
+   rts
++  cmp #P_STOP
+   bne +
+   lda #1                 ; RUN/STOP: hang up, the line in hand on a new screen
+   sta hangup
+   sta stopped
+   bne mcls
++  cmp #P_SLASH
+   bne +
+   lda #2                 ; a new URL, once the page is hung up
+   sta follow
+   lda #1
+   sta hangup
+   sta skip
+   rts
++  cmp #P_Q
+   bne +
+   lda #1
+   sta skip
+   jsr listfull           ; every link it can keep already in: hang up now
+   bcc +
+   lda #1
+   sta hangup
++
+mcls
+   lda #P_CLS
+   jsr out
+   jsr clrregs
+   lda #0
+   sta lines
+   lda #$FF
+   sta lastcol            ; the prompt's colors: name the next one again
+   rts
+
+showtitle
+   lda titlelen
+   beq +++
+   jsr newline
+   lda #P_YELLOW
+   sta curcolor
+   ldx #0
+-  cpx titlelen
+   beq +
+   lda titlebuf,x
+   stx tx
+   jsr putc
+   ldx tx
+   inx
+   bne -
++  jsr para
+   lda #P_WHITE
+   ldx inlink
+   beq +
+   lda #P_CYAN
++  sta curcolor
++++
+   rts
+
+; ---- The HTML parser -------------------------------------------------------------
+
+; One byte of the page, in A.
+parse
+   sta pbyte
+   ldx pstate
+   lda phi,x
+   pha
+   lda plo,x
+   pha
+   lda pbyte
+   rts
+
+plo
+   !byte <(st_text-1), <(st_tag-1), <(st_name-1), <(st_attrs-1), <(st_aname-1), <(st_aeq-1), <(st_aval0-1)
+   !byte <(st_avalq-1), <(st_avalu-1), <(st_skip-1), <(st_bang-1), <(st_comment-1), <(st_ent-1), <(st_raw-1)
+phi
+   !byte >(st_text-1), >(st_tag-1), >(st_name-1), >(st_attrs-1), >(st_aname-1), >(st_aeq-1), >(st_aval0-1)
+   !byte >(st_avalq-1), >(st_avalu-1), >(st_skip-1), >(st_bang-1), >(st_comment-1), >(st_ent-1), >(st_raw-1)
+
+st_text
+   cmp #A_LT
+   bne +
+   jsr tagstart
+   rts
++  cmp #A_AMP
+   bne +
+   lda #0
+   sta entlen
+   ldx #8
+-  sta entbuf,x
+   dex
+   bpl -
+   lda #S_ENT
+   sta pstate
+   rts
++  jmp textbyte
+
+st_raw
+   cmp #A_LT
+   bne +
+   jsr tagstart
++  rts
+
+tagstart
+   lda #0
+   sta tagclose
+   sta namelen
+   ldx #NAMEMAX
+-  sta namebuf,x
+   dex
+   bpl -
+   lda #S_TAG
+   sta pstate
+   rts
+
+st_tag
+   cmp #A_SLASH
+   bne +
+   lda #1
+   sta tagclose
+   lda #S_NAME
+   sta pstate
+   rts
++  ldx rawtag
+   beq +
+   lda #S_RAW             ; inside a script, only its end tag counts
+   sta pstate
+   rts
++  cmp #A_BANG
+   bne +
+   lda #0
+   sta dashes
+   lda #S_BANG
+   sta pstate
+   rts
++  cmp #A_QUES
+   bne +
+   lda #S_SKIP
+   sta pstate
+   rts
++  jsr namechar
+   bcc +
+   lda #S_NAME
+   sta pstate
+   lda pbyte
+   jmp st_name
++  lda #S_TEXT            ; no tag: the "<" was text
+   sta pstate
+   lda #A_LT
+   jsr textbyte
+   lda pbyte
+   jmp st_text
+
+st_name
+   jsr namechar
+   bcc nend
+   ldx namelen
+   cpx #NAMEMAX
+   bcs +
+   sta namebuf,x
++  cpx #NAMEMAX+1
+   bcs +
+   inc namelen            ; to NAMEMAX+1, which no name in the table matches
++  rts
+nend
+   jsr lookuptag
+   sta tagid
+   ldx rawtag
+   beq +
+   cmp rawtag
+   bne toraw
+   ldx tagclose
+   beq toraw
+   lda #0
+   sta rawtag
++  lda #0
+   sta hrefseen
+   sta capture
+   lda #S_ATTRS
+   sta pstate
+   lda pbyte
+   jmp st_attrs
+toraw
+   lda #S_RAW
+   sta pstate
+   rts
+
+st_attrs
+   cmp #A_GT
+   bne +
+   jmp tagend
++  cmp #A_SP+1
+   bcc +
+   cmp #A_SLASH
+   beq +
+   lda #0
+   sta anamelen
+   lda #S_ANAME
+   sta pstate
+   lda pbyte
+   jmp st_aname
++  rts
+
+st_aname
+   cmp #A_GT
+   bne +
+   jmp tagend
++  cmp #A_EQ
+   bne +
+   lda #S_AVAL0
+   sta pstate
+   rts
++  cmp #A_SP+1
+   bcs +
+   lda #S_AEQ
+   sta pstate
+   rts
++  cmp #A_SLASH
+   bne +
+   lda #S_ATTRS
+   sta pstate
+   rts
++  jsr namechar
+   ldx anamelen
+   cpx #4
+   bcs +
+   sta aname,x
++  cpx #5
+   bcs +
+   inc anamelen           ; to 5, which is no "href"
++  rts
+
+st_aeq
+   cmp #A_SP+1
+   bcc ++
+   cmp #A_EQ
+   bne +
+   lda #S_AVAL0
+   sta pstate
+   rts
++  cmp #A_GT
+   bne +
+   jmp tagend
++  lda #S_ATTRS
+   sta pstate
+   lda pbyte
+   jmp st_attrs
+++ rts
+
+st_aval0
+   cmp #A_SP+1
+   bcc ++
+   cmp #A_GT
+   bne +
+   jmp tagend
++  ldx #0                 ; kept only for an opening <a>'s href
+   lda tagid
+   cmp #T_A
+   bne nocap
+   lda tagclose
+   bne nocap
+   lda anamelen
+   cmp #4
+   bne nocap
+-  lda aname,x
+   cmp hrefname,x
+   bne +
+   inx
+   cpx #4
+   bne -
+   lda #0
+   sta hreflen
+   sta hrefovf
+   sta hrefbuf
+   lda #1
+   sta hrefseen
+   bne nocap
++  ldx #0
+nocap
+   stx capture
+   lda pbyte
+   cmp #A_QUOT
+   beq +
+   cmp #A_APOS
+   bne +++
++  sta quote
+   lda #S_AVALQ
+   sta pstate
+++ rts
++++
+   lda #S_AVALU
+   sta pstate
+   lda pbyte
+   jmp st_avalu
+
+st_avalq
+   cmp quote
+   bne valbyte
+   lda #S_ATTRS
+   sta pstate
+   rts
+
+st_avalu
+   cmp #A_SP+1
+   bcs +
+   lda #S_ATTRS
+   sta pstate
+   rts
++  cmp #A_GT
+   bne valbyte
+   jmp tagend
+
+valbyte
+   ldx capture
+   beq +
+   ldx hreflen
+   cpx #HREFMAX
+   bcs ++
+   sta hrefbuf,x
+   lda #0
+   sta hrefbuf+1,x
+   inc hreflen
++  rts
+++ lda #1
+   sta hrefovf
+   rts
+
+st_skip
+   cmp #A_GT
+   bne +
+   lda #S_TEXT
+   sta pstate
++  rts
+
+st_bang
+   cmp #A_DASH
+   bne +
+   inc dashes
+   lda dashes
+   cmp #2
+   bne ++
+   lda #0
+   sta dashes
+   lda #S_COMMENT
+   sta pstate
+   rts
++  cmp #A_GT
+   bne +
+   lda #S_TEXT
+   sta pstate
+   rts
++  lda #S_SKIP            ; <!DOCTYPE ...>
+   sta pstate
+++ rts
+
+st_comment
+   cmp #A_DASH
+   bne +
+   lda dashes
+   cmp #2
+   bcs ++
+   inc dashes
+   rts
++  cmp #A_GT
+   bne +
+   lda dashes
+   cmp #2
+   bcc +
+   lda #S_TEXT
+   sta pstate
+   rts
++  lda #0
+   sta dashes
+++ rts
+
+; A letter or digit in A: carry set, letters in lower case.
+namechar
+   cmp #$30
+   bcc +
+   cmp #$3A
+   bcc ++
+   cmp #$41
+   bcc +
+   cmp #$5B
+   bcc +++
+   cmp #$61
+   bcc +
+   cmp #$7B
+   bcc ++
++  clc
+   rts
++++
+   ora #$20
+++ sec
+   rts
+
+; The tag in namebuf as its id in A, 0 for one not listed.
+lookuptag
+   lda namelen
+   beq ++
+   cmp #NAMEMAX+1
+   bcs ++
+   lda #<tagnames
+   sta ptr
+   lda #>tagnames
+   sta ptr+1
+   ldx #1
+--
+   ldy #0
+-  lda (ptr),y
+   cmp namebuf,y
+   bne +
+   iny
+   cpy #NAMEMAX
+   bne -
+   txa
+   rts
++  clc
+   lda ptr
+   adc #NAMEMAX
+   sta ptr
+   bcc +
+   inc ptr+1
++  inx
+   cpx #NTAGS+1
+   bne --
+++ lda #0
+   rts
+
+tagend
+   lda #S_TEXT
+   sta pstate
+   ldx tagid
+   lda tagclose
+   bne tclose
+   cpx #T_A
+   bne +
+   jsr endlink            ; an <a> never closed ends at the next
+   lda hrefseen
+   beq tret
+   jmp startlink
++  cpx #T_TITLE
+   bne +
+   lda #1
+   sta intitle
+   lda #0
+   sta titlelen
+   rts
++  cpx #T_HEAD
+   bne +
+   lda #1
+   sta inhead
+   rts
++  cpx #T_BODY
+   bne +
+   lda #0
+   sta inhead
+   rts
++  cpx #T_SCRIPT
+   beq +
+   cpx #T_STYLE
+   bne tact
++  stx rawtag
+   lda #S_RAW
+   sta pstate
+tret
+   rts
+tact
+   lda tagact,x
+   beq tret
+   cmp #ACT_PARA
+   bne +
+   jmp para
++  cmp #ACT_LINE
+   bne +
+   jmp newline
++  jmp linebrk
+tclose
+   cpx #T_A
+   bne +
+   jmp endlink
++  cpx #T_TITLE
+   bne +
+   lda #0
+   sta intitle
+   jmp showtitle
++  cpx #T_HEAD
+   bne +
+   lda #0
+   sta inhead
+   rts
++  lda tagact,x
+   cmp #ACT_PARA
+   bne +
+   jmp para
++  cmp #ACT_LINE
+   bne tret
+   jmp newline
+
+; ---- Text: UTF-8 and entities --------------------------------------------------
+
+; A byte of text in A.
+textbyte
+   cmp #$80
+   bcs tb8
+   ldx #0
+   stx upend              ; a sequence cut short is dropped
+   cmp #A_SP+1
+   bcs +
+   lda #A_SP              ; every control code is white space
++  jmp sinkchar
+tb8
+   cmp #$C0
+   bcs tblead
+   ldx upend
+   beq +                  ; a stray continuation byte
+   and #$3F
+   ldx #6
+-  asl cplo
+   rol cphi
+   dex
+   bne -
+   ora cplo
+   sta cplo
+   dec upend
+   bne +
+   jmp emitcp
++  rts
+tblead
+   ldx #0
+   stx cphi
+   stx cpbig
+   cmp #$E0
+   bcs +
+   and #$1F
+   ldx #1
+   bne ++
++  cmp #$F0
+   bcs +
+   and #$0F
+   ldx #2
+   bne ++
++  and #$07               ; past 16 bits: shown as "?"
+   ldx #3
+   inc cpbig
+++ sta cplo
+   stx upend
+   rts
+
+st_ent
+   cmp #A_SEMI
+   beq entdone
+   cmp #A_HASH
+   beq +
+   jsr namechar
+   bcc entlit
++  ldx entlen
+   cpx #8
+   bcs entlit
+   lda pbyte
+   sta entbuf,x
+   inc entlen
+   rts
+entlit                    ; no entity: the "&" and what followed were text
+   lda #S_TEXT
+   sta pstate
+   lda #A_AMP
+   jsr textbyte
+   ldx #0
+-  cpx entlen
+   beq +
+   lda entbuf,x
+   stx ex
+   jsr textbyte
+   ldx ex
+   inx
+   bne -
++  lda pbyte
+   jmp st_text
+
+entdone
+   lda #S_TEXT
+   sta pstate
+   lda entbuf
+   cmp #A_HASH
+   beq entnum
+   lda entlen
+   cmp #7
+   bcs entunk
+   lda #<entnames
+   sta ptr
+   lda #>entnames
+   sta ptr+1
+   ldx #NENTS
+--
+   ldy #0
+-  lda (ptr),y
+   cmp entbuf,y
+   bne +
+   iny
+   cpy #6
+   bne -
+   lda (ptr),y
+   jmp sinkchar
++  clc
+   lda ptr
+   adc #7
+   sta ptr
+   bcc +
+   inc ptr+1
++  dex
+   bne --
+entunk
+   lda #A_QUES
+   jmp sinkchar
+
+entnum
+   lda entlen
+   cmp #2
+   bcc entunk
+   lda #0
+   sta cplo
+   sta cphi
+   sta cpbig
+   ldx #1
+   lda entbuf+1
+   ora #$20
+   cmp #$78               ; "x"
+   bne entdec
+   inx
+-  lda entbuf,x
+   beq entcp
+   jsr hexval
+   bcs entunk
+   ldy #4
+--
+   asl cplo
+   rol cphi
+   dey
+   bne --
+   ora cplo
+   sta cplo
+   inx
+   bne -
+entdec
+-  lda entbuf,x
+   beq entcp
+   sec
+   sbc #$30
+   cmp #10
+   bcs entunk
+   sta dv
+   asl cplo               ; cp * 10, as cp * 2 + cp * 8
+   rol cphi
+   lda cplo
+   sta t0
+   lda cphi
+   sta t1
+   asl cplo
+   rol cphi
+   asl cplo
+   rol cphi
+   clc
+   lda cplo
+   adc t0
+   sta cplo
+   lda cphi
+   adc t1
+   sta cphi
+   clc
+   lda cplo
+   adc dv
+   sta cplo
+   bcc +
+   inc cphi
++  inx
+   bne -
+entcp
+   jmp emitcp
+
+; A hex digit in A as its value, carry clear; carry set for none.
+hexval
+   cmp #$30
+   bcc ++
+   cmp #$3A
+   bcc +
+   ora #$20
+   cmp #$61
+   bcc ++
+   cmp #$67
+   bcs ++
+   sbc #$56               ; carry clear: less $57
+   clc
+   rts
++  sbc #$2F               ; carry clear: less $30
+   clc
+   rts
+++ sec
+   rts
+
+; The code point in cphi/cplo as text.
+emitcp
+   lda cpbig
+   bne +
+   jsr mapcp
+   jmp sinkchar
++  lda #A_QUES
+   jmp sinkchar
+
+; The code point in cphi/cplo as one ASCII character in A, 0 for none.
+mapcp
+   lda cphi
+   bne +
+   lda cplo
+   bmi +
+   cmp #A_SP
+   bcs ++
+   lda #A_SP
+++ rts
++  ldx #0
+-  lda cpmap,x
+   cmp cplo
+   bne +
+   lda cpmap+1,x
+   cmp cphi
+   bne +
+   lda cpmap+2,x
+   rts
++  inx
+   inx
+   inx
+   cpx #cpmapend-cpmap
+   bne -
+   lda #A_QUES
+   rts
+
+; ASCII text in A (0 for none) to wherever the parser is: the title, nowhere
+; in the head, or the page.
+sinkchar
+   cmp #0                 ; callers arrive with flags from a compare, not from A
+   beq ++
+   ldx intitle
+   bne +
+   ldx inhead
+   bne ++
+   ldx inlink
+   beq putcj
+   jsr linkchar
+putcj
+   jmp putc
++  cmp #A_SP
+   bne +
+   ldx titlelen
+   beq ++
+   lda titlebuf-1,x
+   cmp #A_SP
+   beq ++
+   lda #A_SP
++  ldx titlelen
+   cpx #WIDTH
+   bcs ++
+   sta titlebuf,x
+   inc titlelen
+++ rts
+
+; ---- Links -------------------------------------------------------------------
+
+; The text of the link being read, A kept.
+linkchar
+   pha
+   cmp #A_SP
+   bne +
+   ldx ltlen
+   beq ++
+   lda ltext-1,x
+   cmp #A_SP
+   beq ++
+   lda #A_SP
++  ldx ltlen
+   cpx #LTMAX
+   bcs ++
+   sta ltext,x
+   inc ltlen
+++ pla
+   rts
+
+; A link that resolves: its URL into the pool, and its text after it by
+; endlink.
+startlink
+   lda hrefovf
+   bne +
+   jsr listfull
+   bcs +
+   lda pend
+   sta dst
+   lda pend+1
+   sta dst+1
+   jsr resolve
+   bcs +
+   ldx linelen            ; right after another link: a space between them
+   beq lsep
+   lda linelink-1,x
+   beq lsep
+   lda linebuf-1,x
+   cmp #A_SP
+   beq lsep
+   lda #A_SP
+   jsr putc
+lsep
+   ldx linkcount
+   lda pend
+   sta urlplo,x
+   lda pend+1
+   sta urlphi,x
+   sec                    ; past its 0
+   lda pend
+   adc rlen
+   sta pend
+   bcc ++
+   inc pend+1
+++ inx
+   stx curlink
+   lda #1
+   sta inlink
+   lda #0
+   sta ltlen
+   lda #P_CYAN
+   sta curcolor
++  rts
+
+endlink
+   lda inlink
+   bne +
+   rts
++  lda #0
+   sta inlink
+   sta curlink
+   lda #P_WHITE
+   sta curcolor
+   ldx ltlen
+   beq +
+   lda ltext-1,x
+   cmp #A_SP
+   bne ++
+   dex
+   bne ++
++  lda #A_DASH            ; no text, as an image's link has
+   sta ltext
+   ldx #1
+++ stx ltlen
+   ldx linkcount
+   lda pend
+   sta txtplo,x
+   sta dst
+   lda pend+1
+   sta txtphi,x
+   sta dst+1
+   ldy #0
+-  cpy ltlen
+   beq +
+   lda ltext,y
+   sta (dst),y
+   iny
+   bne -
++  lda #0
+   sta (dst),y
+   sec
+   tya
+   adc pend
+   sta pend
+   bcc +
+   inc pend+1
++  inc linkcount
+   lda skip               ; Q, and no more can be kept: hang up
+   beq +
+   jsr listfull
+   bcc +
+   lda #1
+   sta hangup
++  rts
+
+; hrefbuf resolved against urlbuf into dst. Carry set for a link not
+; followed: a fragment of this page, another scheme, or too long.
+resolve
+   lda #0
+   sta rlen
+   sta rovf
+   ldx #0
+-  lda hrefbuf,x
+   beq ++
+   cmp #A_HASH
+   beq +
+   inx
+   bne -
++  lda #0
+   sta hrefbuf,x
+++ lda hrefbuf
+   bne +
+rfail
+   sec
+   rts
++  jsr isabs
+   bcs rhref
+   ldx #0
+-  lda hrefbuf,x          ; "mailto:", "javascript:"
+   beq +
+   cmp #A_COLON
+   beq rfail
+   cmp #A_SLASH
+   beq +
+   cmp #A_QUES
+   beq +
+   inx
+   bne -
++  jsr basescan
+   lda hrefbuf
+   cmp #A_SLASH
+   bne +
+   ldx bhostend
+   lda hrefbuf+1
+   cmp #A_SLASH
+   bne rbase
+   ldx bscheme            ; "//host/path": this page's scheme
+   bpl rbase
++  ldx bquery
+   cmp #A_QUES
+   beq rbase
+   ldx bslash             ; relative: from this page's directory
+   beq +
+   inx
+   bne rbase
++  ldx bhostend
+   jsr copybase
+   lda #A_SLASH
+   jsr rput
+   jmp rhref
+rbase
+   jsr copybase
+rhref
+   ldx #0
+-  lda hrefbuf,x
+   beq +
+   cmp #A_AMP
+   bne rput1
+   jsr isamp
+   bcc rput1
+   inx                    ; "&amp;" is "&"
+   inx
+   inx
+   inx
+rput1
+   jsr rput
+   inx
+   bne -
++  ldy rlen
+   lda #0
+   sta (dst),y
+   lda rovf
+   cmp #1
+   rts
+
+; Carry set if hrefbuf starts with http:// or https://.
+isabs
+   ldx #0
+-  lda hrefbuf,x
+   ora #$20
+   cmp httpname,x
+   bne ++
+   inx
+   cpx #4
+   bne -
+   lda hrefbuf,x
+   ora #$20
+   cmp #$73               ; "s"
+   bne +
+   inx
++  lda hrefbuf,x
+   cmp #A_COLON
+   bne ++
+   lda hrefbuf+1,x
+   cmp #A_SLASH
+   bne ++
+   lda hrefbuf+2,x
+   cmp #A_SLASH
+   bne ++
+   sec
+   rts
+++ clc
+   rts
+
+; Carry set if "amp;" follows the "&" at hrefbuf,x; A is "&" either way.
+isamp
+   lda hrefbuf+1,x
+   cmp #$61
+   bne +
+   lda hrefbuf+2,x
+   cmp #$6D
+   bne +
+   lda hrefbuf+3,x
+   cmp #$70
+   bne +
+   lda hrefbuf+4,x
+   cmp #A_SEMI
+   bne +
+   lda #A_AMP
+   sec
+   rts
++  lda #A_AMP
+   clc
+   rts
+
+; Where urlbuf's parts end: bscheme past its ":", bhostend at the path,
+; bquery at the "?" or the end, bslash at the path's last "/" (0 for none).
+basescan
+   lda #0
+   sta bscheme
+   sta bslash
+   ldx #0
+-  lda urlbuf,x
+   beq ++
+   cmp #A_COLON
+   beq +
+   inx
+   bne -
++  lda urlbuf+1,x
+   cmp #A_SLASH
+   bne ++
+   lda urlbuf+2,x
+   cmp #A_SLASH
+   bne ++
+   inx
+   stx bscheme
+   inx
+   inx
+   bne +
+++ ldx #0
++
+-  lda urlbuf,x
+   beq +
+   cmp #A_SLASH
+   beq +
+   cmp #A_QUES
+   beq +
+   inx
+   bne -
++  stx bhostend
+-  lda urlbuf,x
+   beq +
+   cmp #A_QUES
+   beq +
+   cmp #A_SLASH
+   bne ++
+   stx bslash
+++ inx
+   bne -
++  stx bquery
+   rts
+
+; The first X characters of urlbuf to the link.
+copybase
+   stx cbn
+   ldx #0
+-  cpx cbn
+   beq +
+   lda urlbuf,x
+   jsr rput
+   inx
+   bne -
++  rts
+
+; A to the link being resolved, X kept.
+rput
+   ldy rlen
+   cpy #URLMAX
+   bcs +
+   sta (dst),y
+   inc rlen
+   rts
++  lda #1
+   sta rovf
+   rts
+
+; ---- The SwiftLink -------------------------------------------------------------
+
+; Send A, waiting for the transmitter; X and Y kept.
+send
+   pha
+-  lda sw_stat
+   and #ST_TXEMPTY
+   beq -
+   pla
+   sta sw_data
+   rts
+
+; To the screen, A lost, X and Y kept.
+out
+   jsr CHROUT
+   lda #0
+   sta QTSW               ; a '"' in the text would leave quote mode on
+   sta INSRT
+   rts
+
+print
+   sta pstr+1
+   sty pstr+2
+   ldy #0
+pstr
+   lda $FFFF,y
+   beq +
+   jsr CHROUT
+   iny
+   bne pstr
+   inc pstr+2             ; the help page runs past 256 bytes
+   bne pstr
++  rts
+
+; The next received byte in A, and in rxcarrier whether carrier was up when it
+; came (DCD is sampled with receive-full, before the byte is read).
+getbyte
+-  lda sw_stat
+   tax
+   and #ST_RXFULL
+   beq -
+   txa
+   and #ST_DCD
+   eor #ST_DCD
+   sta rxcarrier
+   lda sw_data
+   rts
+
+; getbyte without the wait: carry set for no byte.
+charin
+   lda sw_stat
+   tax
+   and #ST_RXFULL
+   bne +
+   sec
+   rts
++  txa
+   and #ST_DCD
+   eor #ST_DCD
+   sta rxcarrier
+   lda sw_data
+   clc
+   rts
+
+; ---- Text and tables -----------------------------------------------------------
+
+msgtitle
+   !byte $0E, $08, $93, P_YELLOW
+   !text "Browse: web pages as text, over WebGet", 13, 13
+   !byte P_WHITE
+   !text "Type a URL, then RETURN; CRSR up and", 13
+   !text "down recall the last ones. While a page", 13
+   !text "shows, SPACE pages on and ? lists the", 13
+   !text "keys.", 13, 0
+urlword
+   !byte $15, $12, $0C, $3A   ; "url:" as screen codes
+msgmore
+   !byte P_RVSON, P_YELLOW
+   !text "SPC more  Q links  / URL  ? help"
+   !byte P_RVSOFF, P_WHITE, 0
+msglist
+   !byte P_YELLOW
+   !text "CRSR choose  RETURN go  / URL  ? help"
+   !byte P_WHITE, 0
+msgend
+   !byte P_YELLOW
+   !text "R reload  "
+   !byte P_BACK
+   !text " back  / new URL  ? help"
+   !byte P_WHITE, 0
+msghelp
+   !byte P_CLS, P_YELLOW
+   !text "Browse keys", 13, 13
+   !text "While a page shows:", 13
+   !byte P_WHITE
+   !text " SPACE      the next screen", 13
+   !text " CRSR keys  choose a link on the screen", 13
+   !text " RETURN     follow the link chosen", 13
+   !text " Q          skip to the page's links", 13
+   !text " R          reload the page", 13
+   !byte A_SP, P_BACK
+   !text "          back to the URL before", 13
+   !text " /          type a new URL", 13
+   !text " ?          these keys", 13
+   !text " RUN/STOP   stop the page or download", 13, 13
+   !byte P_YELLOW
+   !text "In the list of links:", 13
+   !byte P_WHITE
+   !text " CRSR keys  choose a link", 13
+   !text " SPACE      the next screen of links", 13
+   !text " RETURN     follow the link chosen", 13
+   !text " 0-9        follow one of the first ten", 13
+   !text " R "
+   !byte P_BACK
+   !text " / ?    as on a page", 13, 13
+   !byte P_YELLOW
+   !text "Typing a URL:", 13
+   !byte P_WHITE
+   !text " CRSR up and down  the last URLs", 13
+   !text " DEL  delete   RETURN  go", 13, 13
+   !byte P_YELLOW
+   !text "Any key to go back", 0
+
+msgstop
+   !byte $2A, $73, $74, $6F, $70, $70, $65, $64, $2A, 0   ; "*stopped*" in ASCII, as the page's text
+
+; The modem's result codes, in its ASCII capitals: how its failures start,
+; and how NO CARRIER ends.
+msgno
+   !byte $4E, $4F, $20    ; "NO "
+msgerr
+   !byte $45, $52, $52    ; "ERR"
+msgnocarr
+   !byte $49, $45, $52    ; "IER"
+
+atdt
+   !byte $41, $54, $44, $54, $20, 0   ; "atdt ", unshifted
+prefill
+   !raw "https://", 0
+httpname
+   !raw "http"
+hrefname
+   !raw "href"
+
+; Tag names, NAMEMAX bytes each, in tag-id order from 1.
+tagnames
+   !raw "a", 0, 0, 0, 0, 0, 0, 0, 0, 0
+   !raw "title", 0, 0, 0, 0, 0
+   !raw "head", 0, 0, 0, 0, 0, 0
+   !raw "body", 0, 0, 0, 0, 0, 0
+   !raw "script", 0, 0, 0, 0
+   !raw "style", 0, 0, 0, 0, 0
+   !raw "p", 0, 0, 0, 0, 0, 0, 0, 0, 0
+   !raw "h1", 0, 0, 0, 0, 0, 0, 0, 0
+   !raw "h2", 0, 0, 0, 0, 0, 0, 0, 0
+   !raw "h3", 0, 0, 0, 0, 0, 0, 0, 0
+   !raw "h4", 0, 0, 0, 0, 0, 0, 0, 0
+   !raw "h5", 0, 0, 0, 0, 0, 0, 0, 0
+   !raw "h6", 0, 0, 0, 0, 0, 0, 0, 0
+   !raw "ul", 0, 0, 0, 0, 0, 0, 0, 0
+   !raw "ol", 0, 0, 0, 0, 0, 0, 0, 0
+   !raw "table", 0, 0, 0, 0, 0
+   !raw "blockquote"
+   !raw "pre", 0, 0, 0, 0, 0, 0, 0
+   !raw "br", 0, 0, 0, 0, 0, 0, 0, 0
+   !raw "div", 0, 0, 0, 0, 0, 0, 0
+   !raw "li", 0, 0, 0, 0, 0, 0, 0, 0
+   !raw "tr", 0, 0, 0, 0, 0, 0, 0, 0
+   !raw "hr", 0, 0, 0, 0, 0, 0, 0, 0
+   !raw "dt", 0, 0, 0, 0, 0, 0, 0, 0
+   !raw "dd", 0, 0, 0, 0, 0, 0, 0, 0
+   !raw "section", 0, 0, 0
+   !raw "article", 0, 0, 0
+   !raw "header", 0, 0, 0, 0
+   !raw "footer", 0, 0, 0, 0
+   !raw "nav", 0, 0, 0, 0, 0, 0, 0
+   !raw "form", 0, 0, 0, 0, 0, 0
+tagnamesend
+NTAGS = (tagnamesend - tagnames) / NAMEMAX
+
+tagact
+   !byte 0, 0, 0, 0, 0, 0, 0                      ; none, a .. style
+   !byte ACT_PARA                                 ; p
+   !byte ACT_PARA, ACT_PARA, ACT_PARA, ACT_PARA, ACT_PARA, ACT_PARA   ; h1 .. h6
+   !byte ACT_PARA, ACT_PARA, ACT_PARA, ACT_PARA, ACT_PARA   ; ul ol table blockquote pre
+   !byte ACT_BR                                   ; br
+   !byte ACT_LINE, ACT_LINE, ACT_LINE, ACT_LINE, ACT_LINE, ACT_LINE   ; div li tr hr dt dd
+   !byte ACT_LINE, ACT_LINE, ACT_LINE, ACT_LINE, ACT_LINE, ACT_LINE   ; section .. form
+tagactend
+!if tagactend - tagact != NTAGS + 1 { !error "tagact and tagnames differ in length" }
+
+; Entity names, six bytes each, and the ASCII each stands for (0 for none).
+entnames
+   !raw "amp", 0, 0, 0, A_AMP
+   !raw "lt", 0, 0, 0, 0, A_LT
+   !raw "gt", 0, 0, 0, 0, A_GT
+   !raw "quot", 0, 0, A_QUOT
+   !raw "apos", 0, 0, A_APOS
+   !raw "nbsp", 0, 0, A_SP
+   !raw "shy", 0, 0, 0, 0
+   !raw "ndash", 0, A_DASH
+   !raw "mdash", 0, A_DASH
+   !raw "lsquo", 0, A_APOS
+   !raw "rsquo", 0, A_APOS
+   !raw "ldquo", 0, A_QUOT
+   !raw "rdquo", 0, A_QUOT
+   !raw "laquo", 0, A_QUOT
+   !raw "raquo", 0, A_QUOT
+   !raw "hellip", $2E
+   !raw "bull", 0, 0, $2A
+   !raw "middot", $2E
+   !raw "copy", 0, 0, $63
+   !raw "times", 0, $78
+entnamesend
+NENTS = (entnamesend - entnames) / 7
+
+; Code points past ASCII: low byte, high byte, ASCII (0 for none).
+cpmap
+   !byte $A0, $00, A_SP       ; no-break space
+   !byte $AD, $00, 0          ; soft hyphen
+   !byte $AB, $00, A_QUOT
+   !byte $BB, $00, A_QUOT
+   !byte $A9, $00, $63        ; copyright: "c"
+   !byte $B7, $00, $2E
+   !byte $D7, $00, $78
+   !byte $0B, $20, 0          ; zero-width space
+   !byte $10, $20, A_DASH
+   !byte $11, $20, A_DASH
+   !byte $13, $20, A_DASH
+   !byte $14, $20, A_DASH
+   !byte $18, $20, A_APOS
+   !byte $19, $20, A_APOS
+   !byte $1C, $20, A_QUOT
+   !byte $1D, $20, A_QUOT
+   !byte $22, $20, $2A        ; bullet
+   !byte $26, $20, $2E        ; ellipsis
+   !byte $12, $22, A_DASH     ; minus
+cpmapend
+
+rowlo
+   !for i, 0, 24 { !byte <(SCREEN + i * 40) }
+rowhi
+   !for i, 0, 24 { !byte >(SCREEN + i * 40) }
+histlo
+   !for i, 0, HISTN-1 { !byte <(hist + i * (URLMAX + 1)) }
+histhi
+   !for i, 0, HISTN-1 { !byte >(hist + i * (URLMAX + 1)) }
+
+; ---- Variables -------------------------------------------------------------------
+
+rxcarrier !byte 0
+pend      !byte 0, 0
+histtop   !byte 0
+histn     !byte 0
+hpos      !byte 0
+erow      !byte 0
+hrow      !byte 0
+hcol      !byte 0
+hcolor    !byte 0
+lsel      !byte 0
+ltop      !byte 0
+lcol      !byte 0
+pd        !byte 0
+gl        !byte 0
+rvlink    !byte 0
+follow    !byte 0
+curlink   !byte 0
+regcount  !byte 0
+sel       !byte 0
+prevmark  !byte 0
+ax        !byte 0
+tratx     !byte 0
+mlen      !byte 0
+hangup    !byte 0
+stopped   !byte 0
+plussent  !byte 0
+since     !byte 0, 0
+urllen    !byte 0
+linkcount !byte 0
+curcolor  !byte 0
+lastcol   !byte 0
+lines     !byte 0
+linelen   !byte 0
+blanks    !byte 0
+skip      !byte 0
+ecount    !byte 0
+wpos      !byte 0
+tx        !byte 0
+li        !byte 0
+pbyte     !byte 0
+pstate    !byte 0
+tagclose  !byte 0
+tagid     !byte 0
+rawtag    !byte 0
+namelen   !byte 0
+anamelen  !byte 0
+capture   !byte 0
+quote     !byte 0
+hrefseen  !byte 0
+hreflen   !byte 0
+hrefovf   !byte 0
+dashes    !byte 0
+intitle   !byte 0
+inhead    !byte 0
+titlelen  !byte 0
+inlink    !byte 0
+ltlen     !byte 0
+entlen    !byte 0
+ex        !byte 0
+upend     !byte 0
+cplo      !byte 0
+cphi      !byte 0
+cpbig     !byte 0
+dv        !byte 0
+t0        !byte 0
+t1        !byte 0
+rlen      !byte 0
+rovf      !byte 0
+cbn       !byte 0
+bscheme   !byte 0
+bhostend  !byte 0
+bquery    !byte 0
+bslash    !byte 0
+
+mline     !fill 3, 0
+mtail     !fill 3, 0
+aname     !fill 4, 0
+namebuf   !fill NAMEMAX + 1, 0
+entbuf    !fill 9, 0
+linebuf   !fill WIDTH, 0
+linecol   !fill WIDTH, 0
+linelink  !fill WIDTH, 0
+reglink   !fill REGMAX, 0
+regrow    !fill REGMAX, 0
+regcol    !fill REGMAX, 0
+reglen    !fill REGMAX, 0
+titlebuf  !fill WIDTH, 0
+ltext     !fill LTMAX, 0
+urlbuf    !fill 128, 0
+hrefbuf   !fill HREFMAX + 1, 0
+urlplo    !fill NMAX, 0
+urlphi    !fill NMAX, 0
+txtplo    !fill NMAX, 0
+txtphi    !fill NMAX, 0
+hist      !fill HISTN * (URLMAX + 1), 0
+draft     !fill URLMAX + 1, 0
+
+pool                      ; to POOLEND: the page's links, URL then text
+!if pool > POOLEND - $2000 { !error "the link pool is under 8 KB" }

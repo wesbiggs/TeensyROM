@@ -107,6 +107,7 @@ renamed: rename a terminal program's .prg to .tls to run it this way.
   tlsterm.tls  a simple terminal for trying the modem: 38400, 115200 or
                230400 baud, F1 types "atdt https://", F3 switches between
                ASCII and PETSCII, F7 goes back to BASIC
+  browse.tls   a text-only web browser: see "Browse" below
 
 A program that loads at $0801 (most BASIC and SYS-started programs) is RUN for
 you. One that loads elsewhere is loaded and left at READY, for you to start
@@ -121,6 +122,22 @@ dial strings added:
                                Redirects are followed as in a .www list.
                                Anything typed while connected is ignored,
                                but +++ still hangs up.
+  ATDT https+tr://<host>/<path>
+  ATDT http+tr://<host>/<path> the same fetch, with the page cut down to
+                               what a text browser uses: scripts, styles,
+                               comments and the like go, an image becomes
+                               its alt text, and only the tags browse.tls
+                               acts on are kept, with no attribute but a
+                               link's href. A page is often a tenth of its
+                               size or less. A file that is not text (its
+                               Content-Type is not text/ or XHTML) is saved
+                               to the SD card instead, in the folder the
+                               .tls file is in and named as a .www download
+                               would be, but numbered (name1.zip,
+                               name2.zip...) rather than replacing a file;
+                               what the C64 gets is a short page saying
+                               where and the size expected, then its size
+                               once it is all there, or why it was not kept.
   ATDT tls://<host>:<port>     a secure connection both ways, as ATDT
                                <host>:<port> is a plain one (port 443 if
                                none is given)
@@ -131,7 +148,8 @@ untrusted certificate, or $0F and the HTTP status for a refusal). A fetch
 whose data stops short of the end ends with "*cut short*" before NO CARRIER.
 The same ca.pem decides which secure sites are trusted.
 
-ATBROWSE is not available here: WebGet's modem has no web browser.
+ATBROWSE is not available here: WebGet's modem has no web browser. browse.tls
+is one that runs on the C64 instead.
 
 When a .tls file cannot start, the TR menu shows one of these after $50/:
 
@@ -140,6 +158,61 @@ When a .tls file cannot start, the TR menu shows one of these after $50/:
        address, from which it does not fit in $0400-$CFFF
   $19  starting the C64: value 0 if the start cartridge never ran, 1 if BASIC
        never came up, 2 if loading the program failed
+
+
+Browse
+------
+
+browse.tls fetches a page through the modem and shows it as text: its title,
+then the text of its body, wrapped at word breaks. It dials https+tr:// for a
+https:// URL (http+tr:// for http://), so the modem sends the page already
+cut down to text and links, often a tenth of its size; the URL is still
+shown and typed as https://. Paragraphs, headings and lists start new
+paragraphs, and <br>, <div> and list items new lines. Letters outside ASCII
+show as "?", except common punctuation such as curly quotes and dashes.
+
+Links show in cyan, and the one chosen in reverse, all of it when it runs
+over more than one line. Two links side by side always show with a space
+between them.
+
+  url:         type a URL (https:// is filled in) and RETURN; CRSR up and
+               down step through the last ten URLs, to go to or change
+  SPACE        next screen of the page (any key not listed here does too)
+  CRSR keys    choose the next or the last link on the screen
+  RETURN       follow the link chosen
+  R            reload the page
+  left arrow   back to the URL before, reloading it (the last ten are kept)
+  Q            skip the rest of the page, straight to its links
+  /            type a new URL
+  ?            a page of these keys, until any key
+  RUN/STOP     stop the page or download coming, keeping what is shown
+
+A new screen takes a key only once every key is let go, so a SPACE held or
+bouncing does not skip the screen after it. A link, R, left arrow or /
+chosen while the page is still coming hangs it up first (+++), which takes
+the modem about two seconds.
+
+After the page's last screen comes the list of its links, up to 200, one a
+row as its number and text. The cursor keys choose one, scrolling past the
+top or bottom of the screen, SPACE shows the next screen of them, RETURN
+follows the one chosen, and 0-9 follow the first ten. Q stops showing the
+page but reads on to its end, or until the list is full, then hangs up.
+Links to other parts of the same page, links that are not http:// or
+https:// (mailto:, for example) and URLs over 119 characters, the most the
+modem's command line holds beside "+tr", are not links here. A link with no
+text, such as an image's, shows as "-".
+
+A link to a file that is not a page (a .zip, .d64 or .prg, an image) saves
+it to the SD card, in the folder browse.tls is in (/WebGet/ in the card
+layout), under the name the server gives it or else the last part of the
+URL it finally came from, as a .www list names a file, with a number added
+(game1.d64, game2.d64...) if a file already has that name: nothing on the
+card is replaced. The screen says "Saving to /WebGet/game1.d64" with the
+size expected, if the server gave one, then "Saved" once it is all there.
+RUN/STOP stops it, as do the TR button and a download cut short, and then
+nothing of it is kept.
+
+A fetch that fails shows the modem's reason, as in "The modem" above.
 
 
 Secure sites

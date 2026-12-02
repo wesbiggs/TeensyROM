@@ -16,6 +16,7 @@
 //   WebGet.www                       an empty list, which opens the prompt
 //   basic.tls                        empty: BASIC with the SwiftLink modem
 //   tlsterm.tls                      a dumb terminal for the modem
+//   browse.tls                       a text-only web browser over the modem
 //   README.txt
 //
 // The label defaults to `git describe` against WebGet_v* tags. --ccache is passed to
@@ -69,7 +70,9 @@ fs.copyFileSync(path.join(hostDir, 'ca.pem'), path.join(stage, 'VMS', 'WWW', 'ca
 fs.copyFileSync(trh, path.join(stage, path.basename(trh)));
 fs.writeFileSync(path.join(stage, 'WebGet.www'), '');
 fs.writeFileSync(path.join(stage, 'basic.tls'), '');
-run('acme', ['-f', 'cbm', '-o', path.join(stage, 'tlsterm.tls'), path.join(root, 'Source', 'C64', 'WebGet', 'tlsterm.a')]);
+for (const program of ['tlsterm', 'browse']) {
+  run('acme', ['-f', 'cbm', '-o', path.join(stage, `${program}.tls`), path.join(root, 'Source', 'C64', 'WebGet', `${program}.a`)]);
+}
 fs.copyFileSync(path.join(hostDir, 'README.txt'), path.join(stage, 'README.txt'));
 
 // Entries are stored relative to the stage, so the zip unpacks onto a card root as is.

@@ -5,6 +5,8 @@
 // them to what they stand for.
 #pragma once
 #include <stdint.h>
+#include <string.h>
+#include <strings.h>
 
 // IOH_TeensyROM.c's ASCIItoPETSCII, entry for entry, as code: that file is the
 // main image's TR menu handler, which no host links.
@@ -62,3 +64,49 @@ inline bool PrgSizeFits(uint32_t size) { return size == 0 || (size >= 3 && size 
 
 // Its load address and length once read.
 inline bool PrgPlaceFits(uint16_t load, uint32_t len) { return load >= PrgFloor && load + len <= PrgCeiling; }
+
+// A Content-Type header's value, what follows its colon, that a +tr fetch
+// sends on as a page: text/* and XHTML. Anything else is saved to the card.
+inline bool TextContent(const char *value)
+{
+   while (*value == ' ' || *value == '\t') value++;
+   return strncasecmp(value, "text/", 5) == 0 || strncasecmp(value, "application/xhtml+xml", 21) == 0;
+}
+
+// `text` into `out` (`size` bytes, at least 1) as HTML text, "&" and "<" as
+// entities, so a saved file's name reaches the browser as it is spelled. Cut
+// before an entity that would not fit whole; returns the length written.
+inline size_t HtmlText(char *out, size_t size, const char *text)
+{
+   size_t len = 0;
+   for (; *text; text++)
+   {
+      const char *as = *text == '&' ? "&amp;" : *text == '<' ? "&lt;" : nullptr;
+      const size_t n = as ? strlen(as) : 1;
+      if (len + n >= size) break;
+      if (as) memcpy(out + len, as, n); else out[len] = *text;
+      len += n;
+   }
+   out[len] = 0;
+   return len;
+}
+
+// `name` with `n` before its extension, into `out` (`size` bytes, apart from
+// `name`): "a.zip" as "a1.zip", its stem cut to fit. False if not one letter
+// of the stem would.
+inline bool NumberedName(char *out, size_t size, const char *name, unsigned n)
+{
+   const char *dot = strrchr(name, '.');
+   if (!dot || dot == name) dot = name + strlen(name);
+   char digits[10];
+   size_t nd = 0;
+   do digits[sizeof(digits) - ++nd] = '0' + n % 10; while (n /= 10);
+   const size_t ext = strlen(dot);
+   size_t stem = dot - name;
+   if (nd + ext + 1 >= size) return false;
+   if (stem + nd + ext >= size) stem = size - 1 - nd - ext;
+   memcpy(out, name, stem);
+   memcpy(out + stem, digits + sizeof(digits) - nd, nd);
+   memcpy(out + stem + nd, dot, ext + 1);
+   return true;
+}

@@ -54,6 +54,7 @@
 #include "Common/NativeEthernet/src/NativeDns.h"
 #include "WebGetTypes.h"
 #include "SaveName.h"
+#include "ModemText.h"
 #include "third_party/mbedtls-2.12.0/src/mbedtls/platform.h"
 #include "third_party/mbedtls-2.12.0/src/mbedtls/ssl.h"
 #include "third_party/mbedtls-2.12.0/src/mbedtls/ctr_drbg.h"
@@ -552,6 +553,63 @@ FLASHMEM static bool ResolveLocation(const char *value, Url &url)
    return ok;
 }
 
+// A response's headers, fed as they arrive, for Exchange and the modem alike.
+// Only the status, Content-Length, Content-Type, a redirect's Location and a
+// 200's Content-Disposition name are kept: github.com's redirect alone sends
+// 5.7 KB of headers. A line longer than `line` keeps its start, enough for
+// every header but Location and Content-Disposition, which are then dropped,
+// so a redirect is refused rather than followed cut short.
+struct HeadReader
+{
+   char *const line;          // LineSize bytes
+   char *const disposition;   // MaxNameLen + 1 bytes
+   int status = 0;
+   int32_t length = -1;
+   bool location = false, text = true, done = false;   // no Content-Type: a page
+   uint32_t error = 0;   // Response's value when take() fails
+   HeadReader(char *line, char *disposition) : line(line), disposition(disposition) { disposition[0] = 0; }
+   bool take(const uint8_t *buf, size_t len, size_t &at, Url &url);
+private:
+   size_t lineLen = 0, bytes = 0;
+   bool overflow = false;
+};
+
+// buf[at, len) up to the blank line that ends the headers, leaving `at` at the
+// body's first byte. False for headers too long or a status line that is none.
+FLASHMEM bool HeadReader::take(const uint8_t *buf, size_t len, size_t &at, Url &url)
+{
+   while (!done && at < len)
+   {
+      const char ch = buf[at++];
+      if (++bytes > MaxHeadBytes) { error = bytes; return false; }
+      if (ch != '\n')
+      {
+         if (lineLen < LineSize - 1) line[lineLen++] = ch; else overflow = true;
+         continue;
+      }
+      while (lineLen && strchr("\r \t", line[lineLen - 1])) lineLen--;
+      line[lineLen] = 0;
+      if (status == 0)
+      {
+         status = ParseStatus(line);
+         if (status == 0) { error = 0; return false; }
+      }
+      else if (lineLen == 0) done = true;
+      else if (strncasecmp(line, "Content-Length:", 15) == 0) length = strtol(line + 15, nullptr, 10);
+      else if (strncasecmp(line, "Content-Type:", 13) == 0) text = TextContent(line + 13);
+      else if (IsRedirect(status) && strncasecmp(line, "Location:", 9) == 0) location = !overflow && ResolveLocation(line + 9, url);
+      else if (status == 200 && !overflow && strncasecmp(line, "Content-Disposition:", 20) == 0)
+      {
+         size_t nameLen;
+         const char *name = DispositionFileName(line + 20, nameLen);
+         if (name && nameLen <= MaxNameLen) { memcpy(disposition, name, nameLen); disposition[nameLen] = 0; }
+      }
+      lineLen = 0;
+      overflow = false;
+   }
+   return true;
+}
+
 // The body being written to TempPath, outside Connection so that Exit(), which
 // Idle() can call mid-body, closes it before removing the file: SdFat writes a
 // new file's first cluster into its directory entry only on close, so removing
@@ -597,7 +655,6 @@ FLASHMEM int Connection::write(const unsigned char *buf, size_t len)
 FLASHMEM static Outcome Exchange(Url &url, mbedtls_ssl_config &conf, char *line, char *disposition, uint32_t &bodyBytes,
    Result &result)
 {
-   disposition[0] = 0;
    Connection c;
    IPAddress remote;
    DNSClient dns;
@@ -646,14 +703,8 @@ FLASHMEM static Outcome Exchange(Url &url, mbedtls_ssl_config &conf, char *line,
       off += ret;
    }
 
-   // Headers are taken a line at a time, keeping only the status, Content-Length
-   // and a redirect's Location: github.com's redirect alone sends 5.7 KB of them.
-   // A line longer than `line` keeps its start, enough for every header but
-   // Location, which is then refused rather than followed cut short.
-   int status = 0;
-   int32_t contentLength = -1;
-   bool location = false, overflow = false, inBody = false, closeNotify = false, eof = false;
-   size_t lineLen = 0, headBytes = 0;
+   HeadReader head(line, disposition);
+   bool closeNotify = false, eof = false;
    bodyBytes = 0;
    unsigned char buf[4096];
    while (true)
@@ -668,42 +719,17 @@ FLASHMEM static Outcome Exchange(Url &url, mbedtls_ssl_config &conf, char *line,
       if (ret < 0) FAIL(Response, -ret);
 
       size_t at = 0;
-      while (!inBody && at < (size_t)ret)
+      if (!head.done)
       {
-         char ch = buf[at++];
-         if (++headBytes > MaxHeadBytes) FAIL(Response, headBytes);
-         if (ch != '\n')
+         if (!head.take(buf, ret, at, url)) FAIL(Response, head.error);
+         if (!head.done) continue;
+         if (IsRedirect(head.status))
          {
-            if (lineLen < LineSize - 1) line[lineLen++] = ch; else overflow = true;
-            continue;
-         }
-         while (lineLen && strchr("\r \t", line[lineLen - 1])) lineLen--;
-         line[lineLen] = 0;
-         if (status == 0)
-         {
-            status = ParseStatus(line);
-            if (status == 0) FAIL(Response, 0);
-         }
-         else if (lineLen == 0) inBody = true;
-         else if (strncasecmp(line, "Content-Length:", 15) == 0) contentLength = strtol(line + 15, nullptr, 10);
-         else if (IsRedirect(status) && strncasecmp(line, "Location:", 9) == 0) location = !overflow && ResolveLocation(line + 9, url);
-         else if (status == 200 && !overflow && strncasecmp(line, "Content-Disposition:", 20) == 0)
-         {
-            size_t len;
-            const char *name = DispositionFileName(line + 20, len);
-            if (name && len <= MaxNameLen) { memcpy(disposition, name, len); disposition[len] = 0; }
-         }
-         lineLen = 0;
-         overflow = false;
-         if (!inBody) continue;
-
-         if (IsRedirect(status))
-         {
-            if (!location) FAIL(Redirect, status);
+            if (!head.location) FAIL(Redirect, head.status);
             if (c.tls) mbedtls_ssl_close_notify(&c.ssl);
             return Redirected;
          }
-         if (status != 200) FAIL(HttpStatus, status);
+         if (head.status != 200) FAIL(HttpStatus, head.status);
          SD.remove(TempPath);
          Output = SD.open(TempPath, FILE_WRITE);
          ProgressStart = millis();
@@ -713,13 +739,13 @@ FLASHMEM static Outcome Exchange(Url &url, mbedtls_ssl_config &conf, char *line,
       size_t bodyLen = ret - at;
       if (bodyLen && Output.write(buf + at, bodyLen) != bodyLen) FAIL(FileWrite, bodyBytes);
       bodyBytes += bodyLen;
-      Progress(bodyBytes, contentLength);
+      Progress(bodyBytes, head.length);
    }
 
    // With no Content-Length, a TLS body is complete only on close_notify: an
    // attacker can forge a TCP close, but not the alert. Plain HTTP has nothing
    // better than the peer's FIN, which NetRecv tells from a reset.
-   bool complete = inBody && (contentLength >= 0 ? bodyBytes == (uint32_t)contentLength : (c.tls ? closeNotify : eof));
+   bool complete = head.done && (head.length >= 0 ? bodyBytes == (uint32_t)head.length : (c.tls ? closeNotify : eof));
    if (!complete) FAIL(Truncated, bodyBytes);
    Output.close();
    return Fetched;
@@ -1041,17 +1067,18 @@ FLASHMEM void setup()
    if (!LaunchRecord.content[0]) ReturnToMenu(Launch, 1);
    ListName = strrchr(LaunchRecord.content, '/') + 1;
    const char *dot = strrchr(ListName, '.');
+   // The modem's too: a browse fetch that is no page saves beside the .tls file.
+   memcpy(Dir, LaunchRecord.content, ListName - LaunchRecord.content);
+   Dir[ListName - LaunchRecord.content] = 0;
+   const size_t stem = dot ? (size_t)(dot - ListName) : strlen(ListName);
+   snprintf(TempPath, sizeof(TempPath), "%s%s", Dir, TempName);
+   snprintf(LogPath, sizeof(LogPath), "%s%.*s.log", Dir, (int)stem, ListName);
    if (dot && strcasecmp(dot, ".tls") == 0)
    {
       ModemSetup(LaunchRecord);
       BtnPressed = false;
       return;
    }
-   memcpy(Dir, LaunchRecord.content, ListName - LaunchRecord.content);
-   Dir[ListName - LaunchRecord.content] = 0;
-   const size_t stem = dot ? (size_t)(dot - ListName) : strlen(ListName);
-   snprintf(TempPath, sizeof(TempPath), "%s%s", Dir, TempName);
-   snprintf(LogPath, sizeof(LogPath), "%s%.*s.log", Dir, (int)stem, ListName);
 
    if (!StartClient(LaunchRecord)) ReturnToMenu(Client, 0);
    BtnPressed = false;

@@ -91,3 +91,95 @@ test('a .tls file is empty or a program DMA can place between the screen and I/O
   assert.equal(place(0xcfff, 1), 1);
   assert.equal(place(0xc000, 0x1001), 0);
 });
+
+// HtmlStrip over `html`, fed `chunk` bytes a call, as text.
+function strip(html, chunk = 1 << 16) {
+  const hex = Buffer.from(html, 'utf8').toString('hex');
+  const ran = spawnSync(harness(), { input: `strip ${chunk} ${hex}\n`, encoding: 'utf8', maxBuffer: 1 << 24 });
+  assert.equal(ran.status, 0, ran.status === 3 ? 'a call wrote past 2 * n + Slack' : ran.stderr);
+  return Buffer.from(ran.stdout.trim(), 'hex').toString('utf8');
+}
+
+test('https+tr:// keeps the tags the C64 browser uses, with only an <a>\'s href', { skip }, () => {
+  const page = `<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Top  Story</title>
+<link rel="stylesheet" href="/s.css"><style>p { color: red } a > b {}</style>
+<script>if (a < b && "</p>") document.write("<p>x</p>");</script></head>
+<body class="x"><!-- note > with -- dashes -->
+<h1 id="t">Head <span class="k">line</span></h1>
+<p data-x='1'>One &amp;   two<br/>three <b>bold</b></p>
+<a class="c" href="/story?id=1&amp;b=2" target=_blank>Story</a> <A HREF=next.html>Next</A>
+<a href='say "hi"'>Quote</a> <a name="x">Anchor</a>
+<img src="a.png" alt="A  photo"> <img src="b.png">
+<table><tr><td>a</td><td>b</td></tr></table>
+<svg viewBox="0 0 1 1"><svg><title>icon</title></svg><path d="M0"/></svg>after
+<iframe src="ad"><p>no frames</p></iframe><select><option>pick</option></select>
+<?xml x?><custom-tag>kept text</custom-tag>
+</body></html>`;
+  assert.equal(strip(page), '<head><title>Top Story</title> </head><body><h1>Head line</h1> ' +
+    '<p>One &amp; two<br>three bold</p> <a href="/story?id=1&amp;b=2">Story</a> <a href="next.html">Next</a> ' +
+    `<a href='say "hi"'>Quote</a> <a>Anchor</a> A photo <table><tr>a b </tr></table>after kept text </body>`);
+});
+
+test('https+tr:// gives the same page however the bytes are split', { skip }, () => {
+  const page = '<p>a <a href="/x" class=y>b</a></p><script>"</scr" + "ipt>"</script><style>x</style >' +
+    '<!-- c --><img alt="d e">f<svg><svg/></svg>g<td>h</td>&lt;<x';
+  const whole = strip(page);
+  assert.equal(whole, '<p>a <a href="/x">b</a></p>d efg h &lt;');   // "<x" is a tag not yet ended
+  for (const chunk of [1, 2, 3, 5, 7, 13]) assert.equal(strip(page, chunk), whole, `chunk ${chunk}`);
+});
+
+test('https+tr:// never writes past its bound, whatever the input', { skip }, () => {
+  // Hrefs past HrefMax, alt text past AltMax, short tags that grow, and noise.
+  const long = `<a href="${'x'.repeat(300)}">l</a><img alt="${'y '.repeat(200)}">`;
+  const grow = '<a href=x>'.repeat(400);
+  let seed = 1;
+  const noise = Array.from({ length: 6000 }, () => {
+    seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+    return '<a href=/="\'> !-/'[seed % 18];
+  }).join('');
+  for (const chunk of [1, 64, 1024]) {
+    assert.match(strip(long, chunk), /^<a>l<\/a>y y y/);
+    assert.equal(strip(grow, chunk), '<a href="x">'.repeat(400));
+    strip(noise, chunk);
+  }
+});
+
+test('https+tr:// ends a script at its end tag after a stray "<"', { skip }, () => {
+  // As a browser's script data state does: a "<" that starts no end tag is
+  // script text, and the byte after it is read again.
+  assert.equal(strip('<script>a<</script><p>x</p>'), '<p>x</p>');
+  assert.equal(strip('<style>a</b</style><p>y</p>'), '<p>y</p>');
+});
+
+const lines = (input) => {
+  const ran = spawnSync(harness(), { input: input.join('\n') + '\n', encoding: 'utf8' });
+  assert.equal(ran.status, 0, ran.stderr);
+  return ran.stdout.split('\n').slice(0, -1);
+};
+
+test('a +tr fetch is a page for text/* and XHTML, and saved for any other type', { skip }, () => {
+  const page = (value) => run([`text ${value}`])[0] === 1;
+  for (const value of [' text/html; charset=utf-8', 'TEXT/PLAIN', '\ttext/css', ' application/xhtml+xml']) {
+    assert.ok(page(value), value);
+  }
+  for (const value of [' application/zip', ' application/octet-stream', ' image/png', ' application/json', ' texts/x', '']) {
+    assert.ok(!page(value), value);
+  }
+});
+
+test('a saved file\'s name reaches the browser as HTML text, cut to fit', { skip }, () => {
+  assert.deepEqual(lines(['html 64 a&b<c>.zip', 'html 64 plain.d64']), ['a&amp;b&lt;c>.zip', 'plain.d64']);
+  // an entity that would not fit whole is left out, never cut
+  assert.deepEqual(lines(['html 6 ab&cd', 'html 8 ab&cd', 'html 1 x']), ['ab', 'ab&amp;', '']);
+});
+
+test('a saved file that would replace one is numbered before its extension, cut to fit', { skip }, () => {
+  assert.deepEqual(lines(['number 256 1 game.d64', 'number 256 12 a.tar.gz', 'number 256 3 README', 'number 256 999 .zip']),
+    ['game1.d64', 'a.tar12.gz', 'README3', '.zip999']);
+  // the stem gives way, never the number or the extension
+  assert.deepEqual(lines(['number 10 10 abcdef.zip', 'number 9 10 abcdef.zip', 'number 8 10 abcdef.zip', 'number 7 10 abcdef.zip']),
+    ['abc10.zip', 'ab10.zip', 'a10.zip', '-']);
+  const long = 'x'.repeat(250) + '.prg';
+  assert.equal(lines([`number 256 999 ${long}`])[0], 'x'.repeat(248) + '999.prg');
+});
