@@ -232,5 +232,4 @@ which between them cover most websites. A site signed by anyone else fails with
 $0C. The file is ordinary PEM text and can be extended, up to 64 KB, with RSA
 (up to 4096-bit) and ECDSA (up to P-384) roots.
 
-TeensyTLS speaks TLS 1.2 and does not check certificate dates: the TR+ has no
-clock.
+TeensyTLS speaks TLS 1.2 and does not check certificate dates.
