@@ -22,8 +22,8 @@ Installing
 1. Copy everything in this folder to the root of the SD card. The VMS folder
    goes at the card's root, as /VMS/WWW.
 2. In the TR menu, select TeensyROM+_<version>_TeensyTLS.TRH. The board
-   installs it and reboots. This replaces any extension host installed before, such as
-   the stock VM host.
+   installs it and reboots. This replaces any extension host installed
+   before, such as the stock VM host.
 
 To remove it, use Settings, then Installed Extensions, in the TR menu.
 
@@ -133,12 +133,12 @@ dial strings added:
                                what a text browser uses: scripts, styles,
                                comments and the like go, an image becomes
                                its alt text, and only the tags the web
-                               browser acts on are kept, with no attribute but a
-                               link's href. A page is often a tenth of its
-                               size or less. A file that is not text (its
-                               Content-Type is not text/ or XHTML) is saved
-                               to the SD card instead, in the folder the
-                               .tls file is in and named as a .www download
+                               browser acts on are kept, with no attribute
+                               but a link's href. A page is often a tenth
+                               of its size or less. A file that is not text
+                               (its Content-Type is not text/ or XHTML) is
+                               saved to the SD card instead, in the folder
+                               the .tls file is in and named as a .www download
                                would be, but numbered (name1.zip,
                                name2.zip...) rather than replacing a file;
                                what the C64 gets is a short page saying
@@ -170,8 +170,9 @@ The web browser
 ---------------
 
 "TeensyTLS Web Browser.tls" fetches a page through the modem and shows it as
-text: its title, then the text of its body, wrapped at word breaks. It dials https+tr:// for a
-https:// URL (http+tr:// for http://), so the modem sends the page already
+text: its title, then the text of its body, wrapped at word breaks. It dials
+https+tr:// for a https:// URL (http+tr:// for http://), so the modem sends
+the page already
 cut down to text and links, often a tenth of its size; the URL is still
 shown and typed as https://. Paragraphs, headings and lists start new
 paragraphs, and <br>, <div> and list items new lines. Letters outside ASCII
@@ -209,12 +210,13 @@ modem's command line holds beside "+tr", are not links here. A link with no
 text, such as an image's, shows as "-".
 
 A link to a file that is not a page (a .zip, .d64 or .prg, an image) saves
-it to the SD card, in the folder the browser's .tls file is in (the card's root
-if it was copied there as above), under the name the server gives it or else the last part of the
-URL it finally came from, as a .www list names a file, with a number added
-(game1.d64, game2.d64...) if a file already has that name: nothing on the
-card is replaced. The screen says "Saving to /game1.d64" with the
-size expected, if the server gave one, then "Saved" once it is all there.
+it to the SD card, in the folder the browser's .tls file is in (the card's
+root if it was copied there as above), under the name the server gives it or
+else the last part of the URL it finally came from, as a .www list names a
+file, with a number added (game1.d64, game2.d64...) if a file already has
+that name: nothing on the card is replaced. The screen says "Saving to
+/game1.d64" with the size expected, if the server gave one, then "Saved" once
+it is all there.
 RUN/STOP stops it, as do the TR button and a download cut short, and then
 nothing of it is kept.
 
