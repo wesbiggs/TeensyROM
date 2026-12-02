@@ -1,7 +1,7 @@
 ; SPDX-License-Identifier: MIT
 ;
-; Browse: a text-only web browser for the WebGet host's modem
-; (Source/Teensy/WebGet/TlsModem.h), a proof of its HTTPS fetch. Packaged as
+; Browse: a text-only web browser for the TeensyTLS host's modem
+; (Source/Teensy/TeensyTLS/TlsModem.h), a proof of its HTTPS fetch. Packaged as
 ; browse.tls, which the host loads and RUNs with its SwiftLink at $DE00.
 ;
 ; It dials a page as "atdt <url>": everything the modem sends with carrier up
@@ -2672,7 +2672,7 @@ charin
 
 msgtitle
    !byte $0E, $08, $93, P_YELLOW
-   !text "Browse: web pages as text, over WebGet", 13, 13
+   !text "Browse: web pages as text, over TeensyTLS", 13, 13
    !byte P_WHITE
    !text "Type a URL, then RETURN; CRSR up and", 13
    !text "down recall the last ones. While a page", 13

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// webget_name_harness: WebGet's SaveName.h, driven from stdin one command a line:
+// teensytls_name_harness: WebGet's SaveName.h, driven from stdin one command a line:
 //   url PATH           prints the last segment UrlFileName takes from PATH
 //   disposition VALUE  prints the name DispositionFileName takes from VALUE, or "-" for none
 //   savable NAME       prints 1 if SavableName takes NAME, else 0
@@ -8,7 +8,7 @@
 #include <cstring>
 
 #define FLASHMEM
-#include "../WebGet/SaveName.h"
+#include "../TeensyTLS/SaveName.h"
 
 int main()
 {

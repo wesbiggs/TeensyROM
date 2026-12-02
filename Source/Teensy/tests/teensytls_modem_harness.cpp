@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// webget_modem_harness: the WebGet modem's ModemText.h, driven from stdin one command a line:
+// teensytls_modem_harness: the TeensyTLS modem's ModemText.h, driven from stdin one command a line:
 //   petscii            prints HostToPETSCII of 0..127, one decimal value a line
 //   case HEX           prints CaseKept of the key HEX, as a decimal value
 //   stored N HEX       prints 1 if TypedKeyStored takes the key HEX at offset N, else 0
@@ -20,8 +20,8 @@
 
 #define FLASHMEM
 #define PROGMEM
-#include "../WebGet/ModemText.h"
-#include "../WebGet/HtmlStrip.h"
+#include "../TeensyTLS/ModemText.h"
+#include "../TeensyTLS/HtmlStrip.h"
 
 int main()
 {

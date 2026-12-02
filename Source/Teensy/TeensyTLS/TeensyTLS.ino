@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT
 //
-// WebGet: an extension host that downloads HTTP and HTTPS URLs to the SD card,
-// with its progress on the C64 screen and a prompt for more. A .tls file runs
-// it as a SwiftLink modem instead, which TlsModem.h describes.
+// TeensyTLS: an extension host that brings HTTPS and TLS to the C64. A .www
+// file runs WebGet, which downloads HTTP and HTTPS URLs to the SD card, with its
+// progress on the C64 screen and a prompt for more. A .tls file runs it as a
+// SwiftLink modem instead, which TlsModem.h describes.
 //
 // It runs when the user picks a .www file in the menu, which a /VMS package
 // claims (see the package line below). Its inputs are:
@@ -30,8 +31,8 @@
 // left. The stages are the Stage enum below.
 //
 // Build it, its client package and a ready-to-copy card layout with
-// `npm run build:webget`, and install the .TRH from the TR menu or with
-// tools/bench/hostinstall.py. The client is Source/C64/WebGet/webget.a, and its
+// `npm run build:teensytls`, and install the .TRH from the TR menu or with
+// tools/bench/hostinstall.py. The client is Source/C64/TeensyTLS/webget.a, and its
 // package (/VMS/WWW) claims .www and carries ca.pem.
 //
 // Known limits of the mbedTLS 2.12.0 that Teensyduino 1.61.0 bundles inside FNET:
@@ -52,7 +53,7 @@
 #include "Common/VMFail.h"
 #include "Common/NativeEthernet/src/NativeEthernet.h"
 #include "Common/NativeEthernet/src/NativeDns.h"
-#include "WebGetTypes.h"
+#include "TeensyTLSTypes.h"
 #include "SaveName.h"
 #include "ModemText.h"
 #include "third_party/mbedtls-2.12.0/src/mbedtls/platform.h"
@@ -73,7 +74,7 @@ Stream *CmdChannel = &Serial;
 #include "Common/ISRs.c"
 
 __attribute__((used, section(".vmhostid")))
-const VmHostId vmHostId = { VM_HOSTID_MAGIC, VM_ABI, 0, 0, "WebGet", VM_HOST_CODE_FLOOR };
+const VmHostId vmHostId = { VM_HOSTID_MAGIC, VM_ABI, 0, 0, "TeensyTLS", VM_HOST_CODE_FLOOR };
 
 // RAM2 is the module arena, and this host loads no module, so it takes the
 // arena at runtime: the host linker script refuses RAM2 globals, and the host
@@ -126,7 +127,7 @@ FLASHMEM void ReturnToMenu(uint8_t stage, uint32_t value)
 
 // ---- The client link --------------------------------------------------------
 //
-// The C64 runs the WebGet client (Source/C64/WebGet/webget.a), presented as a
+// The C64 runs the WebGet client (Source/C64/TeensyTLS/webget.a), presented as a
 // 16 KiB EasyFlash cartridge. It speaks the stock host's IO2 link
 // (vm/abi/README.md section 6): this host publishes packets in $DF00..$DFEF
 // and takes input records, but drives the link itself rather than through the

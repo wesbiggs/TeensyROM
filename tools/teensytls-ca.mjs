@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: MIT
 //
-// Build Source/Teensy/WebGet/ca.pem, the root certificates the WebGet host
+// Build Source/Teensy/TeensyTLS/ca.pem, the root certificates the TeensyTLS host
 // trusts, from any PEM bundle of roots:
 //
-//   node tools/webget-ca.mjs <bundle.pem> [out.pem]
+//   node tools/teensytls-ca.mjs <bundle.pem> [out.pem]
 //
 // The bundle can be curl's cacert.pem, Linux's /etc/ssl/certs/ca-certificates.crt,
 // or a macOS export (security find-certificate -a -p
@@ -66,10 +66,10 @@ export function selectRoots(text, now = new Date()) {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const [bundle, out = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'Source', 'Teensy', 'WebGet', 'ca.pem')] =
+  const [bundle, out = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'Source', 'Teensy', 'TeensyTLS', 'ca.pem')] =
     process.argv.slice(2);
   if (!bundle) {
-    console.error('usage: node tools/webget-ca.mjs <bundle.pem> [out.pem]');
+    console.error('usage: node tools/teensytls-ca.mjs <bundle.pem> [out.pem]');
     process.exit(2);
   }
   const roots = selectRoots(fs.readFileSync(bundle, 'utf8'));

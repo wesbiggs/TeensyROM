@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 //
 // Where a download's file name comes from, in a header of its own so
-// Source/Teensy/tests/webget-name.test.js can hold it to the servers' forms.
+// Source/Teensy/tests/teensytls-name.test.js can hold it to the servers' forms.
 #pragma once
 #include <stddef.h>
 #include <string.h>

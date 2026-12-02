@@ -180,9 +180,9 @@
       "headers": []
     },
     {
-      "name": "WebGet",
-      "description": "Client of the WebGet extension host (Source/Teensy/WebGet): a headerless 16 KiB EasyFlash image that tools/build-extension.mjs packages, and tlsterm and browse, the dumb terminal and the text-only web browser tools/build-webget.mjs packages as tlsterm.tls and browse.tls for the host's modem. Not embedded in the firmware, so none has a header.",
-      "dir": "Source/C64/WebGet",
+      "name": "TeensyTLS",
+      "description": "C64 programs of the TeensyTLS extension host (Source/Teensy/TeensyTLS): webget, WebGet's headerless 16 KiB EasyFlash client that tools/build-extension.mjs packages, and tlsterm and browse, the dumb terminal and the text-only web browser tools/build-teensytls.mjs packages as \"TeensyTLS Terminal.tls\" and \"TeensyTLS Web Browser.tls\" for the host's modem. Not embedded in the firmware, so none has a header.",
+      "dir": "Source/C64/TeensyTLS",
       "steps": [
         { "assembler": "acme", "source": "webget.a", "output": "webget.bin", "format": "plain" },
         { "assembler": "acme", "source": "tlsterm.a", "output": "tlsterm.prg", "format": "cbm", "report": "TlsTermBuildReport", "labels": "TlsTermLabels" },

@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: MIT
-// The committed ca.pem and the root list in webget-ca.mjs must not drift apart: rebuilding
+// The committed ca.pem and the root list in teensytls-ca.mjs must not drift apart: rebuilding
 // the file from itself has to reproduce it byte for byte.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ROOTS, selectRoots, certificates } from './webget-ca.mjs';
+import { ROOTS, selectRoots, certificates } from './teensytls-ca.mjs';
 
 const repoRoot = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
-const caPem = fs.readFileSync(path.join(repoRoot, 'Source', 'Teensy', 'WebGet', 'ca.pem'), 'utf8');
+const caPem = fs.readFileSync(path.join(repoRoot, 'Source', 'Teensy', 'TeensyTLS', 'ca.pem'), 'utf8');
 
 test('the committed ca.pem is exactly the named roots, in order', () => {
   const roots = selectRoots(caPem, new Date('2026-11-18'));

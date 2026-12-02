@@ -8,7 +8,7 @@ import { spawnSync } from 'node:child_process';
 
 import { commandExists } from '../../../tools/lib/toolchain.mjs';
 
-const HARNESS_SOURCE = path.join(import.meta.dirname, 'webget_modem_harness.cpp');
+const HARNESS_SOURCE = path.join(import.meta.dirname, 'teensytls_modem_harness.cpp');
 const TEENSYROM_HANDLER = path.join(import.meta.dirname, '../MinimalBoot/Common/IO_Handlers/IOH_TeensyROM.c');
 
 const NOT_CI = ['', '0', 'false'];
@@ -18,7 +18,7 @@ const skip = !commandExists('c++') && !inCi && 'c++ is not on PATH';
 let harnessPath;
 function harness() {
   if (harnessPath) return harnessPath;
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'webget-modem-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'teensytls-modem-'));
   harnessPath = path.join(dir, 'harness');
   const built = spawnSync('c++', ['-std=gnu++17', '-Wall', '-Wextra', '-Werror', '-o', harnessPath, HARNESS_SOURCE],
     { encoding: 'utf8' });

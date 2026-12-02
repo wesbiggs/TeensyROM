@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Runs TlsTerm's receive path (Source/C64/WebGet/tlsterm.a) against a model of
+// Runs TlsTerm's receive path (Source/C64/TeensyTLS/tlsterm.a) against a model of
 // the SwiftLink, and checks what reaches CHROUT.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -30,7 +30,7 @@ function assemble() {
     const prg = path.join(out, 'tlsterm.prg');
     const labels = path.join(out, 'labels');
     const r = spawnSync('acme', ['-f', 'cbm', '-o', prg, '--vicelabels', labels,
-      path.join(root, 'Source/C64/WebGet/tlsterm.a')], { encoding: 'utf8' });
+      path.join(root, 'Source/C64/TeensyTLS/tlsterm.a')], { encoding: 'utf8' });
     assert.equal(r.status, 0, r.stderr);
     const L = Object.fromEntries([...fs.readFileSync(labels, 'utf8').matchAll(/^al C:([0-9a-f]+) \.(\w+)$/gim)]
       .map((m) => [m[2], parseInt(m[1], 16)]));

@@ -1,12 +1,15 @@
-WebGet for TeensyROM+
-=====================
+TeensyTLS for TeensyROM+
+========================
 
-WebGet downloads files from the web straight to the TeensyROM+'s SD card, over
-HTTP or HTTPS, with its progress on the C64 screen. It is an extension host: a
-program that installs into the TR+'s extension slot, beside the normal firmware.
+TeensyTLS brings the secure web (HTTPS and TLS) to the C64. It is an extension
+host: a program that installs into the TR+'s extension slot, beside the normal
+firmware. It has two parts:
 
-It is also a SwiftLink modem that can dial secure (TLS) connections, for C64
-programs launched from a .tls file: see "The modem" below.
+- WebGet, from a .www file, downloads files from the web straight to the SD
+  card, over HTTP or HTTPS, with its progress on the C64 screen.
+- A SwiftLink modem that can dial secure connections, for C64 programs
+  launched from a .tls file, including a terminal and a text-only web
+  browser: see "The modem" below.
 
 It needs a TeensyROM+ (Fab 0.4) with Ethernet, running the firmware this
 release was built against or a later one with the same extension ABI. It does
@@ -18,24 +21,25 @@ Installing
 
 1. Copy everything in this folder to the root of the SD card. The VMS folder
    goes at the card's root, as /VMS/WWW.
-2. In the TR menu, select TeensyROM+_<version>_WebGet.TRH. The board installs
-   it and reboots. This replaces any extension host installed before, such as
+2. In the TR menu, select TeensyROM+_<version>_TeensyTLS.TRH. The board
+   installs it and reboots. This replaces any extension host installed before, such as
    the stock VM host.
 
 To remove it, use Settings, then Installed Extensions, in the TR menu.
 
 Set up Ethernet in the TR settings first (DHCP or a static address, with a
-working gateway and DNS server): WebGet uses the same settings.
+working gateway and DNS server): TeensyTLS uses the same settings.
 
 
-Using it
---------
+WebGet: downloading files
+-------------------------
 
 Select any .www file in the TR menu. WebGet downloads every URL in it, then
 shows a ">" prompt where you can type more URLs. Everything is saved in the
 folder the .www file is in.
 
-  WebGet.www   is an empty list, so it opens straight to the prompt.
+  "TeensyTLS Downloader.www" is an empty list, so it opens straight to the
+  prompt.
 
 At the prompt:
 
@@ -97,17 +101,19 @@ number of files saved, or the code that stopped WebGet from starting.
 The modem
 ---------
 
-Select a .tls file in the TR menu and WebGet starts the C64 with a SwiftLink
+Select a .tls file in the TR menu and TeensyTLS starts the C64 with a SwiftLink
 at $DE00 (the same emulation as the TR's own "Swift-Turbo/Modem" Special IO),
 then loads and runs the program in it. A .tls file is an ordinary .prg file,
 renamed: rename a terminal program's .prg to .tls to run it this way.
 
   basic.tls    is empty: the C64 goes to BASIC with the modem there, for a
                program you load from a real disk drive
-  tlsterm.tls  a simple terminal for trying the modem: 38400, 115200 or
+  "TeensyTLS Terminal.tls"
+               a simple terminal for trying the modem: 38400, 115200 or
                230400 baud, F1 types "atdt https://", F3 switches between
                ASCII and PETSCII, F7 goes back to BASIC
-  browse.tls   a text-only web browser: see "Browse" below
+  "TeensyTLS Web Browser.tls"
+               a text-only web browser: see "The web browser" below
 
 A program that loads at $0801 (most BASIC and SYS-started programs) is RUN for
 you. One that loads elsewhere is loaded and left at READY, for you to start
@@ -126,8 +132,8 @@ dial strings added:
   ATDT http+tr://<host>/<path> the same fetch, with the page cut down to
                                what a text browser uses: scripts, styles,
                                comments and the like go, an image becomes
-                               its alt text, and only the tags browse.tls
-                               acts on are kept, with no attribute but a
+                               its alt text, and only the tags the web
+                               browser acts on are kept, with no attribute but a
                                link's href. A page is often a tenth of its
                                size or less. A file that is not text (its
                                Content-Type is not text/ or XHTML) is saved
@@ -148,8 +154,8 @@ untrusted certificate, or $0F and the HTTP status for a refusal). A fetch
 whose data stops short of the end ends with "*cut short*" before NO CARRIER.
 The same ca.pem decides which secure sites are trusted.
 
-ATBROWSE is not available here: WebGet's modem has no web browser. browse.tls
-is one that runs on the C64 instead.
+ATBROWSE is not available here: TeensyTLS's modem has no web browser.
+"TeensyTLS Web Browser.tls" is one that runs on the C64 instead.
 
 When a .tls file cannot start, the TR menu shows one of these after $50/:
 
@@ -160,11 +166,11 @@ When a .tls file cannot start, the TR menu shows one of these after $50/:
        never came up, 2 if loading the program failed
 
 
-Browse
-------
+The web browser
+---------------
 
-browse.tls fetches a page through the modem and shows it as text: its title,
-then the text of its body, wrapped at word breaks. It dials https+tr:// for a
+"TeensyTLS Web Browser.tls" fetches a page through the modem and shows it as
+text: its title, then the text of its body, wrapped at word breaks. It dials https+tr:// for a
 https:// URL (http+tr:// for http://), so the modem sends the page already
 cut down to text and links, often a tenth of its size; the URL is still
 shown and typed as https://. Paragraphs, headings and lists start new
@@ -203,11 +209,11 @@ modem's command line holds beside "+tr", are not links here. A link with no
 text, such as an image's, shows as "-".
 
 A link to a file that is not a page (a .zip, .d64 or .prg, an image) saves
-it to the SD card, in the folder browse.tls is in (/WebGet/ in the card
-layout), under the name the server gives it or else the last part of the
+it to the SD card, in the folder the browser's .tls file is in (the card's root
+if it was copied there as above), under the name the server gives it or else the last part of the
 URL it finally came from, as a .www list names a file, with a number added
 (game1.d64, game2.d64...) if a file already has that name: nothing on the
-card is replaced. The screen says "Saving to /WebGet/game1.d64" with the
+card is replaced. The screen says "Saving to /game1.d64" with the
 size expected, if the server gave one, then "Saved" once it is all there.
 RUN/STOP stops it, as do the TR button and a download cut short, and then
 nothing of it is kept.
@@ -218,11 +224,11 @@ A fetch that fails shows the modem's reason, as in "The modem" above.
 Secure sites
 ------------
 
-VMS/WWW/ca.pem holds the root certificates WebGet trusts: Let's Encrypt,
+VMS/WWW/ca.pem holds the root certificates TeensyTLS trusts: Let's Encrypt,
 Sectigo, GlobalSign, GoDaddy, DigiCert, Google Trust Services and Amazon,
 which between them cover most websites. A site signed by anyone else fails with
 $0C. The file is ordinary PEM text and can be extended, up to 64 KB, with RSA
 (up to 4096-bit) and ECDSA (up to P-384) roots.
 
-WebGet speaks TLS 1.2 and does not check certificate dates: the TR+ has no
+TeensyTLS speaks TLS 1.2 and does not check certificate dates: the TR+ has no
 clock.

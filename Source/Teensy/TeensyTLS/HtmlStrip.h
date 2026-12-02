@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 //
 // The modem's https+tr:// and http+tr:// filter: a page's HTML cut down, as it
-// streams, to what a text browser on the C64 (Source/C64/WebGet/browse.a) can
+// streams, to what a text browser on the C64 (Source/C64/TeensyTLS/browse.a) can
 // use, so the 230400-baud link carries text rather than a head of styles.
 //
 //   kept       the structure tags browse.a acts on (tagnames there), with
@@ -15,7 +15,7 @@
 //
 // Entities pass through as they are. A file that is not HTML passes through
 // with its white space collapsed. In its own header, with nothing from the
-// board, so Source/Teensy/tests/webget-modem.test.js can run it.
+// board, so Source/Teensy/tests/teensytls-modem.test.js can run it.
 #pragma once
 #include <stddef.h>
 #include <stdint.h>

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 //
 // The modem's conversions and checks that need nothing from the board, in a
-// header of their own so Source/Teensy/tests/webget-modem.test.js can hold
+// header of their own so Source/Teensy/tests/teensytls-modem.test.js can hold
 // them to what they stand for.
 #pragma once
 #include <stdint.h>

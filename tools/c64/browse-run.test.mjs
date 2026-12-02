@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-// Runs Browse (Source/C64/WebGet/browse.a) whole, from its URL line through
-// the page and its links, against a model of the WebGet host's SwiftLink
+// Runs Browse (Source/C64/TeensyTLS/browse.a) whole, from its URL line through
+// the page and its links, against a model of the TeensyTLS host's SwiftLink
 // modem, and checks what it dials and what reaches CHROUT.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -39,7 +39,7 @@ function assemble() {
     const prg = path.join(out, 'browse.prg');
     const labels = path.join(out, 'labels');
     const r = spawnSync('acme', ['-f', 'cbm', '-o', prg, '--vicelabels', labels,
-      path.join(root, 'Source/C64/WebGet/browse.a')], { encoding: 'utf8' });
+      path.join(root, 'Source/C64/TeensyTLS/browse.a')], { encoding: 'utf8' });
     assert.equal(r.status, 0, r.stderr);
     const L = Object.fromEntries([...fs.readFileSync(labels, 'utf8').matchAll(/^al C:([0-9a-f]+) \.(\w+)$/gim)]
       .map((m) => [m[2], parseInt(m[1], 16)]));
