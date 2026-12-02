@@ -1,0 +1,99 @@
+// SPDX-License-Identifier: MIT
+// unzip_harness IN.zip OUTDIR [MAXNAME]: checks IN.zip, then extracts it into OUTDIR, which must exist, with the
+// firmware's Unzip.h. Prints "files=<n> folders=<n> bytes=<n>"; on a refusal prints it on stderr and exits 1,
+// with "check:" before it if the check pass refused and nothing was written. FAIL_WRITE_AFTER=<n> makes the
+// drive refuse a write once n bytes are written, as a full card does.
+#define _POSIX_C_SOURCE 200809L
+#include <errno.h>
+#include <fcntl.h>
+#include <stdlib.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include "../Unzip/Unzip.h"
+
+struct Drive
+{
+   FILE *Zip;
+   const char *Root;
+   FILE *Out;
+   long FailAfter, Written;
+   char Path[4096];
+};
+
+static const char *Join(struct Drive *D, const char *Rel)
+{
+   snprintf(D->Path, sizeof D->Path, "%s/%s", D->Root, Rel);
+   return D->Path;
+}
+
+static bool Read(void *Ctx, uint32_t Offset, uint8_t *Buf, uint32_t Len)
+{
+   struct Drive *D = (struct Drive *)Ctx;
+   return fseek(D->Zip, Offset, SEEK_SET) == 0 && fread(Buf, 1, Len, D->Zip) == Len;
+}
+
+static bool MakeDir(void *Ctx, const char *Path)
+{
+   struct stat St;
+   const char *Full = Join((struct Drive *)Ctx, Path);
+   if (mkdir(Full, 0777) == 0) return true;
+   return errno == EEXIST && stat(Full, &St) == 0 && S_ISDIR(St.st_mode);
+}
+
+static bool Create(void *Ctx, const char *Path)
+{
+   struct Drive *D = (struct Drive *)Ctx;
+   const int Fd = open(Join(D, Path), O_WRONLY | O_CREAT | O_EXCL, 0666);
+   return Fd >= 0 && (D->Out = fdopen(Fd, "wb")) != NULL;
+}
+
+static bool Write(void *Ctx, const uint8_t *Buf, uint32_t Len)
+{
+   struct Drive *D = (struct Drive *)Ctx;
+   if (D->FailAfter >= 0 && D->Written + (long)Len > D->FailAfter) return false;
+   D->Written += Len;
+   return fwrite(Buf, 1, Len, D->Out) == Len;
+}
+
+static bool Close(void *Ctx)
+{
+   struct Drive *D = (struct Drive *)Ctx;
+   const bool Ok = fclose(D->Out) == 0;
+   D->Out = NULL;
+   return Ok;
+}
+
+static struct UnzipWork Work;
+
+int main(int argc, char **argv)
+{
+   if (argc < 3)
+   {
+      fprintf(stderr, "usage: unzip_harness IN.zip OUTDIR [MAXNAME]\n");
+      return 2;
+   }
+   struct Drive D = { fopen(argv[1], "rb"), argv[2], NULL, -1, 0, { 0 } };
+   if (!D.Zip) return 2;
+   if (getenv("FAIL_WRITE_AFTER")) D.FailAfter = atol(getenv("FAIL_WRITE_AFTER"));
+   fseek(D.Zip, 0, SEEK_END);
+   const uint32_t Size = ftell(D.Zip);
+   const uint32_t MaxName = argc > 3 ? (uint32_t)atol(argv[3]) : UNZIP_MAX_NAME;
+
+   const struct UnzipIO IO = { &D, Read, MakeDir, Create, Write, Close };
+   struct UnzipSummary Sum;
+   char Error[UNZIP_ERROR_SIZE];
+   if (!UnzipCheck(&Work, &IO, Size, MaxName, &Sum, Error))
+   {
+      fprintf(stderr, "check: %s\n", Error);
+      return 1;
+   }
+   if (!UnzipWrite(&Work, &IO, Size, MaxName, &Sum, Error))
+   {
+      if (D.Out) fclose(D.Out);
+      fprintf(stderr, "%s\n", Error);
+      return 1;
+   }
+   printf("files=%u folders=%u bytes=%u\n", (unsigned)Sum.Files, (unsigned)Sum.Folders, (unsigned)Sum.Bytes);
+   return 0;
+}
