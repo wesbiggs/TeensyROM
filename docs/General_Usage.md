@@ -131,6 +131,11 @@
       * Exception (FW 0.9.1 and later): GEOS 64 and GEOS 128 boot from a .D81 boot disk in `/GEOS64` and `/GEOS128` with full disk read/write. See [GEOS 64 on the TeensyROM](GEOS64_Usage.md) and [GEOS 128 on the TeensyROM](GEOS128_Usage.md).
     * **.HEX files:**
       * Used for TeensyROM firmware updates (see below)
+    * **.ZIP files (SD or USB):**
+      * Selecting one extracts it into a new folder of the same name beside it (`games.zip` makes `games/`), and the cursor moves to that folder
+      * Supports the usual stored and deflated entries; encrypted, multi-part and ZIP64 archives are refused
+      * Nothing is written unless the whole archive checks out first, and if extraction fails partway the new folder is removed
+      * If the folder already exists the zip is not extracted; rename or delete the folder first
 
 ## The Settings Menu 
   * (as of FW v0.9)
