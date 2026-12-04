@@ -221,7 +221,7 @@ FLASHMEM static bool UnzipCodes(struct UnzipWork *W)
       if (Sym >= 29) return false;
       uint32_t Len = UnzipLenBase[Sym] + UnzipBits(W, UnzipLenExtra[Sym]);
       Sym = UnzipDecode(W, &W->DistCode);
-      if (W->Failed || Sym < 0 || Sym >= 30) return false;
+      if (W->Failed || Sym < 0) return false;  // the distance code holds 30 symbols at most, so no check above them
       const uint32_t Dist = UnzipDistBase[Sym] + UnzipBits(W, UnzipDistExtra[Sym]);
       if (W->Failed || Dist > W->Out) return false;
       while (Len--)

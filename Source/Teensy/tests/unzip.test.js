@@ -85,6 +85,22 @@ function noise(rand, size) {
   return Buffer.from(Array.from({ length: size }, () => Math.floor(rand() * 256)));
 }
 
+// A raw deflate stream written by hand, for what zlib will not make. Fields go in LSB first, Huffman codes MSB first.
+function deflateBits(write) {
+  const bytes = [];
+  let acc = 0, n = 0;
+  const field = (value, count) => {
+    for (let i = 0; i < count; i++) {
+      acc |= ((value >> i) & 1) << n;
+      if (++n === 8) { bytes.push(acc); acc = n = 0; }
+    }
+  };
+  const code = (value, count) => { for (let i = count - 1; i >= 0; i--) field((value >> i) & 1, 1); };
+  write(field, code);
+  if (n) bytes.push(acc);
+  return Buffer.from(bytes);
+}
+
 test('the firmware unzips what zlib zips', { skip }, async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'unzip-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
@@ -184,6 +200,7 @@ test('the firmware unzips what zlib zips', { skip }, async (t) => {
       [[{ name: 'f.prg', data: 'x', method: 12, packed: Buffer.from('x') }], /^check: Unsupported entry/],
       [[{ name: 'f.prg', data: 'xx', method: 0, packed: Buffer.from('x') }], /^check: Unsupported entry/],
       [[{ name: 'x'.repeat(40), data: 'x' }], /^check: Path too long/],
+      [[{ name: 'd/', data: 'x', method: 0 }], /^check: Unsupported entry: d\//],
     ];
     for (const [entries, error] of cases) {
       const r = unzip(makeZip([{ name: 'first.prg', data: 'ok' }, ...entries]), { maxName: 39 });
@@ -298,6 +315,89 @@ test('the firmware unzips what zlib zips', { skip }, async (t) => {
     const r = unzip(makeZip([{ name: 'a.prg', data: 'aaa' }], { comment: fake }));
     assert.equal(r.status, 0, r.stderr);
     assert.deepEqual(listing(r.out), ['a.prg']);
+  });
+
+  await t.test('an end record that straddles two reads of the search is still found', () => {
+    // 22 + 491 puts its signature across the first 512-byte read from the end
+    const r = unzip(makeZip([{ name: 'a.prg', data: 'aaa' }], { comment: Buffer.alloc(491) }));
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(listing(r.out), ['a.prg']);
+  });
+
+  await t.test('a stream zlib would refuse is damaged data, even when its CRC matches what it decodes to', () => {
+    // Fixed codes: a copy of distance 1 as the entry's first symbol, which reaches before the entry starts
+    const before = deflateBits((field, code) => {
+      field(1, 1); field(1, 2);
+      code(0b0000001, 7); code(0, 5);  // length 3, distance 1
+      code(0, 7);  // end of block
+    });
+    const early = unzip(makeZip([{ name: 'a.prg', data: Buffer.alloc(3), packed: before }]));
+    assert.equal(early.stderr, 'Damaged data: a.prg');
+
+    // Dynamic codes: a literal/length code of two 2-bit codes, half of the code space unused
+    const incomplete = deflateBits((field, code) => {
+      field(1, 1); field(2, 2);
+      field(0, 5); field(0, 5); field(16 - 4, 4);  // 257 literal/length codes, 1 distance code, 16 code-length codes
+      const clen = [0, 0, 1, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2];  // 18 -> '0', 0 -> '10', 2 -> '11'
+      for (const len of clen) field(len, 3);
+      code(0, 1); field(65 - 11, 7);  // 65 zeros
+      code(0b11, 2);                  // 'A': length 2
+      code(0, 1); field(138 - 11, 7);
+      code(0, 1); field(52 - 11, 7);  // zeros up to 255
+      code(0b11, 2);                  // end of block: length 2
+      code(0b10, 2);                  // the one distance code: length 0
+      for (let i = 0; i < 3; i++) code(0b00, 2);  // 'A'
+      code(0b01, 2);                  // end of block
+    });
+    const r = unzip(makeZip([{ name: 'b.prg', data: 'AAA', packed: incomplete }]));
+    assert.equal(r.stderr, 'Damaged data: b.prg');
+    assert.deepEqual(listing(r.out), []);
+  });
+
+  await t.test('code lengths and symbols outside what deflate defines are damaged data', () => {
+    // Dynamic codes giving 'A' and end-of-block one bit each. The code-length code: 1 -> '00', 16 -> '01',
+    // 17 -> '10', 18 -> '11'. `lead` writes the first lengths, `dist` the distance code's.
+    const dynamic = ({ nDist, lead = (code, field) => { code(0b11, 2); field(65 - 11, 7); }, dist }) =>
+      deflateBits((field, code) => {
+        field(1, 1); field(2, 2);
+        field(0, 5); field(nDist - 1, 5); field(18 - 4, 4);
+        const clen = [2, 2, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2];
+        for (const len of clen) field(len, 3);
+        lead(code, field);                       // up to 'A' at 65
+        code(0b00, 2);                           // 'A': length 1
+        code(0b11, 2); field(138 - 11, 7);
+        code(0b11, 2); field(52 - 11, 7);        // zeros up to 255
+        code(0b00, 2);                           // end of block: length 1
+        dist(code, field);
+        for (let i = 0; i < 3; i++) code(0, 1);  // 'A'
+        code(1, 1);                              // end of block
+      });
+    const threeZeros = (code, field) => { code(0b10, 2); field(0, 3); };
+    const good = unzip(makeZip([{ name: 'b.prg', data: 'AAA', packed: dynamic({ nDist: 3, dist: threeZeros }) }]));
+    assert.equal(good.status, 0, good.stderr);
+
+    const cases = {
+      'a repeat with no length before it': dynamic({
+        nDist: 3, dist: threeZeros,
+        lead: (code, field) => { code(0b01, 2); field(0, 2); code(0b11, 2); field(62 - 11, 7); },
+      }),
+      'a repeat past the last code': dynamic({ nDist: 1, dist: threeZeros }),
+      'literal/length symbol 286': deflateBits((field, code) => { field(1, 1); field(1, 2); code(0b11000110, 8); }),
+      'distance code 11110, which the fixed code leaves unassigned': deflateBits((field, code) => {
+        field(1, 1); field(1, 2);
+        code(0b0110001, 8); code(0b0000001, 7); code(0b11110, 5);  // '\x01', then length 3
+      }),
+    };
+    for (const [why, packed] of Object.entries(cases)) {
+      const r = unzip(makeZip([{ name: 'b.prg', data: 'AAA', packed }]));
+      assert.equal(r.stderr, 'Damaged data: b.prg', why);
+    }
+  });
+
+  await t.test('an entry that inflates past its stated size stops there, before writing any of it', () => {
+    const packed = zlib.deflateRawSync(Buffer.alloc(100000));
+    const r = unzip(makeZip([{ name: 'a.prg', data: Buffer.alloc(10), packed }]), { env: { FAIL_WRITE_AFTER: '50000' } });
+    assert.equal(r.stderr, 'Damaged data: a.prg');
   });
 
   await t.test('damaged data is caught, not written as good', () => {
