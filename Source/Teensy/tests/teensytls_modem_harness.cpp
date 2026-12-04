@@ -11,6 +11,11 @@
 //   html SIZE TEXT     prints HtmlText of TEXT into SIZE bytes; exits 3 if it writes past them
 //   number SIZE N NAME prints NumberedName of NAME and N into SIZE bytes, or "-" if it fails;
 //                      exits 3 if it writes past them
+//   decode PLUS TEXT   prints PercentDecode of TEXT (PLUS 1 to take "+" as a space), or "-"
+//   rewrite SIZE QUERY prints Rewrite of QUERY into SIZE bytes, or "-"; exits 3 past them
+//   kind NAME          prints KindOf NAME: 0 a page, 1 text, 2 neither
+//   text2html TEXT     prints TextToHtml of TEXT, with "\r" and "\n" in it as CR and LF,
+//                      fed a byte at a time; exits 3 past its 5 * n bound
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -20,6 +25,7 @@
 
 #define FLASHMEM
 #define PROGMEM
+#define PSTR(s) (s)
 #include "../TeensyTLS/ModemText.h"
 #include "../TeensyTLS/HtmlStrip.h"
 
@@ -110,6 +116,50 @@ int main()
          if (!NumberedName(out, size, line + 6 + at, n)) { printf("-\n"); continue; }
          if (strlen(out) >= size || out[size] != 0x55) return 3;
          printf("%s\n", out);
+      }
+      else if (!strcmp(cmd, "decode"))
+      {
+         int plus, at;
+         if (sscanf(line + 6, "%d %n", &plus, &at) != 1) return 2;
+         line[strcspn(line, "\n")] = 0;
+         char *text = line + 6 + at;
+         printf("%s\n", PercentDecode(text, plus) ? text : "-");
+      }
+      else if (!strcmp(cmd, "rewrite"))
+      {
+         unsigned size;
+         int at;
+         if (sscanf(line + 7, "%u %n", &size, &at) != 1 || size == 0 || size > 512) return 2;
+         line[strcspn(line, "\n")] = 0;
+         char out[512 + 1];
+         memset(out, 0x55, sizeof(out));
+         if (!Rewrite(out, size, line + 7 + at)) { printf("-\n"); continue; }
+         if (strlen(out) >= size || out[size] != 0x55) return 3;
+         printf("%s\n", out);
+      }
+      else if (!strcmp(cmd, "kind"))
+      {
+         line[strcspn(line, "\n")] = 0;
+         printf("%d\n", (int)KindOf(line + 5));
+      }
+      else if (!strcmp(cmd, "text2html"))
+      {
+         line[strcspn(line, "\n")] = 0;
+         std::vector<uint8_t> in;
+         for (const char *c = line + 10; *c; c++)
+         {
+            if (c[0] == '\\' && (c[1] == 'r' || c[1] == 'n')) { in.push_back(c[1] == 'r' ? '\r' : '\n'); c++; }
+            else in.push_back(*c);
+         }
+         bool cr = false;
+         for (uint8_t byte : in)
+         {
+            uint8_t out[6];
+            const size_t n = TextToHtml(&byte, 1, out, cr);
+            if (n > 5) return 3;
+            fwrite(out, 1, n, stdout);
+         }
+         printf("\n");
       }
       else return 2;
    }

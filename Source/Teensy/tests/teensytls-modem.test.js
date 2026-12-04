@@ -145,6 +145,19 @@ test('https+tr:// never writes past its bound, whatever the input', { skip }, ()
   }
 });
 
+test('https+tr:// keeps a form\'s action and its inputs\' type, name, value and placeholder', { skip }, () => {
+  const page = '<form class="f" action="/search" method=get><label>Find</label>' +
+    '<input type=hidden name=t value="https://x/?q=%s" id=z><INPUT TYPE="text" Name=q size=20 placeholder=\'Say "hi"\' autofocus>' +
+    `<input type=submit value=Go onclick="go()"><input name=both value="'&quot;" value=x><input name=b value=1 name=c></form>`;
+  assert.equal(strip(page), '<form action="/search">Find<input type="hidden" name="t" value="https://x/?q=%s">' +
+    `<input type="text" name="q" placeholder='Say "hi"'><input type="submit" value="Go">` +
+    `<input name="both" value="'&quot;"><input name="b" value="1"></form>`);
+  // a value past ValueMax is left out, the rest kept; an <a>'s action is not kept
+  assert.equal(strip(`<input name=n value="${'v'.repeat(201)}" type=text><a action=x href=y>`),
+    '<input name="n" type="text"><a href="y">');
+  for (const chunk of [1, 3, 7]) assert.equal(strip(page, chunk), strip(page), `chunk ${chunk}`);
+});
+
 test('https+tr:// ends a script at its end tag after a stray "<"', { skip }, () => {
   // As a browser's script data state does: a "<" that starts no end tag is
   // script text, and the byte after it is read again.
@@ -182,4 +195,38 @@ test('a saved file that would replace one is numbered before its extension, cut 
     ['abc10.zip', 'ab10.zip', 'a10.zip', '-']);
   const long = 'x'.repeat(250) + '.prg';
   assert.equal(lines([`number 256 999 ${long}`])[0], 'x'.repeat(248) + '999.prg');
+});
+
+test('a file:// path decodes its escapes, and refuses one that is bad or a control character', { skip }, () => {
+  assert.deepEqual(lines(['decode 0 /My%20Games/a+b.d64', 'decode 1 c64+games%21', 'decode 0 /x%2', 'decode 0 /x%zz',
+    'decode 0 /a%00b', 'decode 0 /a%0Ab', 'decode 0 %e2%80%99']), ['/My Games/a+b.d64', 'c64 games!', '-', '-', '-', '-', '’']);
+});
+
+test('the rewrite pseudo-CGI puts the query, URL-encoded, where its template says', { skip }, () => {
+  assert.deepEqual(lines([
+    'rewrite 256 t=https://html.duckduckgo.com/html/?q=%25s&q=c64+%26+vic',
+    'rewrite 256 q=sensoriumembedded/teensyrom&t=https%3A%2F%2Fgithub.com%2F%25s%2Freleases',
+    'rewrite 256 t=https://csdb.dk/search/?seinsel=all&search=%25s',
+    'rewrite 256 t=https://x/%25s/%25s&q=a b',
+    'rewrite 256 t=file:///docs/%25s.txt&q=read+me',
+  ]), [
+    'https://html.duckduckgo.com/html/?q=c64%20%26%20vic',
+    'https://github.com/sensoriumembedded/teensyrom/releases',
+    'https://csdb.dk/search/?seinsel=all',   // an unencoded "&" ends t
+    'https://x/a%20b/a%20b',                 // every %s, a space encoded
+    'file:///docs/read%20me.txt',
+  ]);
+  // no template, one that is no URL here, and one that would not fit
+  assert.deepEqual(lines(['rewrite 256 q=x', 'rewrite 256 t=javascript:%25s&q=x', 'rewrite 256 t=mailto:a',
+    'rewrite 21 t=https://x/?q=%25s&q=abcdefgh', 'rewrite 22 t=https://x/?q=%25s&q=abcdefgh']),
+    ['-', '-', '-', '-', 'https://x/?q=abcdefgh']);
+});
+
+test('a file on the card is a page, text or neither by its extension', { skip }, () => {
+  assert.deepEqual(lines(['kind /a/index.html', 'kind /a/INDEX.HTM', 'kind /readme.txt', 'kind /x.NFO', 'kind /game.d64',
+    'kind /a.html/file', 'kind /noext', 'kind /a.ht', 'kind /a.htmlx']), ['0', '0', '1', '1', '2', '2', '2', '2', '2']);
+});
+
+test('a text file reaches the browser as HTML: entities for & and <, a <br> for each line ending', { skip }, () => {
+  assert.deepEqual(lines(['text2html a<b & c\\r\\nd\\re\\nf\\n\\ng']), ['a&lt;b &amp; c<br>d<br>e<br>f<br><br>g']);
 });

@@ -28,6 +28,17 @@
 //                                         C64 sent a page saying where, or why not
 //   ATDT tls://<host>[:<port>]            a TLS session both ways (port 443
 //                                         unless given), for a BBS that speaks it
+//   ATDT file:///<path>                   a file on the SD card, read-only as a
+//   ATDT file+tr:///<path>                fetch is; +tr cuts a page as above,
+//                                         shows a text file as text, a folder as
+//                                         a page of links and any other file as
+//                                         its size (KindOf, in ModemText.h)
+//   ATDT file+tr:///rewrite?t=<t>&q=<q>   the rewrite pseudo-CGI: fetches template
+//                                         t with q in place of its %s (Rewrite)
+//
+// A +tr page fetched from anywhere but the URL dialed, after a redirect or a
+// rewrite, starts with <base href="..."> naming where it came from, when that
+// fits the browser's URL line, so its relative links resolve there.
 //
 // ATDT <host>:<port> is the stock plain connection. ATBROWSE answers ERROR:
 // this host is no web browser, and the browser was written for the main
@@ -96,13 +107,23 @@ public:
 
    // This host's: `url` fetched (fetch), its HTML cut down (strip), or opened
    // both ways.
-   Result dial(Url &url, bool fetch, bool strip);
+   Result dial(Url &url, bool fetch, bool strip, bool announce = false);
+   // A file or folder on the card, `path` decoded; announce, if not null, the
+   // URL to name in a <base> tag.
+   Result dialFile(const char *path, bool strip, const char *announce);
 
 private:
    enum class Kind : uint8_t { Idle, Stream, Fetch };
    Kind kind = Kind::Idle;
    // saving: a +tr fetch whose body is no text, going to TempPath and not to the C64
    bool tls = false, ended = false, strip = false, saving = false;
+   // Reading the card instead of a socket: a file as it is (or through
+   // HtmlStrip), a text file as HTML, or a folder's listing, folders first.
+   enum class Disk : uint8_t { None, Raw, Text, List };
+   Disk disk = Disk::None;
+   bool cr = false;          // TextToHtml's, between reads
+   bool filesPass = false;   // a listing past its folders, onto its files
+   bool listPage = false;    // a listing for the browser, rather than as text
    fnet_socket_t sock = nullptr;
    int32_t remaining = -1;   // a fetch's body bytes still to come, -1 with no Content-Length
    uint32_t lastData = 0, saved = 0;
@@ -110,17 +131,22 @@ private:
    static constexpr uint16_t InSize = 1024;
    // `in` as received; with strip, inPos and inLen index `out`, what HtmlStrip
    // makes of it, or while saving the messages the C64 is sent instead.
-   static constexpr uint16_t OutSize = 2 * InSize + HtmlStrip::Slack;
+   static constexpr uint16_t BaseMax = sizeof("<base href=\"\">") - 1 + 119;   // browse.a's URLMAX
+   static constexpr uint16_t OutSize = 2 * InSize + HtmlStrip::Slack + BaseMax;
    struct Buffers
    {
       mbedtls_ssl_context ssl;
       uint8_t in[InSize];
       uint8_t out[OutSize];
       HtmlStrip html;
-      char path[sizeof(Dir) + MaxNameLen + 1];   // where a saved body goes
+      char path[sizeof(Dir) + MaxNameLen + 1];   // where a saved body goes, or the card path read
+      File src;   // on the heap, so the global client has no destructor to keep in ITCM
    } *b = nullptr;
    const uint8_t *data() const;
-   void filter(uint16_t from);
+   void filter(uint16_t from, uint16_t at = 0);
+   uint16_t baseTag(const char *url);
+   void fillDisk();
+   void listEntry(const char *name, bool folder, uint64_t size);
 
    bool open(IPAddress ip, uint16_t port);
    void fill();
@@ -226,6 +252,7 @@ FLASHMEM bool ModemClient::begin()
    b = (Buffers *)mbedtls_calloc(1, sizeof(Buffers));
    if (!b) return false;
    mbedtls_ssl_init(&b->ssl);
+   new (&b->src) File();
    return true;
 }
 
@@ -270,6 +297,7 @@ FLASHMEM void ModemClient::finish(bool cut)
 FLASHMEM void ModemClient::fill()
 {
    if (saving) { saveSome(); return; }
+   if (disk != Disk::None) { fillDisk(); return; }
    inPos = inLen = 0;
    int got = tls ? mbedtls_ssl_read(&b->ssl, b->in, InSize) : RecvNow(sock, b->in, InSize);
    if (got > 0)
@@ -352,6 +380,8 @@ FLASHMEM void ModemClient::stop()
    mbedtls_ssl_init(&b->ssl);
    if (sock) fnet_socket_close(sock);
    sock = nullptr;
+   if (b->src) b->src.close();
+   disk = Disk::None;
    if (saving)   // a hang-up mid-file: nothing of it kept
    {
       Output.close();
@@ -382,11 +412,155 @@ FLASHMEM int ModemClient::printf(const char *format, ...)
 // 200 with the start of its body in `in`. Every failure leaves it stopped.
 FLASHMEM const uint8_t *ModemClient::data() const { return strip ? b->out : b->in; }
 
-// in[from, inLen) through HtmlStrip into out.
-FLASHMEM void ModemClient::filter(uint16_t from)
+// in[from, inLen) through HtmlStrip into out, after the `at` bytes already there.
+FLASHMEM void ModemClient::filter(uint16_t from, uint16_t at)
 {
-   inLen = b->html.run(b->in + from, inLen - from, b->out);
+   inLen = at + b->html.run(b->in + from, inLen - from, b->out + at);
    inPos = 0;
+}
+
+// <base href="url"> at the start of out, for a page that did not come from
+// the URL the browser dialed; its length, or 0 when the browser could not take
+// the URL: longer than its URL line, or holding a quote.
+FLASHMEM uint16_t ModemClient::baseTag(const char *url)
+{
+   const size_t len = strcspn(url, "\"");
+   if (url[len] || len > BaseMax - (sizeof("<base href=\"\">") - 1)) return 0;
+   const int n = snprintf((char *)b->out, BaseMax + 1, PSTR("<base href=\"%s\">"), url);
+   return n > 0 && n <= BaseMax ? n : 0;
+}
+
+// The next of a card file or listing into out (in, as read, for a file sent
+// as it is). Its end is the fetch's.
+FLASHMEM void ModemClient::fillDisk()
+{
+   inPos = inLen = 0;
+   lastData = millis();
+   if (disk == Disk::List)
+   {
+      // A few entries a poll, so +++ and the TR button are still seen.
+      while (!ended && inLen < 256)
+      {
+         File e = b->src.openNextFile();
+         if (!e)
+         {
+            if (filesPass)
+            {
+               if (listPage) say(PSTR("</p>"));
+               finish(false);
+               break;
+            }
+            filesPass = true;
+            b->src.rewindDirectory();
+            continue;
+         }
+         const bool folder = e.isDirectory();
+         const uint64_t size = e.size();
+         char name[MaxNameLen + 1];
+         snprintf(name, sizeof(name), "%s", e.name());
+         e.close();
+         if (!IsDotfile(name) && folder != filesPass) listEntry(name, folder, size);
+      }
+      return;
+   }
+   const int got = b->src.read(b->in, disk == Disk::Text ? InSize / 5 : InSize);
+   if (got <= 0) { finish(false); return; }
+   if (disk == Disk::Text) inLen = TextToHtml(b->in, got, b->out, cr);
+   else
+   {
+      inLen = got;
+      if (strip) filter(0);
+   }
+}
+
+// One entry of a listing: for the browser a link to it, by its path from the
+// card's root (b->path, the folder's, ending in "/"), then a folder's "/" or
+// a file's size; as text, a line of the same.
+FLASHMEM void ModemClient::listEntry(const char *name, bool folder, uint64_t size)
+{
+   if (!listPage)
+   {
+      if (folder) say(PSTR("%s/\r\n"), name);
+      else say(PSTR("%s %lu\r\n"), name, (unsigned long)size);
+      return;
+   }
+   char href[400], text[160];
+   size_t len = 0;
+   href[0] = 0;
+   const bool linked = UrlEncode(href, sizeof(href), len, b->path, strlen(b->path), PSTR("/")) &&
+                       UrlEncode(href, sizeof(href), len, name, strlen(name), PSTR("")) &&
+                       (!folder || UrlEncode(href, sizeof(href), len, "/", 1, PSTR("/")));
+   HtmlText(text, sizeof(text), name);
+   const char *tail = folder ? PSTR("/") : "";
+   char sizeText[24] = "";
+   if (!folder) snprintf(sizeText, sizeof(sizeText), PSTR(" %lu"), (unsigned long)size);
+   if (linked) say(PSTR("<a href=\"file://%s\">%s%s</a>%s<br>"), href, text, tail, sizeText);
+   else say(PSTR("%s%s%s<br>"), text, tail, sizeText);
+}
+
+FLASHMEM Result ModemClient::dialFile(const char *path, bool cut, const char *announce)
+{
+   stop();
+   if (*path != '/' || strlen(path) + 1 >= sizeof(b->path)) return Result{ LocalFile, 1 };
+   strcpy(b->path, path);
+   size_t len = strlen(b->path);
+   if (len > 1 && b->path[len - 1] == '/') b->path[--len] = 0;   // a folder named as one
+   b->src = SD.open(b->path, FILE_READ);
+   if (!b->src) return Result{ LocalFile, 0 };
+   kind = Kind::Fetch;
+   lastData = millis();
+   strip = cut;
+   inPos = inLen = 0;
+   if (cut && announce) inLen = baseTag(announce);
+
+   char title[160];
+   const char *name = strrchr(path, '/') + 1;
+   if (b->src.isDirectory())
+   {
+      disk = Disk::List;
+      filesPass = false;
+      listPage = cut;
+      strip = true;   // either way, the listing is made in out
+      if (b->path[len - 1] != '/') { b->path[len++] = '/'; b->path[len] = 0; }
+      if (!cut) return Result{ Done, 0 };
+      HtmlText(title, sizeof(title), b->path);
+      say(PSTR("<title>%s</title><p>"), title);
+      if (len > 1)   // the folder above, from its path less its last part
+      {
+         char up[400];
+         size_t upLen = 0;
+         const char *last = b->path + len - 1;
+         while (last > b->path && last[-1] != '/') last--;
+         up[0] = 0;
+         if (UrlEncode(up, sizeof(up), upLen, b->path, last - b->path, PSTR("/"))) say(PSTR("<a href=\"file://%s\">../</a><br>"), up);
+      }
+      return Result{ Done, 0 };
+   }
+
+   const FileKind type = KindOf(name);
+   if (!cut || type == FileKind::Page)
+   {
+      disk = Disk::Raw;
+      if (cut) b->html.reset();
+      return Result{ Done, 0 };
+   }
+   HtmlText(title, sizeof(title), name);
+   if (type == FileKind::Text)
+   {
+      disk = Disk::Text;
+      cr = false;
+      say(PSTR("<title>%s</title>"), title);
+      return Result{ Done, 0 };
+   }
+   // Nothing the browser can show: what it is, and the way back to its folder.
+   say(PSTR("<title>%s</title><p>%s, %lu bytes: not a page.</p>"), title, title, (unsigned long)b->src.size());
+   char up[400];
+   size_t upLen = 0;
+   up[0] = 0;
+   if (UrlEncode(up, sizeof(up), upLen, path, name - path, PSTR("/"))) say(PSTR("<p><a href=\"file://%s\">Its folder</a></p>"), up);
+   b->src.close();
+   ended = true;
+   return Result{ Done, 0 };
 }
 
 // A message to the C64 after what `out` holds, as HTML for the browser.
@@ -483,7 +657,7 @@ FLASHMEM void ModemClient::endSave(const char *why)
    say(PSTR("<p>Not saved: %s, after %lu bytes.</p>"), why, (unsigned long)saved);
 }
 
-FLASHMEM Result ModemClient::dial(Url &url, bool fetch, bool cut)
+FLASHMEM Result ModemClient::dial(Url &url, bool fetch, bool cut, bool announce)
 {
    char *line = fetch ? (char *)mbedtls_calloc(1, LineSize) : nullptr;
    if (fetch && !line) return Result{ Request, 0 };
@@ -579,7 +753,16 @@ FLASHMEM Result ModemClient::dial(Url &url, bool fetch, bool cut)
       {
          strip = true;
          b->html.reset();
-         filter(inPos);
+         uint16_t at = 0;
+         if (announce || hops)
+         {
+            char where[BaseMax + 1];
+            char port[8] = "";
+            if (url.port != (url.tls ? 443 : 80)) snprintf(port, sizeof(port), ":%u", url.port);
+            const int n = snprintf(where, sizeof(where), PSTR("%s://%s%s%s"), url.tls ? PSTR("https") : PSTR("http"), url.host, port, url.path);
+            if (n > 0 && n < (int)sizeof(where)) at = baseTag(where);
+         }
+         filter(inPos, at);
       }
       return Result{ Done, 0 };
    }
@@ -611,21 +794,87 @@ FLASHMEM static const char *StageText(uint8_t stage)
       case HttpStatus:  return PSTR("server refused");
       case ReadTimeout: return PSTR("server stopped sending");
       case Redirect:    return PSTR("redirect refused");
+      case LocalFile:   return PSTR("not on the card");
    }
    return PSTR("failed");
+}
+
+// A line to the C64 before the dial's wait, sent before it starts.
+FLASHMEM static void Announce(const char *msg)
+{
+   AddVerboseToPETSCIIStrToRxQueueLN(msg);
+   FlushRxQueue();
+}
+
+// A dial's outcome, as the SwiftLink answers it.
+FLASHMEM static ATRespCode DialAnswer(const Result &r)
+{
+   if (r.stage == Done) return ATRC_CONNECT;
+   char msg[64];
+   snprintf(msg, sizeof(msg), PSTR("*%s ($%02X/%lu)*"), StageText(r.stage), r.stage, (unsigned long)r.value);
+   AddVerboseToPETSCIIStrToRxQueueLN(msg);
+   return ATRC_NO_ANSWER;
+}
+
+// file:///<path>, `len` bytes of the typed line from its third "/": the file,
+// or for /rewrite the URL its query makes.
+FLASHMEM static ATRespCode DialFile(const char *typed, size_t len, bool cut)
+{
+   char *const text = (char *)mbedtls_calloc(1, LineSize);
+   if (!text) return ATRC_ERROR;
+   struct Freed { void *p; ~Freed() { mbedtls_free(p); } } freedText{ text };
+   snprintf(text, LineSize, "%.*s", (int)len, typed);
+   len = strlen(text);
+   if (len && text[len - 1] == '"') text[--len] = 0;
+   if (text[0] != '/') return DialAnswer(Result{ LocalFile, 1 });   // a host, which no card has
+   char *const query = strchr(text, '?');
+   text[strcspn(text, "?#")] = 0;
+
+   if (query && strcasecmp(text, PSTR("/rewrite")) == 0)
+   {
+      char *const target = (char *)mbedtls_calloc(1, LineSize);
+      if (!target) return ATRC_ERROR;
+      struct Freed freedTarget{ target };
+      if (!Rewrite(target, sizeof(Url::path), query + 1)) return DialAnswer(Result{ LocalFile, 2 });
+      if (strncasecmp(target, PSTR("file:///"), 8) == 0)
+      {
+         strcpy(text, target + 7);
+         text[strcspn(text, "?#")] = 0;
+         if (!PercentDecode(text, false)) return DialAnswer(Result{ LocalFile, 1 });
+         target[strcspn(target, "?#")] = 0;
+         Announce(PSTR("Reading the card..."));
+         return DialAnswer(client.dialFile(text, cut, target));
+      }
+      Url *url = (Url *)mbedtls_calloc(1, sizeof(Url));
+      if (!url) return ATRC_ERROR;
+      struct Freed freedUrl{ url };
+      for (char *c = target; *c != ':'; c++) *c = tolower(*c);
+      if (!ParseUrl(target, *url)) return DialAnswer(Result{ LocalFile, 2 });
+      char msg[64];
+      snprintf(msg, sizeof(msg), PSTR("Trying %s..."), url->host);
+      Announce(msg);
+      return DialAnswer(client.dial(*url, true, cut, true));
+   }
+
+   if (!PercentDecode(text, false)) return DialAnswer(Result{ LocalFile, 1 });
+   Announce(PSTR("Reading the card..."));
+   return DialAnswer(client.dialFile(text, cut, nullptr));
 }
 
 FLASHMEM ATRespCode AT_HostDial(char *CmdArg)
 {
    const char *typed = TypedLine + (CmdArg - TxMsg);
-   const bool cut = strncasecmp(typed, PSTR("https+tr://"), 11) == 0 || strncasecmp(typed, PSTR("http+tr://"), 10) == 0;
-   const bool fetch = cut || strncasecmp(typed, "https://", 8) == 0 || strncasecmp(typed, "http://", 7) == 0;
+   const bool cutFile = strncasecmp(typed, PSTR("file+tr://"), 10) == 0;
+   const bool file = cutFile || strncasecmp(typed, PSTR("file://"), 7) == 0;
+   const bool cut = cutFile || strncasecmp(typed, PSTR("https+tr://"), 11) == 0 || strncasecmp(typed, PSTR("http+tr://"), 10) == 0;
+   const bool fetch = cut || file || strncasecmp(typed, "https://", 8) == 0 || strncasecmp(typed, "http://", 7) == 0;
    const bool stream = strncasecmp(typed, PSTR("tls://"), 6) == 0;
    if (!fetch && !stream) return AT_DT(CmdArg);
 
    SwiftRegStatus |= SwiftStatusDCD;
    ATRespCode resp = AT_C(NULL);
    if (resp != ATRC_OK) return resp;
+   if (file) return DialFile(typed + (cutFile ? 10 : 7), strlen(CmdArg) - (cutFile ? 10 : 7), cutFile);
 
    // tls://host:port takes the https:// parse, and nothing after the port.
    char text[TxMsgMaxSize + 2];
@@ -650,13 +899,8 @@ FLASHMEM ATRespCode AT_HostDial(char *CmdArg)
 
    char msg[64];
    snprintf(msg, sizeof(msg), PSTR("Trying %s..."), url->host);
-   AddVerboseToPETSCIIStrToRxQueueLN(msg);
-   FlushRxQueue();
-   Result r = client.dial(*url, fetch, cut);
-   if (r.stage == Done) return ATRC_CONNECT;
-   snprintf(msg, sizeof(msg), PSTR("*%s ($%02X/%lu)*"), StageText(r.stage), r.stage, (unsigned long)r.value);
-   AddVerboseToPETSCIIStrToRxQueueLN(msg);
-   return ATRC_NO_ANSWER;
+   Announce(msg);
+   return DialAnswer(client.dial(*url, fetch, cut));
 }
 
 FLASHMEM ATRespCode AT_HostBrowse(char *)

@@ -96,6 +96,8 @@ enum Stage : uint8_t {
    Client,     // the package's client.crt would not load
    Program,    // a .tls file that is no program: value 0 unreadable or too short, else its load address
    Boot,       // a .tls start: value 0 the boot cartridge never ran, 1 BASIC never came up, 2 a DMA failed
+   LocalFile,  // a file:// dial: value 0 nothing on the card at that path, 1 no path the card can take,
+               // 2 a rewrite with no usable template
 };
 
 static constexpr size_t MaxUrlsBytes = 16 * 1024;

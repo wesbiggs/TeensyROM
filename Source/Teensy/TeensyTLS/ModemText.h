@@ -76,7 +76,7 @@ inline bool TextContent(const char *value)
 // `text` into `out` (`size` bytes, at least 1) as HTML text, "&" and "<" as
 // entities, so a saved file's name reaches the browser as it is spelled. Cut
 // before an entity that would not fit whole; returns the length written.
-inline size_t HtmlText(char *out, size_t size, const char *text)
+FLASHMEM static size_t HtmlText(char *out, size_t size, const char *text)
 {
    size_t len = 0;
    for (; *text; text++)
@@ -109,4 +109,148 @@ inline bool NumberedName(char *out, size_t size, const char *name, unsigned n)
    memcpy(out + stem, digits + sizeof(digits) - nd, nd);
    memcpy(out + stem + nd, dot, ext + 1);
    return true;
+}
+
+// ---- file:// and the rewrite pseudo-CGI ------------------------------------------
+
+inline int HexDigit(char c)
+{
+   if (c >= '0' && c <= '9') return c - '0';
+   c |= 0x20;
+   return c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1;
+}
+
+// %XX escapes decoded in place, and with `plus` a "+" as a space, as a form
+// sends a value. False for a bad escape, or one that decodes to NUL or to a
+// control character, which no path or URL here may hold.
+FLASHMEM static bool PercentDecode(char *s, bool plus)
+{
+   char *o = s;
+   for (; *s; s++)
+   {
+      char c = *s;
+      if (c == '%')
+      {
+         const int hi = HexDigit(s[1]), lo = hi < 0 ? -1 : HexDigit(s[2]);
+         if (lo < 0) return false;
+         c = (char)(hi << 4 | lo);
+         if ((uint8_t)c < ' ' || c == 0x7F) return false;
+         s += 2;
+      }
+      else if (plus && c == '+') c = ' ';
+      *o++ = c;
+   }
+   *o = 0;
+   return true;
+}
+
+// `n` bytes of `in` onto `out` (`size` bytes, `len` of it used), each byte that
+// is not a letter, a digit, one of `keep` or one of "-._~" as %XX. False, with
+// out as it was, if it would not fit with its NUL.
+FLASHMEM static bool UrlEncode(char *out, size_t size, size_t &len, const char *in, size_t n, const char *keep)
+{
+   static const char hex[] PROGMEM = "0123456789ABCDEF";
+   size_t at = len;
+   for (size_t i = 0; i < n; i++)
+   {
+      const uint8_t c = in[i];
+      const bool plain = (c >= '0' && c <= '9') || ((c | 0x20) >= 'a' && (c | 0x20) <= 'z') || (c && strchr(PSTR("-._~"), c)) ||
+                         (c && strchr(keep, c));
+      if (at + (plain ? 1 : 3) >= size) { out[len] = 0; return false; }
+      if (plain) out[at++] = c;
+      else { out[at++] = '%'; out[at++] = hex[c >> 4]; out[at++] = hex[c & 15]; }
+   }
+   out[at] = 0;
+   len = at;
+   return true;
+}
+
+// The value of `name` in a query (what follows a URL's "?"), decoded as a
+// form sends it, into `out` (`size` bytes). False if the query has none, or it
+// does not decode or fit.
+FLASHMEM static bool QueryValue(const char *query, const char *name, char *out, size_t size)
+{
+   const size_t nameLen = strlen(name);
+   for (const char *p = query; *p; p += strcspn(p, "&"), p += *p == '&')
+   {
+      if (strncmp(p, name, nameLen) != 0 || p[nameLen] != '=') continue;
+      const char *v = p + nameLen + 1;
+      const size_t len = strcspn(v, "&#");
+      if (len >= size) return false;
+      memcpy(out, v, len);
+      out[len] = 0;
+      return PercentDecode(out, true);
+   }
+   return false;
+}
+
+// The rewrite pseudo-CGI, file:///rewrite?t=<template>&q=<query>: the URL
+// that is template t with each "%s" in it replaced by q, URL-encoded (a "/"
+// kept, so "owner/repo" stays a path). Into `out` (`size` bytes); false if t
+// is missing, is no http://, https:// or file:// URL, or the result would not
+// fit. A missing q is empty.
+FLASHMEM static bool Rewrite(char *out, size_t size, const char *query)
+{
+   char t[256], q[256];
+   if (!QueryValue(query, "t", t, sizeof(t))) return false;
+   if (!QueryValue(query, "q", q, sizeof(q))) q[0] = 0;
+   if (strncasecmp(t, PSTR("https://"), 8) != 0 && strncasecmp(t, PSTR("http://"), 7) != 0 && strncasecmp(t, PSTR("file:///"), 8) != 0)
+      return false;
+   size_t len = 0;
+   out[0] = 0;
+   for (const char *p = t; *p; )
+   {
+      if (p[0] == '%' && p[1] == 's')
+      {
+         if (!UrlEncode(out, size, len, q, strlen(q), PSTR("/"))) return false;
+         p += 2;
+      }
+      else
+      {
+         if (len + 1 >= size) return false;
+         out[len++] = *p++;
+         out[len] = 0;
+      }
+   }
+   return true;
+}
+
+// What a file on the card is to a file+tr:// fetch, by its extension: a page,
+// text to show as it is, or neither.
+enum class FileKind : uint8_t { Page, Text, Other };
+static const char PageExts[] PROGMEM = ".htm.html.xhtml.";
+static const char TextExts[] PROGMEM = ".txt.text.md.nfo.diz.asc.me.1st.csv.log.ini.cfg.json.xml.";
+FLASHMEM static bool ExtIn(const char *dot, const char *list)
+{
+   const size_t len = strlen(dot);
+   for (const char *e = list; e[1]; e += strcspn(e + 1, ".") + 1)
+      if (strcspn(e + 1, ".") + 1 == len && strncasecmp(e, dot, len) == 0) return true;
+   return false;
+}
+FLASHMEM static FileKind KindOf(const char *name)
+{
+   const char *dot = strrchr(name, '.');
+   if (!dot || strchr(dot, '/')) return FileKind::Other;
+   if (ExtIn(dot, PageExts)) return FileKind::Page;
+   if (ExtIn(dot, TextExts)) return FileKind::Text;
+   return FileKind::Other;
+}
+
+// Plain text as HTML for the browser: "&" and "<" as entities, each line
+// ending (CR, LF or CRLF, `cr` carrying a CR from the call before) as <br>.
+// Writes at most 5 * n bytes; returns how many.
+FLASHMEM static size_t TextToHtml(const uint8_t *in, size_t n, uint8_t *out, bool &cr)
+{
+   uint8_t *o = out;
+   for (size_t i = 0; i < n; i++)
+   {
+      const uint8_t c = in[i];
+      const bool lf = c == '\n' && cr;
+      cr = c == '\r';
+      if (lf) continue;
+      const char *as = c == '&' ? PSTR("&amp;") : c == '<' ? PSTR("&lt;") : (c == '\r' || c == '\n') ? PSTR("<br>") : nullptr;
+      if (!as) { *o++ = c; continue; }
+      while (*as) *o++ = *as++;
+   }
+   return o - out;
 }
