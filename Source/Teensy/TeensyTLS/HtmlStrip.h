@@ -5,7 +5,8 @@
 // use, so the 230400-baud link carries text rather than a head of styles.
 //
 //   kept       the structure tags browse.a acts on (tagnames there), with
-//              every attribute dropped except an <a>'s href
+//              every attribute dropped except an <a>'s href, a <form>'s
+//              action and an <input>'s type, name, value and placeholder
 //   <img>      its alt text
 //   <td> <th>  a space, so cells do not run together
 //   dropped    with what they hold: script, style, comments, svg, template,
@@ -19,17 +20,19 @@
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
+#include <string.h>
 
 class HtmlStrip
 {
 public:
-   static constexpr size_t HrefMax = 200;   // past browse.a's 127, which it then skips
+   static constexpr size_t ValueMax = 200;   // an attribute kept: past browse.a's 127, which it then skips
+   static constexpr size_t KeptMax = 256;    // a tag's kept attributes, as they go out
    static constexpr size_t AltMax = 100;
    static constexpr size_t NameMax = 11;
    // run() writes at most 2 * n + Slack bytes for n in: a tag wholly in one
    // call comes out no longer than twice itself, and the one begun in an
    // earlier call at most Slack.
-   static constexpr size_t Slack = 2 + NameMax + 8 + HrefMax + 2 + AltMax;
+   static constexpr size_t Slack = 3 + NameMax + KeptMax + AltMax;
 
    void reset();
    size_t run(const uint8_t *in, size_t n, uint8_t *out);
@@ -37,23 +40,25 @@ public:
 private:
    enum State : uint8_t { Text, TagOpen, Name, Attrs, AttrName, AfterAttrName, BeforeValue, ValueQ, ValueU,
                           Bang, Comment, SkipTag };
-   enum Capture : uint8_t { None, Href, Alt };
+   enum Capture : uint8_t { None, Kept, Alt };
 
    State state = Text;
    bool space = true;           // the last byte out was a space, or there was none yet
    uint8_t raw = 0;             // a script or style being skipped: its tag id
    uint8_t skipId = 0, skipDepth = 0;
    char name[NameMax + 1];
-   uint8_t nameLen = 0;
+   uint8_t nameLen = 0, tagId = 0;
    bool close = false, selfClose = false;
-   char attr[8];
+   char attr[12];
    uint8_t attrLen = 0;
    char quote = 0;
    Capture capture = None;
    uint8_t dashes = 0;
-   char href[HrefMax];
-   uint8_t hrefLen = 0;
-   bool hasHref = false, hrefOver = false;
+   char val[ValueMax];
+   uint8_t valLen = 0;
+   bool valOver = false;
+   char kept[KeptMax];
+   uint16_t keptLen = 0;
    char alt[AltMax];
    uint8_t altLen = 0;
 
@@ -63,6 +68,8 @@ private:
    void startTag();
    void endTag();
    void value(uint8_t c);
+   void endValue();
+   bool keeps() const;
    uint8_t lookup() const;
    static bool same(const char *a, const char *b, uint8_t n);
 };
@@ -72,7 +79,7 @@ namespace HtmlStripTags
 {
    enum Kind : uint8_t { Keep, Img, Space, Raw, Skip };
    struct Tag { char name[HtmlStrip::NameMax]; Kind kind; };
-   static constexpr uint8_t A = 1;
+   static constexpr uint8_t A = 1, Form = 29, Input = 45;
    static const Tag List[] PROGMEM = {
       { "", Keep },   // id 0: none
       { "a", Keep }, { "title", Keep }, { "head", Keep }, { "body", Keep },
@@ -84,8 +91,15 @@ namespace HtmlStripTags
       { "script", Raw }, { "style", Raw },
       { "svg", Skip }, { "template", Skip }, { "iframe", Skip }, { "object", Skip }, { "canvas", Skip },
       { "video", Skip }, { "audio", Skip }, { "select", Skip }, { "textarea", Skip }, { "math", Skip },
+      { "input", Keep },
    };
    static constexpr uint8_t Count = sizeof(List) / sizeof(List[0]);
+   static_assert(Count == Input + 1, "Input is the last tag");
+
+   // The attributes kept, by tag, NUL-separated and ended by an empty name.
+   static const char AKeeps[] PROGMEM = "href\0";
+   static const char FormKeeps[] PROGMEM = "action\0";
+   static const char InputKeeps[] PROGMEM = "type\0name\0value\0placeholder\0";
 }
 
 // memcmp's job, here because libc's code stays in ITCM.
@@ -124,17 +138,18 @@ FLASHMEM void HtmlStrip::text(uint8_t c)
 FLASHMEM void HtmlStrip::startTag()
 {
    state = TagOpen;
-   nameLen = attrLen = hrefLen = altLen = 0;
-   close = selfClose = hasHref = hrefOver = false;
+   nameLen = attrLen = altLen = tagId = 0;
+   keptLen = 0;
+   close = selfClose = false;
    capture = None;
 }
 
 FLASHMEM void HtmlStrip::value(uint8_t c)
 {
-   if (capture == Href)
+   if (capture == Kept)
    {
-      if (hrefLen < HrefMax) href[hrefLen++] = c;
-      else hrefOver = true;
+      if (valLen < ValueMax) val[valLen++] = c;
+      else valOver = true;
    }
    else if (capture == Alt && altLen < AltMax)
    {
@@ -143,10 +158,52 @@ FLASHMEM void HtmlStrip::value(uint8_t c)
    }
 }
 
+// Whether the attribute in attr is one the tag being read keeps.
+FLASHMEM bool HtmlStrip::keeps() const
+{
+   using namespace HtmlStripTags;
+   const char *list = tagId == A ? AKeeps : tagId == Form ? FormKeeps : tagId == Input ? InputKeeps : nullptr;
+   if (!list || attrLen >= sizeof(attr)) return false;
+   for (; *list; list += strlen(list) + 1)
+      if (strlen(list) == attrLen && same(list, attr, attrLen)) return true;
+   return false;
+}
+
+// A kept attribute's value ended: the attribute onto kept, quoted with the
+// quote it holds none of; left out whole if it ran long, holds both quotes or
+// would not fit.
+FLASHMEM void HtmlStrip::endValue()
+{
+   if (capture != Kept) { capture = None; return; }
+   capture = None;
+   if (valOver) return;
+   bool dq = false, sq = false;
+   for (uint8_t i = 0; i < valLen; i++)
+   {
+      dq |= val[i] == '"';
+      sq |= val[i] == '\'';
+   }
+   if (dq && sq) return;
+   if (keptLen + 4u + attrLen + valLen > KeptMax) return;
+   // A repeated attribute is kept once, as a browser reads the first.
+   for (uint16_t i = 0; i + attrLen + 1u < keptLen; i++)
+      if (kept[i] == ' ' && same(kept + i + 1, attr, attrLen) && kept[i + 1 + attrLen] == '=') return;
+   const char q = dq ? '\'' : '"';
+   kept[keptLen++] = ' ';
+   memcpy(kept + keptLen, attr, attrLen);
+   keptLen += attrLen;
+   kept[keptLen++] = '=';
+   kept[keptLen++] = q;
+   memcpy(kept + keptLen, val, valLen);
+   keptLen += valLen;
+   kept[keptLen++] = q;
+}
+
 FLASHMEM void HtmlStrip::endTag()
 {
    using namespace HtmlStripTags;
    state = Text;
+   endValue();
    name[nameLen > NameMax ? NameMax : nameLen] = 0;
    const uint8_t id = lookup();
    if (raw)   // reached only by its own end tag
@@ -192,23 +249,7 @@ FLASHMEM void HtmlStrip::endTag()
    *o++ = '<';
    if (close) *o++ = '/';
    for (const char *c = List[id].name; *c; c++) *o++ = *c;
-   if (id == A && !close && hasHref && !hrefOver)
-   {
-      bool dq = false, sq = false;
-      for (uint8_t i = 0; i < hrefLen; i++)
-      {
-         dq |= href[i] == '"';
-         sq |= href[i] == '\'';
-      }
-      if (!(dq && sq))
-      {
-         const char q = dq ? '\'' : '"';
-         for (const char *c = " href="; *c; c++) *o++ = *c;
-         *o++ = q;
-         for (uint8_t i = 0; i < hrefLen; i++) *o++ = href[i];
-         *o++ = q;
-      }
-   }
+   if (!close) for (uint16_t i = 0; i < keptLen; i++) *o++ = kept[i];
    *o++ = '>';
 }
 
@@ -248,6 +289,8 @@ FLASHMEM size_t HtmlStrip::run(const uint8_t *in, size_t n, uint8_t *out)
                name[nameLen > NameMax ? NameMax : nameLen] = 0;
                if (!close || lookup() != raw) { state = Text; i--; break; }
             }
+            name[nameLen > NameMax ? NameMax : nameLen] = 0;
+            tagId = lookup();
             state = Attrs;
             i--;
             break;
@@ -276,12 +319,11 @@ FLASHMEM size_t HtmlStrip::run(const uint8_t *in, size_t n, uint8_t *out)
             if (ws) break;
             if (c == '>') { endTag(); break; }
             capture = None;
-            if (attrLen == 4 && same(attr, "href", 4) && nameLen == 1 && name[0] == 'a')
+            if (keeps())
             {
-               capture = Href;
-               hasHref = true;
-               hrefLen = 0;
-               hrefOver = false;
+               capture = Kept;
+               valLen = 0;
+               valOver = false;
             }
             else if (attrLen == 3 && same(attr, "alt", 3) && nameLen == 3 && same(name, "img", 3))
             {
@@ -293,12 +335,12 @@ FLASHMEM size_t HtmlStrip::run(const uint8_t *in, size_t n, uint8_t *out)
             break;
 
          case ValueQ:
-            if (c == quote) state = Attrs;
+            if (c == quote) { endValue(); state = Attrs; }
             else value(c);
             break;
 
          case ValueU:
-            if (ws) state = Attrs;
+            if (ws) { endValue(); state = Attrs; }
             else if (c == '>') endTag();
             else value(c);
             break;
