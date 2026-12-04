@@ -382,6 +382,7 @@ test('the firmware unzips what zlib zips', { skip }, async (t) => {
         lead: (code, field) => { code(0b01, 2); field(0, 2); code(0b11, 2); field(62 - 11, 7); },
       }),
       'a repeat past the last code': dynamic({ nDist: 1, dist: threeZeros }),
+      '31 distance codes': dynamic({ nDist: 31, dist: (code, field) => { code(0b11, 2); field(31 - 11, 7); } }),
       'literal/length symbol 286': deflateBits((field, code) => { field(1, 1); field(1, 2); code(0b11000110, 8); }),
       'distance code 11110, which the fixed code leaves unassigned': deflateBits((field, code) => {
         field(1, 1); field(1, 2);
