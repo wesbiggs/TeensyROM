@@ -24,9 +24,11 @@ const JIFFY = 0xa0;        // the jiffy clock, high byte first
 const ST_DCD = 0x40;       // high while no carrier
 const ST_TXEMPTY = 0x10;
 const ST_RXFULL = 0x08;
-const MORE = 'SPC more  Q links  / URL  ? help';
+const MORE = 'SPC more B prev Q links / URL ? help';
+const BACK = 'SPC next  B prev  ? help';
 const LIST = 'CRSR choose  RETURN go  / URL  ? help';
-const END = 'R reload  ← back  / new URL  ? help';
+const END = 'R reload ← back B prev / URL ? help';
+const HOME = 'atdt file+tr:///TeensyTLS/html/index.html';
 const SFDX = 0xcb;         // the key held, $40 for none
 const STKEY = 0x91;        // the IRQ's scan of RUN/STOP's row, $7F with it down
 const PERIOD = 11;         // instructions between bytes at 230400
@@ -91,7 +93,11 @@ class Session {
   // as [text, carrier] pieces, after `dial` steps. Any other line is answered ERROR.
   // `cls` has the CHROUT stub clear screen memory on a clear screen; RUN/STOP
   // goes down at step `stopAt`, if given, and stays down.
-  constructor({ bytes, L }, { keys = [], answer, dial = 2 * SECOND, hold = 0, cls = false, stopAt = 0 }) {
+  // `home`, if given, is the home page's body; without it the start's dial of
+  // the home page fails, as with no card, and is not counted in `dialed`.
+  constructor({ bytes, L }, { keys = [], answer, dial = 2 * SECOND, hold = 0, cls = false, stopAt = 0, home = null }) {
+    this.home = home;
+    this.homeDials = 0;
     this.L = L;
     this.cls = cls;
     this.stopAt = stopAt;
@@ -175,11 +181,15 @@ class Session {
     } else if (k === 0x0d) {
       const line = this.line.map(caseKept).join('');
       this.line = [];
-      if (line.startsWith('atdt')) {
+      if (line === HOME && this.home === null) {
+        this.homeDials++;
+        this.queue([[pet('\rReading the card...\r*not on the card ($1A/0)*\r'), false], ['NO ANSWER\r', false]]);
+      } else if (line.startsWith('atdt')) {
+        const reply = line === HOME ? fetched(this.home) : this.answer(line);
         // AT_HostDial returns only once the page's headers are in, and the
         // poll stamps LastTxMillis after it: the guard runs from there
         this.dialed.push(line);
-        this.queue(this.answer(line));
+        this.queue(reply);
         this.heldUntil = this.lastTx = this.steps + this.dial;
       } else this.queue([['\r', false], ['ERROR\r', false]]);
     } else this.line.push(k);
@@ -358,7 +368,7 @@ test('text wraps at word breaks within 39 columns, and the pager holds the page 
     answer: () => fetched(`<p>${words.join(' ')}</p><a href="z">end</a>`),
   });
   s.run();
-  const screens = s.screen.split('\f').slice(3).filter(Boolean);   // after the title screen and the dial
+  const screens = s.screen.split('\f').slice(4).filter(Boolean);   // after the home page's dial, the title screen and the dial
   assert.ok(screens.length > 4, `${screens.length} screens`);
   const pages = screens.slice(0, -1);              // then the list
   for (const screen of pages.slice(0, -1)) assert.equal(screen.split('\n').length - 1, 24);
@@ -813,7 +823,7 @@ test('the keys page ends with its last line and puts the screen back under it', 
   const before = s.ram.slice(0x0400, 0x07e8);
   assert.ok(s.reversed(s.regions[0]));
   s.run(1, ['mkeys']);
-  assert.match(s.lastScreen, /Typing a URL:\n CRSR up and down {2}the last URLs\n DEL {2}delete {3}RETURN {2}go\n\nAny key to go back$/);
+  assert.match(s.lastScreen, /Typing a URL:\n CRSR up and down {2}the last URLs\n DEL delete {2}RETURN go {2}STOP no field\n\nAny key to go back$/);
   assert.deepEqual(s.ram.slice(0x0400, 0x07e8), before);
   assert.equal(s.keys.length, 0);
 });
@@ -865,4 +875,139 @@ test('RUN/STOP at the pager hangs up the page still coming and says it stopped',
   assert.ok(s.bodyRead < rest.length / 4, `${s.bodyRead} of ${rest.length} page bytes read`);
   assert.match(s.page, /\n\*stopped\*\n/);
   assert.deepEqual(s.links, ['https://n.example/l0', 'https://n.example/l1']);
+});
+
+// The bottom row's text, from screen memory: what status writes there.
+const bottomRow = (s) => Array.from(s.ram.slice(0x0400 + 960, 0x0400 + 1000), (c) => {
+  c &= 0x7f;
+  if (c >= 1 && c <= 26) return String.fromCharCode(c + 0x60);
+  return String.fromCharCode(c);
+}).join('').trimEnd();
+
+test('the home page on the card loads first, and H goes back to it', { skip }, () => {
+  const s = new Session(assemble(), {
+    home: '<title>Home</title><p>Welcome <a href="/TeensyTLS/html/sites.html">Sites</a></p>',
+    keys: [K_RETURN, 0x48],
+    answer: (line) => fetched(line.endsWith('sites.html') ? '<p>sites</p><a href="h.html">h</a>' : '<p>x</p>'),
+  });
+  s.run(3, ['mkeys']);
+  assert.equal(s.homeDials, 0);
+  assert.deepEqual(s.dialed, [HOME, 'atdt file+tr:///TeensyTLS/html/sites.html', HOME]);
+  assert.match(s.screen, /\fHome\n\nWelcome Sites\n/);
+});
+
+test('without a home page, the start is the greeting and its URL line', { skip }, () => {
+  const s = new Session(assemble(), { keys: keysFor('a.example\r'), answer: () => fetched('<p>a</p>') });
+  s.run();
+  assert.equal(s.homeDials, 1);
+  assert.deepEqual(s.dialed, ['atdt https+tr://a.example']);
+  assert.match(s.screen, /Browse: web pages as text/);
+});
+
+test('file:// URLs dial with +tr, and their links resolve on the card', { skip }, () => {
+  const s = new Session(assemble(), {
+    keys: [...Array(8).fill(0x14), ...keysFor('file:///Games/\r'), SPACE],
+    answer: () => fetched('<a href="file:///Games/A%20B.txt">A B.txt</a><a href="sub/">sub/</a><a href="/x.html">x</a>'),
+  });
+  s.run();
+  assert.deepEqual(s.dialed, ['atdt file+tr:///Games/']);
+  assert.deepEqual(s.links, ['file:///Games/A%20B.txt', 'file:///Games/sub/', 'file:///x.html']);
+});
+
+test('a <base> from the modem names where the page came from, for its links, R and back', { skip }, () => {
+  const s = new Session(assemble(), {
+    keys: [...keysFor('short.example\r'), SPACE, K_R, SPACE],
+    answer: (line) => fetched(line.endsWith('short.example')
+      ? '<base href="https://long.example/dir/page"><a href="rel">r</a><a href="/abs">a</a>'
+      : '<p>again</p><a href="z">z</a>'),
+  });
+  s.run(1);
+  assert.deepEqual(s.links, ['https://long.example/dir/rel', 'https://long.example/abs']);
+  s.run(2);
+  assert.deepEqual(s.dialed, ['atdt https+tr://short.example', 'atdt https+tr://long.example/dir/page']);
+  // one too long for the URL line, or not http(s):// or file://, is not taken
+  const t = new Session(assemble(), {
+    keys: [...keysFor('b.example/d/p\r'), SPACE],
+    answer: () => fetched(`<base href="https://x/${'y'.repeat(120)}"><base href="javascript:x"><a href="q">q</a>`),
+  });
+  t.run();
+  assert.deepEqual(t.links, ['https://b.example/d/q']);
+});
+
+const FORM = '<form action="/rewrite"><input type="hidden" name="t" value="https://html.duckduckgo.com/html/?q=%s">' +
+  '<input type="text" name="q" placeholder="Search"><input type="hidden" name="x" value="a&amp;b"></form><p>after</p>';
+
+test('a form shows its text field as a link, and sends hidden fields and the text as GET', { skip }, () => {
+  const s = new Session(assemble(), {
+    home: FORM,
+    keys: [K_RETURN, ...keysFor('C64 games!\r')],
+    answer: () => fetched('<p>results</p>'),
+  });
+  s.run(1, ['emkeys']);
+  assert.match(s.screen, /\f\[Search\]\n\nafter\n/);
+  assert.deepEqual(s.dialed, [HOME,
+    'atdt file+tr:///rewrite?t=https://html.duckduckgo.com/html/%3Fq%3D%25s&x=a%26b&q=C64+games%21']);
+});
+
+test('a form\'s field takes no more than its URL has room for, and RUN/STOP leaves it unsent', { skip }, () => {
+  // 111 of the URL line's 119 before the text: 8 left, a "!" taking three
+  const action = `https://s.example/${'p'.repeat(90)}`;
+  const s = new Session(assemble(), {
+    home: `<form action="${action}"><input name=q></form><a href="/l">l</a>`,
+    keys: [K_RETURN, ...keysFor('aaaaaa!b!cd'), K_RETURN],
+    answer: () => fetched('<p>r</p>'),
+  });
+  s.run(1, ['emkeys']);
+  assert.deepEqual(s.dialed, [HOME, `atdt https+tr://s.example/${'p'.repeat(90)}?q=aaaaaabc`]);
+  const t = new Session(assemble(), {
+    home: FORM,
+    keys: [K_RETURN, ...keysFor('x'), 0x03, K_DOWN],
+    answer: () => fetched('<p>r</p>'),
+    cls: true,
+  });
+  t.run(1, ['mkeys']);
+  const before = t.ram.slice(0x0400, 0x07e8);
+  assert.throws(() => t.run(1, ['dial'], t.steps + 3_000_000), /no menu/);
+  assert.equal(t.keys.length, 0);
+  assert.deepEqual(t.dialed, [HOME]);
+  assert.deepEqual(t.ram.slice(0x0400, 0x07e8), before);
+});
+
+test('B at the pager shows the screens before, their links chosen as there, and SPACE comes back', { skip }, () => {
+  const page = Array.from({ length: 60 }, (_, i) => `<p><a href="/s${i}">s${i}</a></p>`).join('');
+  const s = new Session(assemble(), {
+    keys: [...keysFor('n.example\r'), SPACE, 0x42, 0x42],
+    answer: () => fetched(page + paras(20000)),
+    cls: true,
+  });
+  // The harness prints to no screen RAM, so the first screen is painted here before it is kept:
+  // letters and the four colors a slot keeps, the link regions left as browse drew them.
+  const view = () => [s.ram.slice(0x0400, 0x0400 + 960), s.ram.slice(0xd800, 0xd800 + 960).map((c) => c & 0x0f)];
+  s.run(1, ['more', 'mkeys']);
+  const inRegion = (i) => s.regions.some(({ row, col, len }) => i >= row * 40 + col && i < row * 40 + col + len);
+  for (let i = 0; i < 960; i++) {
+    if (inRegion(i)) continue;
+    s.ram[0x0400 + i] = 1 + (i % 26);
+    s.ram[0xd800 + i] = [1, 3, 7, 15][i % 4];
+  }
+  const first = view();
+  const firstRegions = s.regions;
+  s.run(2, ['mkeys']);           // the first screen's prompt, as the stop left it, then the second's
+  const second = view();
+  assert.notDeepEqual(second, first);
+  // B returns to mkeys without passing more, so run on until the keys are gone
+  assert.throws(() => s.run(1, ['dial'], s.steps + 2_000_000), /no menu/);
+  assert.equal(s.keys.length, 0);
+  assert.deepEqual(s.regions, firstRegions);
+  // a kept screen's first link is chosen, as Q's list would have it: reversed, all else as kept
+  assert.ok(s.reversed(s.regions[0]));
+  const back = view();
+  for (let i = 0; i < 960; i++) if (inRegion(i)) back[0][i] = first[0][i];
+  assert.deepEqual(back, first);
+  assert.equal(bottomRow(s), '');
+  assert.ok(s.screen.endsWith(BACK));
+  s.keys.push(SPACE);
+  assert.throws(() => s.run(1, ['dial'], s.steps + 2_000_000), /no menu/);
+  assert.deepEqual(view(), second);
+  assert.ok(s.screen.endsWith(MORE));
 });

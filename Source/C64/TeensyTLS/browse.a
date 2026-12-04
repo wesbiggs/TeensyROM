@@ -74,6 +74,9 @@ HREFMAX    = 127
 EROW       = 21           ; the URL line's rows, over a page: 21-24 hold "url: " and 119 characters
 ETOP       = 8            ; and under the greeting
 NAMEMAX    = 10           ; "blockquote", the longest tag name looked up
+ANAMEMAX   = 11           ; "placeholder", the longest attribute name looked up
+TYPEMAX    = 8            ; an <input>'s type, past which none is known
+FNAMEMAX   = 31           ; an <input>'s name
 
 ; ASCII, which the page and the URLs are kept in. Constants here are codes, not
 ; quoted characters, which !convtab would convert.
@@ -102,6 +105,8 @@ P_YELLOW   = $9E
 P_LBLUE    = $9A
 P_SLASH    = $2F
 P_ZERO     = $30
+P_B        = $42          ; "b", unshifted
+P_H        = $48
 P_Q        = $51          ; "q", unshifted
 P_R        = $52
 P_BACK     = $5F          ; left arrow
@@ -111,7 +116,11 @@ P_RVSON    = $12
 P_RVSOFF   = $92
 COLOR      = $0286        ; CHROUT's color
 COLORRAM   = $D800
-SAVE       = $C000        ; the screen and its colors, under the help page
+SAVE       = $C000        ; the screen and its colors, under the help page or a field's text
+R6510      = $01          ; bit 0 clear: the RAM under BASIC's ROM reads as RAM
+SLOTS      = 6            ; screens of a page kept to go back to, under BASIC's ROM
+SLOTBASE   = $A000
+SLOTSIZE   = 960 + 240 + 1 + 4 * REGMAX   ; rows 0-23, their colors two bits a cell, the regions
 SFDX       = $CB          ; the key held now, $40 for none
 NDX        = $C6          ; keys in the keyboard buffer
 K_DOWN     = $11
@@ -142,6 +151,9 @@ T_HEAD     = 3
 T_BODY     = 4
 T_SCRIPT   = 5
 T_STYLE    = 6
+T_FORM     = 31
+T_BASE     = 32
+T_INPUT    = 33
 
 ACT_PARA   = 1
 ACT_LINE   = 2
@@ -161,9 +173,10 @@ start
    sta $D020
    sta $D021
    sta linkcount
-   lda #<msgtitle
-   ldy #>msgtitle
-   jsr print
+   lda #$0E               ; the lower-case set, locked
+   jsr out
+   lda #$08
+   jsr out
    lda #0
    sta sw_stat            ; a write to status resets the chip
    lda #%00001011         ; DTR, RTS, receive interrupt off
@@ -171,6 +184,18 @@ start
    lda #0
    sta sw_turbo           ; enhanced speed 230400
    sta sw_ctrl            ; which a zero baud field selects
+   lda #1                 ; the home page first; without one, the greeting
+   sta starting
+   jsr sethome
+   jmp dial
+
+greet
+   lda #0
+   sta starting
+   sta urlbuf             ; the home page that failed is no URL to go back to
+   lda #<msgtitle
+   ldy #>msgtitle
+   jsr print
    lda #ETOP
    bne askat
 
@@ -196,6 +221,9 @@ dial
    jsr clrregs
    lda #0
    sta linkcount
+   sta scrcount
+   sta scrnext
+   sta scrview
    sta plussent
    sta follow
    jsr resync
@@ -246,6 +274,9 @@ dloop
    bcs +
    jsr lineclr
    jmp dloop
++  lda starting
+   beq +
+   jmp greet
 +  jmp endmenu
 
 ; A RETURN, and its ERROR read: whatever a hang-up's +++ left in the modem's
@@ -277,6 +308,8 @@ resync
 ; only once the page's headers are in: from its first byte, not the RETURN.
 pagestart
    pha
+   lda #0
+   sta starting
    jsr marktime
    jsr pageinit
    pla
@@ -380,6 +413,7 @@ pagedone
 ++ lda follow             ; a link chosen, R or back while the page was coming
    bne pgo
    jsr endlink
+   jsr endform
    jsr newline
    lda stopped
    beq +
@@ -415,10 +449,10 @@ pgo
 
 ; A page with no links, or a fetch that failed: what it showed stays.
 endmenu
-   jsr bottom
+   jsr scrsave
    lda #<msgend
    ldy #>msgend
-   jsr print
+   jsr setprompt
    jsr release
 emkeys
    jsr charin             ; nothing is expected: anything that comes is dropped
@@ -429,8 +463,12 @@ emkeys
    jmp askurl
 +  jsr navkey
    cpx #2
-   bne emkeys
-   jmp dial
+   beq +
+   cpx #1
+   beq emkeys
+   jsr backkey
+   jmp emkeys
++  jmp dial
 
 ; ---- The link list -------------------------------------------------------------
 
@@ -500,7 +538,9 @@ lvkeys
    jmp dial
 lvgo
    jsr golink
-   jmp dial
+   bcc +
+   jmp lvkeys
++  jmp dial
 lvnext
    jsr rvs
    inc lsel
@@ -708,27 +748,56 @@ marktime
    cli
    sta since+1
    rts
-; X where "+tr" goes in urlbuf, at its ":", for http:// and https://; $FF for
-; any other.
+; X where "+tr" goes in urlbuf, at its ":", for http://, https:// and file://;
+; $FF for any other.
 trat
-   ldx #0
--  lda urlbuf,x
+   lda #<urlbuf
+   ldy #>urlbuf
+   jsr scheme
+   bcs +
+   ldx #$FF
++  rts
+
+; Carry set if the text at A/Y starts with "http:", "https:" or "file:",
+; any case, with X at its ":"; carry clear if not.
+scheme
+   sta ptr
+   sty ptr+1
+   ldy #0
+-  lda (ptr),y
    ora #$20
-   cmp httpname,x
-   bne ++
-   inx
-   cpx #4
+   cmp httpname,y
+   bne +++
+   iny
+   cpy #4
    bne -
-   lda urlbuf,x
+   lda (ptr),y
    ora #$20
    cmp #$73               ; "s"
    bne +
-   inx
-+  lda urlbuf,x
+   iny
++  lda (ptr),y
    cmp #A_COLON
-   beq +
-++ ldx #$FF
-+  rts
+   bne ++
+--
+   tya
+   tax
+   sec
+   rts
++++
+   ldy #0
+-  lda (ptr),y
+   ora #$20
+   cmp filename,y
+   bne ++
+   iny
+   cpy #4
+   bne -
+   lda (ptr),y
+   cmp #A_COLON
+   beq --
+++ clc
+   rts
 
 ; The cursor to the bottom row, where the prompts go.
 bottom
@@ -806,6 +875,8 @@ navkey
    jmp ngo
 +  cmp #P_R
    beq +
+   cmp #P_H
+   beq ++++
    cmp #P_BACK
    beq ++
    cmp #P_QUES
@@ -823,6 +894,22 @@ navkey
    bcs +
    inx
 +  rts
+++++
+   jsr pushhist
+   jsr sethome
+   ldx #2
+   rts
+
+; The home page's URL to urlbuf.
+sethome
+   ldx #0
+-  lda homeurl,x
+   sta urlbuf,x
+   beq +
+   inx
+   bne -
++  stx urllen
+   rts
 
 ; The next link's first region; the regions of one link are consecutive.
 nnext
@@ -885,17 +972,22 @@ ngo
    dex
    jsr golink
    ldx #2
-   rts
+   bcc +
+   dex                    ; a form not sent: nothing to dial
++  rts
 
-; Link X's URL to urlbuf, the page left kept for back.
+; Link X's URL to urlbuf, the page left kept for back; carry clear. A form's
+; field takes its text first, on the URL line, and sends it with RETURN;
+; carry set, with urlbuf and the screen as they were, for a form not sent.
 golink
    stx gl
+   jsr linkurl
+   ldy #0
+   lda (scr),y
+   cmp #1
+   beq goform
    jsr pushhist
-   ldx gl
-   lda urlplo,x
-   sta scr
-   lda urlphi,x
-   sta scr+1
+   jsr linkurl
    ldy #0
 -  lda (scr),y
    sta urlbuf,y
@@ -903,6 +995,44 @@ golink
    iny
    bne -
 +  sty urllen
+   clc
+   rts
+goform
+   iny
+   lda (scr),y
+   bne +
+   sec                    ; one that could not be kept
+   rts
++  jsr savescreen
+   jsr pushhist
+   jsr linkurl
+   ldy #1
+-  lda (scr),y
+   sta urlbuf-1,y
+   beq +
+   iny
+   bne -
++  dey
+   sty urllen
+   sty eoff
+   lda #EROW
+   sta erow
+   jsr editurl
+   lda #0
+   sta eoff
+   bcc +
+   jsr restscreen
+   jsr pophist
+   sec
++  rts
+
+; Link gl's URL at scr.
+linkurl
+   ldx gl
+   lda urlplo,x
+   sta scr
+   lda urlphi,x
+   sta scr+1
    rts
 
 ; urlbuf onto the history, the oldest going once it holds HISTN.
@@ -972,6 +1102,24 @@ help
    sty hcol
    lda COLOR
    sta hcolor
+   jsr savescreen
+   lda #<msghelp
+   ldy #>msghelp
+   jsr print
+   jsr release
+-  jsr GETIN
+   beq -
+   jsr release
+   jsr restscreen
+   lda hcolor
+   sta COLOR
+   ldx hrow
+   ldy hcol
+   clc
+   jmp PLOT
+
+; The screen and its colors to SAVE, and back.
+savescreen
    ldx #0
 -  lda SCREEN,x
    sta SAVE,x
@@ -991,13 +1139,8 @@ help
    sta SAVE+$6E8,x
    inx
    bne -
-   lda #<msghelp
-   ldy #>msghelp
-   jsr print
-   jsr release
--  jsr GETIN
-   beq -
-   jsr release
+   rts
+restscreen
    ldx #0
 -  lda SAVE,x
    sta SCREEN,x
@@ -1017,12 +1160,7 @@ help
    sta COLORRAM+$2E8,x
    inx
    bne -
-   lda hcolor
-   sta COLOR
-   ldx hrow
-   ldy hcol
-   clc
-   jmp PLOT
+   rts
 
 ; Waits for every key to be let go, then empties the keyboard buffer: a key
 ; held, repeating or bouncing from the screen before does not act on this one.
@@ -1095,9 +1233,14 @@ elapsed
 ; urlbuf edited on rows erow to erow+3, drawn into screen memory with a block
 ; for the cursor at its end. Up and down step through the history, the line
 ; as typed kept to come back to.
+;
+; With eoff not 0, the text for a form's field after the eoff bytes of its URL
+; in urlbuf, which are not shown: as long as it fits, encoded, in the URL
+; line, RETURN encodes it there, and RUN/STOP gives up with carry set.
 editurl
    lda #0
    sta hpos
+   sta enclen
    ldx erow
    lda rowlo,x
    sta dst
@@ -1115,9 +1258,14 @@ editurl
    iny
    cpy #160
    bne -
-   ldy #3
--  lda urlword,y
+   ldx #3
+   lda eoff
+   beq +
+   ldx #7
++  ldy #3
+-  lda urlword,x
    sta (dst),y
+   dex
    lda #7                 ; yellow
    sta (ptr),y
    dey
@@ -1131,7 +1279,8 @@ editurl
 +
 edraw
    ldy #0
--  cpy urllen
+   ldx eoff
+-  cpx urllen
    bcc +
    beq ecur
    lda #A_SP
@@ -1139,10 +1288,11 @@ edraw
 ecur
    lda #A_SP+$80          ; the cursor
    bne ++
-+  lda urlbuf,y
++  lda urlbuf,x
    jsr asc2pet
    jsr p2s
 ++ sta (dst),y
+   inx
    iny
    cpy #URLMAX+1
    bcc -
@@ -1150,39 +1300,72 @@ ekey
    jsr charin
    jsr GETIN
    beq ekey
-   cmp #P_CR
+   ldx eoff
+   beq +
+   cmp #P_STOP
    bne +
-   ldx urllen
+   sec
+   rts
++  cmp #P_CR
+   bne +
+   ldx eoff
+   beq ++
+   jmp formsend
+++ ldx urllen
    beq ekey
+   clc
    rts
 +  cmp #P_DEL
    bne +
    ldx urllen
+   cpx eoff
    beq ekey
    dex
    stx urllen
+   lda urlbuf,x
+   jsr enccost
+   eor #$FF               ; enclen less the character's cost
+   sec
+   adc enclen
+   sta enclen
    lda #0
    sta urlbuf,x
    beq edraw
-+  cmp #K_UP
++  ldx eoff
+   bne +
+   cmp #K_UP
    beq eolder
    cmp #K_DOWN
    beq enewer
-   jsr key2asc
++  jsr key2asc
    beq ekey
-   ldx urllen
+   ldx eoff
+   beq +
+   sta ex
+   jsr enccost            ; a field's text: its encoded length must fit
+   clc
+   adc enclen
+   tay
+   adc eoff
+   cmp #URLMAX+1
+   bcs ekeyj
+   sty enclen
+   lda ex
++  ldx urllen
    cpx #URLMAX
-   bcs ekey
+   bcs ekeyj
    sta urlbuf,x
    inx
    stx urllen
    lda #0
    sta urlbuf,x
-   beq edraw
+   jmp edraw
+ekeyj
+   jmp ekey
 eolder
    ldx hpos
    cpx histn
-   bcs ekey
+   bcs ekeyj
    txa
    bne +
 -  lda urlbuf,x           ; leaving the line as typed: kept
@@ -1194,7 +1377,7 @@ eolder
    jmp eload
 enewer
    ldx hpos
-   beq ekey
+   beq ekeyj
    dex
    stx hpos
    bne eload
@@ -1214,6 +1397,52 @@ eload                     ; entry hpos back: slot histtop - hpos
 +  tax
    jsr histget
    jmp edraw
+
+; A form's text, urlbuf from eoff, as a form sends it, in its place.
+formsend
+   ldx eoff
+   ldy #0
+-  lda urlbuf,x           ; the text as typed, to draft
+   sta draft,y
+   beq +
+   inx
+   iny
+   bne -
++  lda eoff
+   sta formlen
+   lda #0
+   sta formovf
+   tay
+-  lda draft,y
+   beq +
+   sty fy
+   jsr fenc
+   ldy fy
+   iny
+   bne -
++  ldx eoff                ; fenc built it in formbuf from eoff on
+-  cpx formlen
+   beq +
+   lda formbuf,x
+   sta urlbuf,x
+   inx
+   bne -
++  lda #0
+   sta urlbuf,x
+   stx urllen
+   clc
+   rts
+
+; The length ASCII A takes in a URL, as fenc encodes it: 1 or 3.
+enccost
+   cmp #A_SP
+   beq +
+   jsr plain
+   bcs +
+   lda #3
+   rts
++  lda #1
+   rts
 
 ; PETSCII in A, as asc2pet gives it, as a screen code.
 p2s
@@ -1341,6 +1570,7 @@ asc2pet
 pageinit
    lda #P_CLS
    jsr out
+   jsr loading
    lda #P_WHITE
    sta curcolor
    sta lastcol
@@ -1361,6 +1591,7 @@ pageinit
    sta stopped
    sta follow
    sta curlink
+   sta formon
    jsr clrregs
    lda #<pool
    sta pend
@@ -1506,11 +1737,10 @@ emitline
 ++ rts
 
 more
-   jsr bottom
+   jsr scrsave
    lda #<msgmore
    ldy #>msgmore
-   jsr print
-   jsr selfirst
+   jsr setprompt
    jsr release
 mkeys
    jsr GETIN
@@ -1523,8 +1753,10 @@ mkeys
    sta follow
    sta hangup
    sta skip
-   rts
-+  cmp #P_STOP
+   jmp stopping
++  jsr backkey
+   bcs mkeys
+   cmp #P_STOP
    bne +
    lda #1                 ; RUN/STOP: hang up, the line in hand on a new screen
    sta hangup
@@ -1537,7 +1769,10 @@ mkeys
    lda #1
    sta hangup
    sta skip
-   rts
+stopping
+   lda #<msgstopping
+   ldy #>msgstopping
+   jmp status
 +  cmp #P_Q
    bne +
    lda #1
@@ -1555,6 +1790,310 @@ mcls
    sta lines
    lda #$FF
    sta lastcol            ; the prompt's colors: name the next one again
+   lda hangup
+   bne stopping
+   lda skip
+   beq loading
+   lda #<msglinks
+   ldy #>msglinks
+   jmp status
+loading
+   lda #<msgloading
+   ldy #>msgloading
+   jmp status
+
+; The prompt at A/Y on the bottom row, kept to show again from a screen
+; before, and the first link on the screen chosen.
+setprompt
+   sta prompt
+   sty prompt+1
+showprompt
+   lda #<msgnone
+   ldy #>msgnone
+   jsr status
+   jsr bottom
+   lda prompt
+   ldy prompt+1
+   jsr print
+   jmp selfirst
+
+; The message at A/Y, screen codes ending in 0, across the bottom row in
+; yellow, straight into screen memory: the cursor stays where the page is
+; being printed. The page never reaches that row; a prompt replaces it.
+status
+   sta ptr
+   sty ptr+1
+   ldy #0
+-  lda (ptr),y
+   beq +
+   sta SCREEN+960,y
+   lda #7
+   sta COLORRAM+960,y
+   iny
+   bne -
++  lda #A_SP
+-  cpy #40
+   bcs +
+   sta SCREEN+960,y
+   iny
+   bne -
++  rts
+
+; ---- Screens before ----------------------------------------------------------
+
+; Each screen of the page, as its prompt goes up, is kept in one of SLOTS
+; slots under BASIC's ROM, which Browse does not use: B shows the one before,
+; and from there any key but RUN/STOP, / and Q the one after, until the
+; screen the page is at, where they act as they do there.
+
+; The screen (rows 0-23), its colors and its link regions to the next slot,
+; as the newest.
+scrsave
+   jsr keepzp
+   lda scrnext
+   jsr slotaddr
+   lda #<SCREEN
+   sta ptr
+   lda #>SCREEN
+   sta ptr+1
+   jsr copy960
+   lda scrnext
+   jsr slotaddr
+   jsr tocolors
+   lda #<COLORRAM
+   sta ptr
+   lda #>COLORRAM
+   sta ptr+1
+   lda #240
+   sta pcount
+--
+   lda #0
+   sta pk
+   ldy #3
+-  lda (ptr),y
+   and #$0F
+   tax
+   asl pk
+   asl pk
+   lda col2idx,x
+   ora pk
+   sta pk
+   dey
+   bpl -
+   ldy #0
+   lda pk
+   sta (dst),y
+   jsr nextcells
+   dec pcount
+   bne --
+   lda scrnext
+   jsr slotaddr
+   jsr toregs
+   ldy #4 * REGMAX
+-  lda regcount,y
+   sta (dst),y
+   dey
+   bpl -
+   ldx scrnext
+   inx
+   cpx #SLOTS
+   bcc +
+   ldx #0
++  stx scrnext
+   lda scrcount
+   cmp #SLOTS
+   bcs +
+   inc scrcount
++  lda #0
+   sta scrview
+   jmp givezp
+
+; The slot scrview screens back from the newest back on the screen, with its
+; regions; BASIC's ROM out while it is read.
+scrshow
+   jsr keepzp
+   lda R6510
+   and #$FE
+   sta R6510
+   jsr viewslot
+   jsr slotaddr           ; the slot is read through ptr, the screen written through dst
+   lda dst
+   sta ptr
+   lda dst+1
+   sta ptr+1
+   lda #<SCREEN
+   sta dst
+   lda #>SCREEN
+   sta dst+1
+   jsr copy960
+   jsr viewslot
+   jsr slotaddr
+   jsr tocolors
+   lda #<COLORRAM
+   sta ptr
+   lda #>COLORRAM
+   sta ptr+1
+   lda #240
+   sta pcount
+--
+   ldy #0
+   lda (dst),y
+   sta pk
+-  lda pk
+   and #3
+   tax
+   lda colpal,x
+   sta (ptr),y
+   lsr pk
+   lsr pk
+   iny
+   cpy #4
+   bne -
+   jsr nextcells
+   dec pcount
+   bne --
+   jsr viewslot
+   jsr slotaddr
+   jsr toregs
+   ldy #4 * REGMAX
+-  lda (dst),y
+   sta regcount,y
+   dey
+   bpl -
+   lda R6510
+   ora #1
+   sta R6510
+   jmp givezp
+
+; ptr on four cells, dst on one byte.
+nextcells
+   clc
+   lda ptr
+   adc #4
+   sta ptr
+   bcc +
+   inc ptr+1
++  inc dst
+   bne +
+   inc dst+1
++  rts
+
+; Slot A's start in dst.
+slotaddr
+   tax
+   lda slotlo,x
+   sta dst
+   lda slothi,x
+   sta dst+1
+   rts
+tocolors                  ; dst from a slot's start to its colors
+   clc
+   lda dst
+   adc #<960
+   sta dst
+   lda dst+1
+   adc #>960
+   sta dst+1
+   rts
+toregs                    ; and to its regions
+   clc
+   lda dst
+   adc #<1200
+   sta dst
+   lda dst+1
+   adc #>1200
+   sta dst+1
+   rts
+
+; The slot scrview back from the newest, in A.
+viewslot
+   lda scrnext
+   clc
+   sbc scrview            ; less scrview and one
+   bcs +
+   adc #SLOTS
++  rts
+
+; 960 bytes from ptr to dst.
+copy960
+   ldx #3
+   ldy #0
+-  lda (ptr),y
+   sta (dst),y
+   iny
+   bne -
+   inc ptr+1
+   inc dst+1
+   dex
+   bne -
+-  lda (ptr),y
+   sta (dst),y
+   iny
+   cpy #192
+   bne -
+   rts
+
+; ptr and dst as they were: the parser can be using them when a screen fills.
+keepzp
+   ldx #1
+-  lda ptr,x
+   sta zpkept,x
+   lda dst,x
+   sta zpkept+2,x
+   dex
+   bpl -
+   rts
+givezp
+   ldx #1
+-  lda zpkept,x
+   sta ptr,x
+   lda zpkept+2,x
+   sta dst,x
+   dex
+   bpl -
+   rts
+
+; A key at a screen of the page, in A, not one navkey took: B shows the
+; screen before, and while one before shows, any key but RUN/STOP, / and Q the
+; one after. Carry set if it was taken here; clear, A kept, if not.
+backkey
+   cmp #P_B
+   bne +
+   ldx scrview
+   inx
+   cpx scrcount
+   bcs bktaken            ; none older kept
+   stx scrview
+   bcc bkshow
++  ldx scrview
+   beq bknot
+   cmp #P_STOP
+   beq bknot
+   cmp #P_SLASH
+   beq bknot
+   cmp #P_Q
+   beq bknot
+   dec scrview
+bkshow
+   jsr scrshow
+   lda scrview
+   bne +
+   jsr showprompt         ; the screen the page is at, as it was
+   jmp ++
++  lda #<msgnone
+   ldy #>msgnone
+   jsr status
+   jsr bottom
+   lda #<msgback
+   ldy #>msgback
+   jsr print
+   jsr selfirst
+++ jsr release
+bktaken
+   sec
+   rts
+bknot
+   clc
    rts
 
 showtitle
@@ -1700,6 +2239,13 @@ nend
 +  lda #0
    sta hrefseen
    sta capture
+   sta hrefovf
+   ldx #CAPS-1            ; the last tag's attributes gone
+-  sta caplen,x
+   ldy capoff,x
+   sta capbufs,y
+   dex
+   bne -
    lda #S_ATTRS
    sta pstate
    lda pbyte
@@ -1719,6 +2265,10 @@ st_attrs
    beq +
    lda #0
    sta anamelen
+   ldx #ANAMEMAX-1
+-  sta aname,x
+   dex
+   bpl -
    lda #S_ANAME
    sta pstate
    lda pbyte
@@ -1746,12 +2296,12 @@ st_aname
    rts
 +  jsr namechar
    ldx anamelen
-   cpx #4
+   cpx #ANAMEMAX
    bcs +
    sta aname,x
-+  cpx #5
++  cpx #ANAMEMAX+1
    bcs +
-   inc anamelen           ; to 5, which is no "href"
+   inc anamelen           ; to ANAMEMAX+1, which no name in attrtab matches
 +  rts
 
 st_aeq
@@ -1777,31 +2327,17 @@ st_aval0
    cmp #A_GT
    bne +
    jmp tagend
-+  ldx #0                 ; kept only for an opening <a>'s href
-   lda tagid
-   cmp #T_A
-   bne nocap
-   lda tagclose
-   bne nocap
-   lda anamelen
-   cmp #4
-   bne nocap
--  lda aname,x
-   cmp hrefname,x
++  jsr attrcap            ; kept only for the opening tags attrtab lists
+   stx capture
+   cpx #1
    bne +
-   inx
-   cpx #4
-   bne -
    lda #0
    sta hreflen
    sta hrefovf
    sta hrefbuf
    lda #1
    sta hrefseen
-   bne nocap
-+  ldx #0
-nocap
-   stx capture
++
    lda pbyte
    cmp #A_QUOT
    beq +
@@ -1834,20 +2370,64 @@ st_avalu
    bne valbyte
    jmp tagend
 
+; A byte of an attribute's value, to the buffer its capture keeps it in: one
+; that runs past hrefbuf is marked, the others cut.
 valbyte
    ldx capture
-   beq +
-   ldx hreflen
-   cpx #HREFMAX
-   bcs ++
-   sta hrefbuf,x
+   beq ++
+   lda caplen,x
+   cmp capmax,x
+   bcs +++
+   adc capoff,x           ; carry clear
+   tay
+   lda pbyte
+   sta capbufs,y
    lda #0
-   sta hrefbuf+1,x
-   inc hreflen
-+  rts
-++ lda #1
+   sta capbufs+1,y
+   inc caplen,x
+++ rts
++++
+   cpx #1
+   bne ++
+   lda #1
    sta hrefovf
    rts
+
+; The capture in X for the attribute named in aname, 0 for one not kept: an
+; opening tag's, as attrtab lists them.
+attrcap
+   ldx #0
+   lda tagclose
+   bne ++
+   lda anamelen
+   cmp #ANAMEMAX+1
+   bcs ++
+   ldy #0
+-- lda attrtab,y
+   beq ++
+   cmp tagid
+   bne +
+   sty acy
+   ldx #0
+-  lda attrtab+2,y
+   cmp aname,x
+   bne ++++
+   iny
+   inx
+   cpx #ANAMEMAX
+   bne -
+   ldy acy
+   ldx attrtab+1,y
+   rts
+++++
+   ldy acy
+   ldx #0
++  tya
+   clc
+   adc #ANAMEMAX+2
+   tay
+   bne --
+++ rts
 
 st_skip
    cmp #A_GT
@@ -1980,6 +2560,16 @@ tagend
    lda #0
    sta inhead
    rts
++  cpx #T_BASE
+   bne +
+   jmp setbase
++  cpx #T_FORM
+   bne +
+   jsr startform
+   jmp newline
++  cpx #T_INPUT
+   bne +
+   jmp input
 +  cpx #T_SCRIPT
    beq +
    cpx #T_STYLE
@@ -2003,6 +2593,10 @@ tclose
    cpx #T_A
    bne +
    jmp endlink
++  cpx #T_FORM
+   bne +
+   jsr endform
+   jmp newline
 +  cpx #T_TITLE
    bne +
    lda #0
@@ -2321,16 +2915,7 @@ startlink
    sta dst+1
    jsr resolve
    bcs +
-   ldx linelen            ; right after another link: a space between them
-   beq lsep
-   lda linelink-1,x
-   beq lsep
-   lda linebuf-1,x
-   cmp #A_SP
-   beq lsep
-   lda #A_SP
-   jsr putc
-lsep
+   jsr linksep
    ldx linkcount
    lda pend
    sta urlplo,x
@@ -2350,6 +2935,19 @@ lsep
    sta ltlen
    lda #P_CYAN
    sta curcolor
++  rts
+
+; Right after another link: a space between them.
+linksep
+   ldx linelen
+   beq +
+   lda linelink-1,x
+   beq +
+   lda linebuf-1,x
+   cmp #A_SP
+   beq +
+   lda #A_SP
+   jmp putc
 +  rts
 
 endlink
@@ -2402,6 +3000,340 @@ endlink
    lda #1
    sta hangup
 +  rts
+
+; ---- <base> and forms ----------------------------------------------------------
+
+; <base href>, which the modem sends first on a page that came from elsewhere
+; than the URL dialed (a redirect, or the rewrite pseudo-CGI): that URL is the
+; page's from here on, to resolve its links, reload and go back to.
+setbase
+   lda hrefseen
+   beq +
+   lda hrefovf
+   bne +
+   lda hreflen
+   cmp #URLMAX+1
+   bcs +
+   jsr isabs
+   bcc +
+   ldx #0
+-  lda hrefbuf,x
+   sta urlbuf,x
+   beq ++
+   inx
+   bne -
+++ stx urllen
++  rts
+
+; A <form>: its action resolved into formbuf with a "?" after it, where its
+; fields go (it is sent as GET, whatever its method). No action is this page.
+startform
+   jsr endform
+   lda #0
+   sta formtext
+   sta formovf
+   sta rlen
+   sta rovf
+   lda #$FF
+   sta formlink
+   lda #<formbuf
+   sta dst
+   lda #>formbuf
+   sta dst+1
+   lda hrefbuf
+   bne +
+   jsr basescan
+   ldx bquery
+   jsr copybase
+   ldy rlen
+   lda #0
+   sta (dst),y
+   lda rovf
+   bne sfdead
+   beq ++
++  lda hrefovf
+   bne sfdead
+   jsr resolve
+   bcs sfdead
+++ ldy #0                 ; its own query gives way to the form's
+-  lda formbuf,y
+   beq +
+   cmp #A_QUES
+   beq +
+   iny
+   bne -
++  cpy #URLMAX
+   bcs sfdead
+   lda #A_QUES
+   sta formbuf,y
+   iny
+   sty formlen
+   lda #1
+   sta formon
+   rts
+sfdead
+   lda #0
+   sta formon
+   rts
+
+; An <input> in a form: a hidden one's name=value onto formbuf; the first text
+; one a field on the page, followed as a link is.
+input
+   lda formon
+   beq +
+   lda #<typehidden
+   ldy #>typehidden
+   jsr typeis
+   bcs inhidden
+   lda typebuf
+   beq intext
+   lda #<typetext
+   ldy #>typetext
+   jsr typeis
+   bcs intext
+   lda #<typesearch
+   ldy #>typesearch
+   jsr typeis
+   bcs intext
++  rts
+inhidden
+   lda fnbuf
+   beq +
+   lda hrefovf
+   beq ++
+   sta formovf
++  rts
+++ lda #<fnbuf
+   ldy #>fnbuf
+   jsr fencstr
+   lda #A_EQ
+   jsr fput
+   ldx #0
+-  lda hrefbuf,x
+   beq +
+   cmp #A_AMP
+   bne ++
+   jsr isamp              ; "&amp;" is "&"
+   bcc ++
+   inx
+   inx
+   inx
+   inx
+++ stx ex
+   jsr fenc
+   ldx ex
+   inx
+   bne -
++  lda #A_AMP
+   jmp fput
+intext
+   lda formtext
+   bne +
+   lda fnbuf
+   beq +
+   sta formtext
+   ldx #FNAMEMAX
+-  lda fnbuf,x
+   sta ftname,x
+   dex
+   bpl -
+   jsr endlink
+   lda intitle
+   ora inhead
+   bne +
+   jsr listfull
+   bcc ++
++  rts
+++ jsr linksep
+   ldx linkcount
+   stx formlink
+   lda #<deadform         ; until the form ends whole
+   sta urlplo,x
+   lda #>deadform
+   sta urlphi,x
+   inx
+   stx curlink
+   lda #1
+   sta inlink
+   lda #0
+   sta ltlen
+   lda #P_CYAN
+   sta curcolor
+   lda #$5B               ; "["
+   jsr sinkchar
+   ldx #0
+   lda phbuf
+   beq inname
+-  lda phbuf,x
+   beq inclose
+   stx ex
+   jsr sinkchar
+   ldx ex
+   inx
+   bne -
+inname
+-  lda fnbuf,x
+   beq inclose
+   stx ex
+   jsr sinkchar
+   ldx ex
+   inx
+   bne -
+inclose
+   lda #$5D               ; "]"
+   jsr sinkchar
+   jmp endlink
+
+; Carry set if typebuf is the type at A/Y, in any case.
+typeis
+   sta ptr
+   sty ptr+1
+   ldy #$FF
+-  iny
+   lda typebuf,y
+   cmp #$41
+   bcc +
+   cmp #$5B
+   bcs +
+   ora #$20
++  cmp (ptr),y
+   bne +
+   cmp #0
+   bne -
+   sec
+   rts
++  clc
+   rts
+
+; The form ended (</form>, the next <form>, or the page): its URL, with the text
+; field's name last, to the pool as the field's link, marked as a form.
+endform
+   lda formon
+   beq ++
+   lda #0
+   sta formon
+   lda formtext
+   beq ++
+   ldx formlink
+   cpx #$FF
+   beq ++
+   lda #<ftname
+   ldy #>ftname
+   jsr fencstr
+   lda #A_EQ
+   jsr fput
+   lda formovf
+   bne ++
+   lda pend+1
+   cmp #>POOLEND-1
+   bcs ++
+   ldx formlink
+   lda pend
+   sta urlplo,x
+   sta dst
+   lda pend+1
+   sta urlphi,x
+   sta dst+1
+   ldy #0
+   lda #1                 ; the mark
+   sta (dst),y
+-  lda formbuf,y
+   iny
+   sta (dst),y
+   cpy formlen
+   bne -
+   iny
+   lda #0
+   sta (dst),y
+   sec
+   tya
+   adc pend
+   sta pend
+   bcc ++
+   inc pend+1
+++ rts
+
+; The 0-ended text at A/Y onto formbuf, encoded.
+fencstr
+   sta ptr
+   sty ptr+1
+   ldy #0
+-  lda (ptr),y
+   beq +
+   sty fy
+   jsr fenc
+   ldy fy
+   iny
+   bne -
++  rts
+
+; A onto formbuf as a form sends it: a space as "+", anything not plain (see
+; plain) as %XX. One that does not fit marks the form, which is then dropped.
+fenc
+   cmp #A_SP
+   bne +
+   lda #$2B               ; "+"
+   bne fput
++  jsr plain
+   bcs fput
+   pha
+   lda #$25               ; "%"
+   jsr fput
+   pla
+   pha
+   lsr
+   lsr
+   lsr
+   lsr
+   tax
+   lda hexdigits,x
+   jsr fput
+   pla
+   and #$0F
+   tax
+   lda hexdigits,x
+fput
+   ldx formlen
+   cpx #URLMAX
+   bcs +
+   sta formbuf,x
+   inc formlen
+   rts
++  lda #1
+   sta formovf
+   rts
+
+; Carry set if A goes into a URL as it is: a letter, a digit or one of -._~/:.
+; A kept.
+plain
+   cmp #$30
+   bcc +
+   cmp #$3B               ; digits and ":"
+   bcc ++
+   cmp #$41
+   bcc +
+   cmp #$5B
+   bcc ++
+   cmp #$5F               ; "_"
+   beq ++
+   cmp #$61
+   bcc +
+   cmp #$7B
+   bcc ++
+   cmp #$7E               ; "~"
+   beq ++
+   clc
+   rts
++  cmp #A_DASH
+   beq ++
+   cmp #$2E               ; "."
+   beq ++
+   cmp #A_SLASH
+   beq ++
+   clc
+   rts
+++ sec
+   rts
 
 ; hrefbuf resolved against urlbuf into dst. Carry set for a link not
 ; followed: a fragment of this page, another scheme, or too long.
@@ -2483,24 +3415,12 @@ rput1
    cmp #1
    rts
 
-; Carry set if hrefbuf starts with http:// or https://.
+; Carry set if hrefbuf starts with http://, https:// or file://.
 isabs
-   ldx #0
--  lda hrefbuf,x
-   ora #$20
-   cmp httpname,x
-   bne ++
-   inx
-   cpx #4
-   bne -
-   lda hrefbuf,x
-   ora #$20
-   cmp #$73               ; "s"
-   bne +
-   inx
-+  lda hrefbuf,x
-   cmp #A_COLON
-   bne ++
+   lda #<hrefbuf
+   ldy #>hrefbuf
+   jsr scheme
+   bcc ++
    lda hrefbuf+1,x
    cmp #A_SLASH
    bne ++
@@ -2671,7 +3591,7 @@ charin
 ; ---- Text and tables -----------------------------------------------------------
 
 msgtitle
-   !byte $0E, $08, $93, P_YELLOW
+   !byte P_CLS, P_YELLOW
    !text "Browse: web pages as text, over TeensyTLS", 13, 13
    !byte P_WHITE
    !text "Type a URL, then RETURN; CRSR up and", 13
@@ -2680,9 +3600,14 @@ msgtitle
    !text "keys.", 13, 0
 urlword
    !byte $15, $12, $0C, $3A   ; "url:" as screen codes
+   !byte $14, $05, $18, $14   ; "text" 
 msgmore
    !byte P_RVSON, P_YELLOW
-   !text "SPC more  Q links  / URL  ? help"
+   !text "SPC more B prev Q links / URL ? help"
+   !byte P_RVSOFF, P_WHITE, 0
+msgback
+   !byte P_RVSON, P_YELLOW
+   !text "SPC next  B prev  ? help"
    !byte P_RVSOFF, P_WHITE, 0
 msglist
    !byte P_YELLOW
@@ -2690,24 +3615,35 @@ msglist
    !byte P_WHITE, 0
 msgend
    !byte P_YELLOW
-   !text "R reload  "
+   !text "R reload "
    !byte P_BACK
-   !text " back  / new URL  ? help"
+   !text " back B prev / URL ? help"
    !byte P_WHITE, 0
+
+; Bottom-row messages, as screen codes.
+msgloading
+   !scr "Loading...", 0
+msgstopping
+   !scr "Stopping the page...", 0
+msglinks
+   !scr "Reading the rest of the links...", 0
+msgnone
+   !byte 0
 msghelp
    !byte P_CLS, P_YELLOW
    !text "Browse keys", 13, 13
    !text "While a page shows:", 13
    !byte P_WHITE
    !text " SPACE      the next screen", 13
+   !text " B          the screen before", 13
    !text " CRSR keys  choose a link on the screen", 13
-   !text " RETURN     follow the link chosen", 13
+   !text " RETURN     follow a link, fill a field", 13
    !text " Q          skip to the page's links", 13
-   !text " R          reload the page", 13
-   !byte A_SP, P_BACK
-   !text "          back to the URL before", 13
-   !text " /          type a new URL", 13
-   !text " ?          these keys", 13
+   !text " R "
+   !byte P_BACK
+   !text "        reload, or the URL before", 13
+   !text " H          the home page", 13
+   !text " / ?        type a URL, or these keys", 13
    !text " RUN/STOP   stop the page or download", 13, 13
    !byte P_YELLOW
    !text "In the list of links:", 13
@@ -2718,12 +3654,12 @@ msghelp
    !text " 0-9        follow one of the first ten", 13
    !text " R "
    !byte P_BACK
-   !text " / ?    as on a page", 13, 13
+   !text " H / ?  as on a page", 13, 13
    !byte P_YELLOW
    !text "Typing a URL:", 13
    !byte P_WHITE
    !text " CRSR up and down  the last URLs", 13
-   !text " DEL  delete   RETURN  go", 13, 13
+   !text " DEL delete  RETURN go  STOP no field", 13, 13
    !byte P_YELLOW
    !text "Any key to go back", 0
 
@@ -2741,12 +3677,49 @@ msgnocarr
 
 atdt
    !byte $41, $54, $44, $54, $20, 0   ; "atdt ", unshifted
+typehidden
+   !raw "hidden", 0
+typetext
+   !raw "text", 0
+typesearch
+   !raw "search", 0
+hexdigits
+   !raw "0123456789ABCDEF"
+deadform
+   !byte 1, 0             ; a form that could not be kept: followed, it does nothing
 prefill
    !raw "https://", 0
+homeurl
+   !raw "file:///TeensyTLS/html/index.html", 0
 httpname
    !raw "http"
-hrefname
-   !raw "href"
+filename
+   !raw "file"
+
+; The attributes kept, ANAMEMAX+2 bytes each: the tag, the capture, the name.
+; Capture 1 is hrefbuf, which a link, a form or a hidden field resolves or
+; sends; 2 an <input>'s type, 3 its name, 4 its placeholder.
+attrtab
+   !byte T_A, 1
+   !raw "href", 0, 0, 0, 0, 0, 0, 0
+   !byte T_BASE, 1
+   !raw "href", 0, 0, 0, 0, 0, 0, 0
+   !byte T_FORM, 1
+   !raw "action", 0, 0, 0, 0, 0
+   !byte T_INPUT, 1
+   !raw "value", 0, 0, 0, 0, 0, 0
+   !byte T_INPUT, 2
+   !raw "type", 0, 0, 0, 0, 0, 0, 0
+   !byte T_INPUT, 3
+   !raw "name", 0, 0, 0, 0, 0, 0, 0
+   !byte T_INPUT, 4
+   !raw "placeholder"
+   !byte 0
+CAPS = 5
+capoff                    ; each capture's buffer, in capbufs
+   !byte 0, hrefbuf - capbufs, typebuf - capbufs, fnbuf - capbufs, phbuf - capbufs
+capmax
+   !byte 0, HREFMAX, TYPEMAX, FNAMEMAX, LTMAX
 
 ; Tag names, NAMEMAX bytes each, in tag-id order from 1.
 tagnames
@@ -2781,7 +3754,10 @@ tagnames
    !raw "footer", 0, 0, 0, 0
    !raw "nav", 0, 0, 0, 0, 0, 0, 0
    !raw "form", 0, 0, 0, 0, 0, 0
+   !raw "base", 0, 0, 0, 0, 0, 0
+   !raw "input", 0, 0, 0, 0, 0
 tagnamesend
+!if (tagnamesend - tagnames) / NAMEMAX != T_INPUT { !error "T_INPUT is not the last tag" }
 NTAGS = (tagnamesend - tagnames) / NAMEMAX
 
 tagact
@@ -2792,6 +3768,7 @@ tagact
    !byte ACT_BR                                   ; br
    !byte ACT_LINE, ACT_LINE, ACT_LINE, ACT_LINE, ACT_LINE, ACT_LINE   ; div li tr hr dt dd
    !byte ACT_LINE, ACT_LINE, ACT_LINE, ACT_LINE, ACT_LINE, ACT_LINE   ; section .. form
+   !byte 0, 0                                     ; base input
 tagactend
 !if tagactend - tagact != NTAGS + 1 { !error "tagact and tagnames differ in length" }
 
@@ -2843,6 +3820,17 @@ cpmap
    !byte $12, $22, A_DASH     ; minus
 cpmapend
 
+col2idx                   ; a color as its two bits in a slot, and back
+   !byte 3, 0, 3, 1, 3, 3, 3, 2, 3, 3, 3, 3, 3, 3, 3, 3
+colpal
+   !byte 1, 3, 7, 15
+slotlo
+   !for i, 0, SLOTS-1 { !byte <(SLOTBASE + i * SLOTSIZE) }
+slothi
+   !for i, 0, SLOTS-1 { !byte >(SLOTBASE + i * SLOTSIZE) }
+!if SLOTBASE + SLOTS * SLOTSIZE > $C000 { !error "the screen slots run past BASIC's ROM" }
+!if 4 * REGMAX > 128 { !error "a slot's regions are copied with Y counting down from 128" }
+
 rowlo
    !for i, 0, 24 { !byte <(SCREEN + i * 40) }
 rowhi
@@ -2859,6 +3847,8 @@ pend      !byte 0, 0
 histtop   !byte 0
 histn     !byte 0
 hpos      !byte 0
+eoff      !byte 0         ; the URL line's text starts here in urlbuf: 0, or past a form's URL
+enclen    !byte 0         ; a form's text, encoded: its length
 erow      !byte 0
 hrow      !byte 0
 hcol      !byte 0
@@ -2871,7 +3861,6 @@ gl        !byte 0
 rvlink    !byte 0
 follow    !byte 0
 curlink   !byte 0
-regcount  !byte 0
 sel       !byte 0
 prevmark  !byte 0
 ax        !byte 0
@@ -2903,7 +3892,6 @@ anamelen  !byte 0
 capture   !byte 0
 quote     !byte 0
 hrefseen  !byte 0
-hreflen   !byte 0
 hrefovf   !byte 0
 dashes    !byte 0
 intitle   !byte 0
@@ -2927,15 +3915,33 @@ bscheme   !byte 0
 bhostend  !byte 0
 bquery    !byte 0
 bslash    !byte 0
+starting  !byte 0         ; the home page, dialed at the start: the greeting if it fails
+prompt    !word 0         ; the prompt the screen showed, to show again
+scrcount  !byte 0         ; screens kept
+scrnext   !byte 0         ; the slot the next goes in
+scrview   !byte 0         ; screens back from the newest, as shown
+pcount    !byte 0
+pk        !byte 0
+zpkept    !fill 4, 0
+formon    !byte 0         ; inside a form whose action resolved
+formtext  !byte 0         ; its text field seen
+formlink  !byte 0         ; that field's link, $FF for none shown
+formovf   !byte 0         ; formbuf ran out: the form is dropped
+formlen   !byte 0
+fy        !byte 0
 
 mline     !fill 3, 0
 mtail     !fill 3, 0
-aname     !fill 4, 0
+aname     !fill ANAMEMAX, 0
+acy       !byte 0
+caplen    !fill CAPS, 0   ; by capture: hrefbuf's, typebuf's, fnbuf's, phbuf's length
+hreflen = caplen + 1
 namebuf   !fill NAMEMAX + 1, 0
 entbuf    !fill 9, 0
 linebuf   !fill WIDTH, 0
 linecol   !fill WIDTH, 0
 linelink  !fill WIDTH, 0
+regcount  !byte 0         ; with the four tables after it, a slot's regions
 reglink   !fill REGMAX, 0
 regrow    !fill REGMAX, 0
 regcol    !fill REGMAX, 0
@@ -2943,7 +3949,13 @@ reglen    !fill REGMAX, 0
 titlebuf  !fill WIDTH, 0
 ltext     !fill LTMAX, 0
 urlbuf    !fill 128, 0
+formbuf   !fill URLMAX + 1, 0
+ftname    !fill FNAMEMAX + 1, 0
+capbufs                   ; the captures' buffers, each with room for its 0
 hrefbuf   !fill HREFMAX + 1, 0
+typebuf   !fill TYPEMAX + 1, 0
+fnbuf     !fill FNAMEMAX + 1, 0
+phbuf     !fill LTMAX + 1, 0
 urlplo    !fill NMAX, 0
 urlphi    !fill NMAX, 0
 txtplo    !fill NMAX, 0
