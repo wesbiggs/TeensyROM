@@ -20,7 +20,8 @@ Installing
 ----------
 
 1. Copy everything in this folder to the root of the SD card. The VMS folder
-   goes at the card's root, as /VMS/WWW.
+   goes at the card's root, as /VMS/WWW, and the TeensyTLS folder, with the
+   web browser's home page, as /TeensyTLS/html.
 2. In the TR menu, select TeensyROM+_<version>_TeensyTLS.TRH. The board
    installs it and reboots. This replaces any extension host installed
    before, such as the stock VM host.
@@ -134,7 +135,8 @@ dial strings added:
                                comments and the like go, an image becomes
                                its alt text, and only the tags the web
                                browser acts on are kept, with no attribute
-                               but a link's href. A page is often a tenth
+                               but a link's href and a form's action and
+                               fields. A page is often a tenth
                                of its size or less. A file that is not text
                                (its Content-Type is not text/ or XHTML) is
                                saved to the SD card instead, in the folder
@@ -144,6 +146,23 @@ dial strings added:
                                what the C64 gets is a short page saying
                                where and the size expected, then its size
                                once it is all there, or why it was not kept.
+  ATDT file:///<path>          a file on the SD card, as a fetch is: CONNECT,
+                               the file, NO CARRIER. Spaces and other
+                               characters can be written as %20 and so on.
+  ATDT file+tr:///<path>       the same, as the web browser wants it: a page
+                               (.htm, .html) cut down as https+tr:// cuts
+                               it, a text file (.txt, .md, .nfo and the
+                               like) as text with its line breaks kept, a
+                               folder as a page of links, folders first,
+                               and any other file as a short page with its
+                               size. Only the SD card can be read: this
+                               host has no USB drive support.
+  ATDT file+tr:///rewrite?t=<template>&q=<text>
+                               the rewrite: fetches the template, a URL
+                               (https://, http:// or file:///) with %s where
+                               the text goes, the text URL-encoded in its
+                               place. The web browser's search forms send
+                               this; see "Forms" below.
   ATDT tls://<host>:<port>     a secure connection both ways, as ATDT
                                <host>:<port> is a plain one (port 443 if
                                none is given)
@@ -165,16 +184,26 @@ When a .tls file cannot start, the TR menu shows one of these after $50/:
   $19  starting the C64: value 0 if the start cartridge never ran, 1 if BASIC
        never came up, 2 if loading the program failed
 
+A file:// dial that fails says why before NO ANSWER, with this code:
+
+  $1A  value 0 if nothing on the card has that path, 1 if the path is not
+       one the card can take, 2 if a rewrite's template is missing or is
+       not a URL the modem fetches, or the URL it makes is too long
+
 
 The web browser
 ---------------
 
-"TeensyTLS Web Browser.tls" fetches a page through the modem and shows it as
-text: its title, then the text of its body, wrapped at word breaks. It dials
+"TeensyTLS Web Browser.tls" starts on its home page, /TeensyTLS/html/index.html
+on the SD card, with searches and text-friendly sites to start from. Edit it,
+or put pages of your own beside it. Without it, the browser asks for a URL.
+
+The browser fetches a page through the modem and shows it as text: its title, then the text of its body, wrapped at word breaks. It dials
 https+tr:// for a https:// URL (http+tr:// for http://), so the modem sends
 the page already
 cut down to text and links, often a tenth of its size; the URL is still
-shown and typed as https://. Paragraphs, headings and lists start new
+shown and typed as https://, and file:// URLs read the SD card through
+file+tr://. Paragraphs, headings and lists start new
 paragraphs, and <br>, <div> and list items new lines. Letters outside ASCII
 show as "?", except common punctuation such as curly quotes and dashes.
 
@@ -185,14 +214,21 @@ between them.
   url:         type a URL (https:// is filled in) and RETURN; CRSR up and
                down step through the last ten URLs, to go to or change
   SPACE        next screen of the page (any key not listed here does too)
+  B            the screen before, as it was shown (six screens are kept,
+               the one the page is at among them);
+               SPACE steps forward again to the screen the page is at
   CRSR keys    choose the next or the last link on the screen
   RETURN       follow the link chosen
   R            reload the page
   left arrow   back to the URL before, reloading it (the last ten are kept)
+  H            the home page
   Q            skip the rest of the page, straight to its links
   /            type a new URL
   ?            a page of these keys, until any key
   RUN/STOP     stop the page or download coming, keeping what is shown
+
+While a page loads, the bottom row says so ("Loading...", or "Stopping the
+page..." while a hang-up takes its two seconds).
 
 A new screen takes a key only once every key is let go, so a SPACE held or
 bouncing does not skip the screen after it. A link, R, left arrow or /
@@ -204,8 +240,8 @@ row as its number and text. The cursor keys choose one, scrolling past the
 top or bottom of the screen, SPACE shows the next screen of them, RETURN
 follows the one chosen, and 0-9 follow the first ten. Q stops showing the
 page but reads on to its end, or until the list is full, then hangs up.
-Links to other parts of the same page, links that are not http:// or
-https:// (mailto:, for example) and URLs over 119 characters, the most the
+Links to other parts of the same page, links that are not http://, https://
+or file:// (mailto:, for example) and URLs over 119 characters, the most the
 modem's command line holds beside "+tr", are not links here. A link with no
 text, such as an image's, shows as "-".
 
@@ -221,6 +257,30 @@ RUN/STOP stops it, as do the TR button and a download cut short, and then
 nothing of it is kept.
 
 A fetch that fails shows the modem's reason, as in "The modem" above.
+
+
+Forms
+-----
+
+A page's form shows its first text field as a cyan link, [the field's
+placeholder or name]. Choose it and RETURN, type the text, and RETURN sends
+the form, as a GET to the form's action, with its hidden fields and the text
+(RUN/STOP leaves it unsent). The text can be as long as the URL line has
+room for. Other fields (checkboxes, menus, a second text field) are not
+shown, and a form that must be POSTed does not work.
+
+The home page's searches are such forms. Each sends a hidden "t", a URL with
+%s where the text goes, and the text as "q", to file:///rewrite, which goes
+to that URL. A search of your own is one more form:
+
+  <form action="file:///rewrite">
+  <input type="hidden" name="t" value="https://csdb.dk/search/?seinsel=all&amp;search=%s">
+  <input type="text" name="q" placeholder="CSDb">
+  </form>
+
+The URL the form makes, "file:///rewrite?t=" and all, must fit the 119
+characters of the URL line; so must the URL the rewrite makes from it, for
+its relative links to work.
 
 
 Secure sites
