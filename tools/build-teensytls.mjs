@@ -17,6 +17,7 @@
 //   basic.tls                        empty: BASIC with the SwiftLink modem
 //   TeensyTLS Terminal.tls           a dumb terminal for the modem (tlsterm.a)
 //   TeensyTLS Web Browser.tls        a text-only web browser over the modem (browse.a)
+//   TeensyTLS/html/index.html        the browser's home page, read from the card
 //   README.txt
 //
 // The label defaults to `git describe` against TeensyTLS_v* tags. --ccache is passed
@@ -73,6 +74,7 @@ fs.writeFileSync(path.join(stage, 'basic.tls'), '');
 for (const [source, name] of [['tlsterm', 'TeensyTLS Terminal'], ['browse', 'TeensyTLS Web Browser']]) {
   run('acme', ['-f', 'cbm', '-o', path.join(stage, `${name}.tls`), path.join(root, 'Source', 'C64', 'TeensyTLS', `${source}.a`)]);
 }
+fs.cpSync(path.join(root, 'Source', 'C64', 'TeensyTLS', 'html'), path.join(stage, 'TeensyTLS', 'html'), { recursive: true });
 fs.copyFileSync(path.join(hostDir, 'README.txt'), path.join(stage, 'README.txt'));
 
 // Entries are stored relative to the stage, so the zip unpacks onto a card root as is.

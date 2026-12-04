@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html>
+<head>
+<title>TeensyTLS Home</title>
+</head>
+<body>
+<!--
+  The TeensyTLS Web Browser opens this page from the SD card, at
+  /TeensyTLS/html/index.html. Edit it freely.
+
+  A form with one text field becomes a search: pick its link, type, and
+  press RETURN. Each form here sends its hidden "t" template and the
+  typed "q" to file:///rewrite, which TeensyTLS turns into the template's
+  URL with every %s replaced by the typed text.
+-->
+<h1>TeensyTLS Home</h1>
+
+<h2>Search</h2>
+<form action="file:///rewrite">
+<input type="hidden" name="t" value="https://html.duckduckgo.com/html/?q=%s">
+<input type="text" name="q" placeholder="DuckDuckGo">
+</form>
+<form action="file:///rewrite">
+<input type="hidden" name="t" value="https://en.wikipedia.org/w/index.php?title=%s&amp;action=render">
+<input type="text" name="q" placeholder="Wikipedia article">
+</form>
+<form action="file:///rewrite">
+<input type="hidden" name="t" value="https://csdb.dk/search/?seinsel=all&amp;search=%s">
+<input type="text" name="q" placeholder="CSDb">
+</form>
+<form action="file:///rewrite">
+<input type="hidden" name="t" value="https://github.com/%s/releases">
+<input type="text" name="q" placeholder="GitHub releases of owner/repo">
+</form>
+
+<h2>Text-friendly sites</h2>
+<ul>
+<li><a href="https://lite.cnn.com/">CNN Lite</a></li>
+<li><a href="https://text.npr.org/">NPR text</a></li>
+<li><a href="https://legiblenews.com/">Legible News</a></li>
+<li><a href="https://news.ycombinator.com/">Hacker News</a></li>
+<li><a href="https://lite.duckduckgo.com/lite/">DuckDuckGo Lite</a></li>
+</ul>
+
+<h2>This card</h2>
+<ul>
+<li><a href="file:///">The SD card</a></li>
+<li><a href="file:///TeensyTLS/html/">The pages in /TeensyTLS/html</a></li>
+</ul>
+</body>
+</html>

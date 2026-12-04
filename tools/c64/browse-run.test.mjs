@@ -949,6 +949,22 @@ test('a form shows its text field as a link, and sends hidden fields and the tex
     'atdt file+tr:///rewrite?t=https://html.duckduckgo.com/html/%3Fq%3D%25s&x=a%26b&q=C64+games%21']);
 });
 
+test('the home page shipped for the card sends each of its searches through /rewrite', { skip }, () => {
+  const page = fs.readFileSync(path.join(root, 'Source', 'C64', 'TeensyTLS', 'html', 'index.html'), 'latin1');
+  const templates = [...page.matchAll(/name="t" value="([^"]*)"/g)].map((m) => m[1].replaceAll('&amp;', '&'));
+  assert.equal(templates.length, 4);
+  templates.forEach((t, i) => {
+    const s = new Session(assemble(), {
+      home: page,
+      keys: [...Array(i).fill(K_DOWN), K_RETURN, ...keysFor('c64 owner/x\r')],
+      answer: () => fetched('<p>r</p>'),
+    });
+    s.run(1, ['emkeys']);
+    const enc = t.replace(/[^A-Za-z0-9\-._~/:]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase().padStart(2, '0')}`);
+    assert.deepEqual(s.dialed, [HOME, `atdt file+tr:///rewrite?t=${enc}&q=c64+owner/x`]);
+  });
+});
+
 test('a form\'s field takes no more than its URL has room for, and RUN/STOP leaves it unsent', { skip }, () => {
   // 111 of the URL line's 119 before the text: 8 left, a "!" taking three
   const action = `https://s.example/${'p'.repeat(90)}`;
