@@ -16,6 +16,7 @@
    #define Fab04_KernalReplace        //include Kernal Replacement support
    #define Fab04_TDrive               //virtual IEC drive for the replacement KERNAL (needs Fab04_KernalReplace)
    #define Fab04_TDriveDMALoad        //TDrive LOAD writes C64 RAM by DMA (needs Fab04_FullDMACapable); off: the 128-byte window only
+   #define Fab04_TDriveEmu            //experimental: BASIC and the TDrive KERNAL run on the Teensy's 6502, the C64 held by DMA (needs Fab04_TDrive)
    //#define Fab04_GlobalKernalReplace  //force kernal enable on all PRG launches, regardless of Special IO settings
    #define Fab04_DebugSignals         //For debug only
 #endif
