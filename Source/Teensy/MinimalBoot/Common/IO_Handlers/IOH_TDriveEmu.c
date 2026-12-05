@@ -23,7 +23,13 @@
 // not get it. It leaves for the TR menu as the TDrive handler does: the button, or a SYS 64738
 // (VIO_MENU), which ends in SetUpMainMenuROM and TDriveEmu_Stop.
 
+namespace FTBenchItcm   // IOH_Debug.c's emulator in ITCM, whose bus answers to TDEmuLive
+{
+#undef BASIC_EMU_FN
+#define BASIC_EMU_FN  FLASHMEM   // set-up and mailbox work, not the 6502 loop: no need for ITCM
 #include "../../../BasicAccel/TDriveEmu.h"
+}
+using namespace FTBenchItcm;
 
 extern uint8_t MeasuredVidStd;  // MachineDetect.h, included after the handlers
 

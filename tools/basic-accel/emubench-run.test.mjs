@@ -19,6 +19,7 @@ const roms = findRoms();
 const skip = (!commandExists('acme') && 'acme is not on PATH') || (!roms && 'no C64 ROMs (install VICE with its ROMs, or set C64_BASIC_ROM, C64_KERNAL_ROM and C64_CHARGEN_ROM)');
 
 const CHROUT = 0xffd2;
+const PLOT = 0xfff0;
 const RETURN_TO = 0x0400;
 const RESULTS = 0xc000;
 const EXPECTED = 0xf4b7cd00;
@@ -35,30 +36,38 @@ function build() {
   return { prg: fs.readFileSync(prg), symbols };
 }
 
+const hundredths = (v) => Math.round((v ?? 0) * 100) % 100;
+
 // IOH_Debug's struct FTBench
 function block(r) {
   const b = Buffer.alloc(32);
   b.writeUInt8(r.status ?? 0, 0);
+  b.writeUInt8(hundredths(r.irq), 1);
   b.writeUInt16LE(r.ms ?? 0, 2);
   b.writeUInt16LE(Math.floor(r.speed ?? 0), 4);
-  b.writeUInt8(Math.round((r.speed ?? 0) * 100) % 100, 6);
-  b.writeUInt8(Math.round((r.mips ?? 0) * 100) % 100, 7);
+  b.writeUInt8(hundredths(r.speed), 6);
+  b.writeUInt8(hundredths(r.mips), 7);
   b.writeUInt16LE(Math.floor(r.mips ?? 0), 8);
   b.writeUInt16LE(r.hooks ?? 0, 10);
   b.writeUInt32LE(r.bitmap ?? EXPECTED, 12);
   b.writeUInt16LE(0x3d56, 16);
   b.writeUInt16LE(0xc70a, 18);
   b.writeUInt16LE(r.stopPc ?? 0, 20);
+  b.writeUInt16LE(r.hookNs ?? 0, 22);
+  b.writeUInt16LE(Math.floor(r.irq ?? 0), 24);
+  b.writeUInt16LE(r.irqNs ?? 0, 26);
+  b.writeUInt16LE(r.hookMs ?? 0, 28);
   return b;
 }
 
-// runs[k] is what the TR gives run k: { trStatus } for a refused command, otherwise a block
+// runs[k] is what the TR gives run k: { trStatus } for a refused command, otherwise a block. The
+// screen is lines of characters, so PLOT's columns show; it grows rather than scrolls.
 function run({ prg, symbols }, runs, ident = 0x46) {
   const ram = new Uint8Array(0x10000);
   ram.set(prg.subarray(2), prg[0] | prg[1] << 8);
   const ft = new Uint8Array(16);
   ft[0x0f] = ident;
-  let output = '';
+  let lines = [[]], row = 0, col = 0;
   const cpu = new Mos6502({
     read(a) {
       if (a >= 0xa000 && a < 0xc000) return roms.basic[a - 0xa000];
@@ -80,46 +89,73 @@ function run({ prg, symbols }, runs, ident = 0x46) {
       if (a < 0xd000 || a >= 0xe000) ram[a] = v;
     },
   });
+  const rts = () => { cpu.p &= ~FLAG.C; cpu.pc = (cpu.pull16() + 1) & 0xffff; };
   cpu.s = 0xff;
   cpu.pc = symbols.SysAddress;
   cpu.push16(RETURN_TO - 1);
   for (let i = 0; i < 5_000_000 && cpu.pc !== RETURN_TO; i++) {
     if (cpu.pc === CHROUT) {
-      output += String.fromCharCode(cpu.a);
-      cpu.p &= ~FLAG.C;
-      cpu.pc = (cpu.pull16() + 1) & 0xffff;
+      if (cpu.a === 0x0d) { row++; col = 0; }
+      else if (cpu.a === 0x93) { lines = [[]]; row = col = 0; }
+      else {
+        lines[row] ??= [];
+        lines[row][col++] = String.fromCharCode(cpu.a);
+        if (col === 40) { row++; col = 0; }
+      }
+      rts();
+      continue;
+    }
+    if (cpu.pc === PLOT) {
+      const get = cpu.p & FLAG.C;
+      if (get) { cpu.x = row; cpu.y = col; }
+      else { row = cpu.x; col = cpu.y; }
+      rts();
       continue;
     }
     cpu.step();
   }
   assert.equal(cpu.pc, RETURN_TO, 'the program did not finish');
-  return output.replace(/\r/g, '\n');
+  return Array.from({ length: lines.length }, (_, k) => Array.from(lines[k] ?? [], (c) => c ?? ' ').join('').trimEnd()).join('\n');
 }
 
-test('EmuBench reports both runs, the ROMs and the bitmap check', { skip }, () => {
+test('EmuBench reports the four runs in a table, the ROMs and the bitmap check', { skip }, () => {
   const out = run(build(), [
-    { ms: 3456, speed: 21.05, mips: 5.9, hooks: 0 },
-    { ms: 1234, speed: 19.5, mips: 5.07, hooks: 62884 },
+    { ms: 4037, speed: 16.8, mips: 5.05, irq: 31.24, irqNs: 412 },
+    { ms: 2651, speed: 16.95, mips: 5.07, hooks: 62882, hookNs: 19100, hookMs: 1201, irq: 30.5, irqNs: 410 },
+    { ms: 2100, speed: 32.3, mips: 9.71, irq: 31, irqNs: 409 },
+    { ms: 900, speed: 33, mips: 9.9, hooks: 62882, hookNs: 4000, hookMs: 251, irq: 31.02, irqNs: 411 },
   ]);
   if (process.env.SHOW_OUTPUT) console.log(out);
   assert.match(out, /ROMS READ: BASIC \$3D56 KERNAL \$C70A/);
-  const [plain, hooked] = out.split(/FLOAT ROUTINES ANSWERED IN C:/);
-  assert.match(plain, /RUN TO DONE, MS +3456\n X A 1 MHZ 6502 +21\.05\n MIPS +5\.90\n HOOK CALLS +0\n BITMAP +AS EXPECTED/);
-  assert.match(hooked, /RUN TO DONE, MS +1234\n X A 1 MHZ 6502 +19\.50\n MIPS +5\.07\n HOOK CALLS +62884\n BITMAP +AS EXPECTED/);
+  const table = [
+    'CODE IN      FLASH  FLASH  ITCM   ITCM',
+    'FLOATS IN    6502   C      6502   C',
+    'RUN, MS      4037   2651   2100   900',
+    'X 1MHZ 6502  16.80  16.95  32.30  33.00',
+    'MIPS         5.05   5.07   9.71   9.90',
+    'HOOK CALLS   0      62882  0      62882',
+    'NS A HOOK    0      19100  0      4000',
+    'IN HOOKS, MS 0      1201   0      251',
+    'IRQ, %       31.24  30.50  31.00  31.02',
+    'NS AN IRQ    412    410    409    411',
+    'BITMAP       OK     OK     OK     OK',
+  ].join('\n');
+  assert.ok(out.includes(table), out);
+  assert.doesNotMatch(out, /STATUS|STOPPED|LIMIT|MEMORY|BITMAP \$/);
 });
 
-test('EmuBench shows a bitmap that differs, a run that stopped, and a refused command', { skip }, () => {
+test('EmuBench notes a bitmap that differs, a run that stopped, and a refused command', { skip }, () => {
   const out = run(build(), [
     { status: 2, stopPc: 0xa480 },
+    { bitmap: 0x12345678 },
+    { trStatus: 6 },
     { trStatus: 4 },
   ]);
-  assert.match(out, /EMULATED:\n STOPPED AT \$A480/);
-  assert.match(out, /ANSWERED IN C:\n TR STATUS +4/);
-  const limits = run(build(), [{ status: 1, stopPc: 0xb8d2 }, { status: 3 }]);
-  assert.match(limits, /EMULATED:\n TIME LIMIT AT \$B8D2/);
-  assert.match(limits, /ANSWERED IN C:\n NO MEMORY FOR THE EMULATOR/);
-  const differs = run(build(), [{ bitmap: 0x12345678 }, {}]);
-  assert.match(differs, /EMULATED:[^]*BITMAP +DIFFERS: \$12345678/);
+  assert.match(out, /RUN, MS +0\n/);
+  assert.match(out, /BITMAP +BAD\n/);
+  assert.match(out, /FLASH, 6502: STOPPED AT \$A480\nFLASH, C: BITMAP \$12345678\nITCM, 6502: TR STATUS 6\nITCM, C: TR STATUS 4/);
+  const limits = run(build(), [{ status: 1, stopPc: 0xb8d2 }, { status: 3 }, {}, {}]);
+  assert.match(limits, /FLASH, 6502: TIME LIMIT AT \$B8D2\nFLASH, C: NO MEMORY FOR THE EMULATOR/);
 });
 
 test('EmuBench says so when the Debug handler is not answering', { skip }, () => {

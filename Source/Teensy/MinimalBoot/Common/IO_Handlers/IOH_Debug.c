@@ -294,41 +294,18 @@ static FLASHMEM bool FTTransfer(DMA_Trans_RnW RnW, uint16_t First, uint8_t *Buff
    return FinishDMA();
 }
 
-// The emulator benchmark: $DEF1 = 6 (no hooks) or 7 (every float hook), then command 3. With the
-// C64 held, it reads the C64's BASIC and KERNAL ROMs by DMA, boots them in BasicAccel/EmuBench.h,
-// runs SinePlot.bas there to the end, and writes what it took to $C000 + 32 x (routine - 6)
-// (FTBench below). It is the work tools/basic-accel/emu_model.c does with --speed 1 --read 0
-// --write 0 --hook 0, so the two compare directly. The C64 stays held for the whole run, a few
-// seconds, and loop() with it: USB, TCP and the rest wait. The ~96 KB of state is on the heap
-// (RAM2) for the run only.
-#define BASIC_EMU_ON_HEAP
-#define CPU6502_FN       FLASHMEM
-#define BASIC_EMU_FN     FLASHMEM
-#define BASIC_EMU_CONST  PROGMEM
-#define EMU_BENCH_FN     FLASHMEM
-#ifdef Fab04_TDriveEmu
-#define EMU_BENCH_OWN_BUS
-#endif
-#include "../../../BasicAccel/EmuBench.h"
-#ifdef Fab04_TDriveEmu
-// IOH_TDriveEmu.c runs the same 6502 against the real C64. The firmware is one translation unit,
-// so there is one bus, and it asks which of the two is running.
-static bool TDEmuLive = false;
-static bool TDEmuIrq = false;   // CIA1 timer A's IRQ, timed by IOH_TDriveEmu.c
-uint8_t TDEmu_BusRead(uint16_t Addr);
-void TDEmu_BusWrite(uint16_t Addr, uint8_t Value);
-CPU6502_INLINE uint8_t BasicEmuBusRead(uint16_t Addr) { return TDEmuLive ? TDEmu_BusRead(Addr) : EmuBenchRead(Addr); }
-CPU6502_INLINE void BasicEmuBusWrite(uint16_t Addr, uint8_t Value)
-{
-   if (TDEmuLive) TDEmu_BusWrite(Addr, Value);
-   else EmuBenchWrite(Addr, Value);
-}
-CPU6502_INLINE bool Cpu6502IrqLine(void) { return TDEmuLive ? TDEmuIrq : EmuBenchIrqLine(); }
-CPU6502_INLINE bool Cpu6502TakeNmi(void) { return false; }
-#endif
-#include "../../../BasicAccel/SinePlotPrg.h"
-
-#define FTBenchRoutine  6        // and 7, with the hooks
+// The emulator benchmark: $DEF1 = 6 to 9, then command 3. With the C64 held, it reads the C64's
+// BASIC and KERNAL ROMs by DMA, boots them in BasicAccel/EmuBench.h, runs SinePlot.bas there to
+// the end, and writes what it took to $C000 + 32 x (routine - 6) (FTBench below). 6 and 7 run the
+// emulator from flash, 8 and 9 from ITCM; 6 and 8 emulate the float routines, 7 and 9 answer them
+// in C. It is the work tools/basic-accel/emu_model.c does with --speed 1 --read 0 --write 0
+// --hook 0, so the two compare directly. 10 is 9 run live: what the plot draws, and the VIC
+// registers it sets, go to this C64 by DMA as it runs (emu_model.c's --live), so the C64 shows the
+// plot when it gets its CPU back. The C64 stays held for the whole run, a few seconds, and
+// loop() with it: USB, TCP and the rest wait. The ~96 KB of state is on the heap (RAM2) for the
+// run only.
+#define FTBenchRoutine  6
+#define FTBenchLive     10
 #define FTBenchResults  0xc000
 #define FTBenchMaxNs    60000000000ull
 
@@ -337,28 +314,126 @@ enum FTBenchStatuses { FTBench_Done, FTBench_TimeLimit, FTBench_Stopped, FTBench
 // What the C64 reads at FTBenchResults, 32 bytes a run
 struct FTBench
 {
-   uint8_t Status, Pad;
+   uint8_t Status;
+   uint8_t IrqHundredths;
    uint16_t ElapsedmS;
-   uint16_t Speed;           // emulated 6502 cycles per uS, whole part...
+   uint16_t Speed;           // emulated 6502 cycles per uS of emulating, whole part...
    uint8_t SpeedHundredths;  // ...and hundredths: the speed against a 1 MHz 6502
    uint8_t MipsHundredths;
-   uint16_t Mips;            // emulated instructions per uS
+   uint16_t Mips;            // emulated instructions per uS of emulating
    uint16_t HookCalls;       // to 65535
    uint32_t Bitmap;          // EmuBenchChecksum of $2000-$3F3F
    uint16_t BasicSum, KernalSum;  // the ROMs read from the C64, summed
    uint16_t StopPc;
-   uint8_t Pad2[10];
+   uint16_t HookNs;          // per answered call, on average
+   uint16_t IrqPercent;      // of thread mode's time, interrupts took this much (and IrqHundredths) while
+   uint16_t IrqNs;           // the C64 was held, this much at a time on average
+   uint16_t HookmS;          // in the hooks, all told
+   uint16_t LiveFailed;      // live writes whose DMA failed
 };
 static_assert(sizeof(struct FTBench) == 32, "the C64 reads 32 bytes a run");
 
-// The DWT counter widened to 64 bits, kept on the heap with the rest of the run; EmuBenchRun
-// asks for it every slice, well inside a wrap
-CPU6502_INLINE uint64_t EmuBenchNowNs(void)
+// What IOH_TeensyCPU.c's run of the C64's program reports: the emulator below is the one it runs
+#define TCpuMaxNs  60000000000ull
+
+struct TCpuResult
 {
-   uint32_t Now = ARM_DWT_CYCCNT;
-   EmuBenchC64.ClockTicks += (uint32_t)(Now - EmuBenchC64.ClockLast);
-   EmuBenchC64.ClockLast = Now;
-   return EmuBenchC64.ClockTicks * 1000 / (F_CPU_ACTUAL / 1000000);
+   uint16_t ElapsedmS;
+   uint16_t Fetched;     // pages of the C64's RAM
+   uint16_t DMAFailed;   // single-byte reads and writes, and page fetches
+};
+
+#define BASIC_EMU_ON_HEAP
+#define BASIC_EMU_HOOK_CLOCK() ARM_DWT_CYCCNT
+
+#ifdef Fab04_TDriveEmu
+// IOH_TDriveEmu.c runs FTBenchItcm's 6502 against the real C64. The firmware is one translation
+// unit, so that copy has one bus, and it asks which of the two is running.
+static bool TDEmuLive = false;
+static bool TDEmuIrq = false;   // CIA1 timer A's IRQ, timed by IOH_TDriveEmu.c
+uint8_t TDEmu_BusRead(uint16_t Addr);
+void TDEmu_BusWrite(uint16_t Addr, uint8_t Value);
+#endif
+#include "../../../BasicAccel/SinePlotPrg.h"
+
+// The emulator from flash, and a second copy in ITCM, to show what fetching its code from flash
+// costs. An experiment's: that copy is about 40 KB of RAM1 code, which crosses a bank and takes
+// 32 KB from the stack. Cpu6502Exec, a second 22 KB opcode switch that only a declined hook
+// reaches, stays in flash, as do the undocumented opcodes (Cpu6502Undoc).
+namespace FTBenchFlash
+{
+#define CPU6502_FN       FLASHMEM
+#define BASIC_EMU_FN     FLASHMEM
+#define BASIC_EMU_CONST  PROGMEM
+#define EMU_BENCH_FN     FLASHMEM
+#include "../../../BasicAccel/EmuBench.h"
+#include "DebugEmuBench.h"
+}
+
+namespace FTBenchItcm
+{
+#undef CBM_FLOAT_H
+#undef CPU6502_H
+#undef BASIC_EMU_H
+#undef EMU_BENCH_H
+#undef CBM_FLOAT_FN
+#undef CBM_FLOAT_DATA
+#undef CPU6502_FN
+#undef CPU6502_EXEC_FN
+#undef CPU6502_UNDOC_FN
+#undef BASIC_EMU_FN
+#undef BASIC_EMU_CONST
+#undef EMU_BENCH_FN
+#define CBM_FLOAT_FN     FASTRUN
+#define CBM_FLOAT_DATA
+#define CPU6502_FN       FASTRUN
+#define CPU6502_EXEC_FN  FLASHMEM
+#define CPU6502_UNDOC_FN FLASHMEM
+#define BASIC_EMU_FN     FASTRUN
+#define BASIC_EMU_CONST
+#define EMU_BENCH_FN     FASTRUN
+#ifdef Fab04_TDriveEmu
+#define EMU_BENCH_OWN_BUS
+#endif
+#include "../../../BasicAccel/EmuBench.h"
+#ifdef Fab04_TDriveEmu
+CPU6502_INLINE uint8_t BasicEmuBusRead(uint16_t Addr) { return TDEmuLive ? TDEmu_BusRead(Addr) : EmuBenchRead(Addr); }
+CPU6502_INLINE void BasicEmuBusWrite(uint16_t Addr, uint8_t Value)
+{
+   if (TDEmuLive) TDEmu_BusWrite(Addr, Value);
+   else EmuBenchWrite(Addr, Value);
+}
+CPU6502_INLINE bool BasicEmuBusFetch(uint8_t Page, uint8_t Out[256]) { return !TDEmuLive && EmuBenchFetch(Page, Out); }
+CPU6502_INLINE bool Cpu6502IrqLine(void) { return TDEmuLive ? TDEmuIrq : EmuBenchIrqLine(); }
+CPU6502_INLINE bool Cpu6502TakeNmi(void) { return false; }
+CPU6502_INLINE bool Cpu6502Aborted(void) { return !TDEmuLive && EmuBenchAborted(); }
+#endif
+#include "DebugEmuBench.h"
+}
+
+// Thread mode's cycles that interrupts took, over 10 mS with the C64 held: a gap between two
+// reads of the cycle counter longer than FTIrqGap is an interrupt. The loop's own iteration is
+// far shorter, and an interrupt's entry and exit alone take about that long.
+#define FTIrqGap  40
+static FLASHMEM void FTBenchIrq(struct FTBench *Out)
+{
+   const uint32_t Window = F_CPU_ACTUAL / 100;
+   uint32_t Start = ARM_DWT_CYCCNT, Prev = Start, Taken = 0, Count = 0;
+   for (;;)
+   {
+      uint32_t Now = ARM_DWT_CYCCNT;
+      if (Now - Prev > FTIrqGap)
+      {
+         Taken += Now - Prev;
+         Count++;
+      }
+      Prev = Now;
+      if (Now - Start >= Window) break;
+   }
+   uint32_t Share = (uint64_t)Taken * 10000 / (Prev - Start);
+   Out->IrqPercent = Share / 100;
+   Out->IrqHundredths = Share % 100;
+   Out->IrqNs = Count ? (uint64_t)Taken * 1000 / (F_CPU_ACTUAL / 1000000) / Count : 0;
 }
 
 static FLASHMEM uint16_t FTBenchSum(const uint8_t *Data, uint32_t Len)
@@ -368,47 +443,37 @@ static FLASHMEM uint16_t FTBenchSum(const uint8_t *Data, uint32_t Len)
    return Sum;
 }
 
-static FLASHMEM uint8_t FTEmuBench(bool Hooks)
+static uint16_t FTLiveFailed;
+
+static FLASHMEM void FTLiveWrite(uint16_t Addr, uint8_t Value)
+{
+   if (!FTTransfer(DMA_WRITE, Addr, &Value, 1) && FTLiveFailed < 0xffff) FTLiveFailed++;
+}
+
+// Run: 0 to 3 for routines 6 to 9, 4 for the live run
+static FLASHMEM uint8_t FTEmuBench(uint8_t Run)
 {
    struct FTBench Out;
    memset(&Out, 0, sizeof Out);
    uint8_t *Roms = (uint8_t *)malloc(0x4000);
-   BasicEmuHeap = (BasicEmuState *)malloc(sizeof(BasicEmuState));
-   EmuBenchHeap = (EmuBenchState *)malloc(sizeof(EmuBenchState));
    uint8_t Status = FTSt_Done;
-   if (!Roms || !BasicEmuHeap || !EmuBenchHeap) Out.Status = FTBench_NoMemory;
+   if (!Roms) Out.Status = FTBench_NoMemory;
    else if (!FTTransfer(DMA_READ, 0xa000, Roms, 0x2000) || !FTTransfer(DMA_READ, 0xe000, Roms + 0x2000, 0x2000))
       Status = FTSt_DMAFailed;
    else
    {
       Out.BasicSum = FTBenchSum(Roms, 0x2000);
       Out.KernalSum = FTBenchSum(Roms + 0x2000, 0x2000);
-      BasicEmuInit(NULL, Roms, Roms + 0x2000, NULL, Hooks ? (1u << BasicEmuHook_Count) - 1 : 0);
-      free(Roms);
-      Roms = NULL;
-
-      EmuBenchOptions Opt = { 1, 0, 0, 0, false, 1e12, FTBenchMaxNs };
-      EmuBenchResult R;
-      EmuBenchRun(SinePlotPrg, sizeof SinePlotPrg, &Opt, &R);
-      Out.Status = R.Status == EmuBench_Done ? FTBench_Done : R.Status == EmuBench_TimeLimit ? FTBench_TimeLimit : FTBench_Stopped;
-      Out.StopPc = R.StopPc;
-      uint64_t Ns = R.RunNs ? R.RunNs : 1;
-      uint64_t Ms = Ns / 1000000;
-      Out.ElapsedmS = Ms > 0xffff ? 0xffff : Ms;
-      uint64_t Speed = R.CpuCycles * 100000 / Ns, Mips = R.Instructions * 100000 / Ns;
-      Out.Speed = Speed / 100;
-      Out.SpeedHundredths = Speed % 100;
-      Out.Mips = Mips / 100;
-      Out.MipsHundredths = Mips % 100;
-      Out.HookCalls = R.HookCalls > 0xffff ? 0xffff : R.HookCalls;
-      Out.Bitmap = R.Bitmap;
+      FTBenchIrq(&Out);
+      bool Hooks = Run & 1 || Run == 4;
+      FTLiveFailed = 0;
+      if (Run == 4) FTBenchItcm::FTBenchRun(Roms, Hooks, FTLiveWrite, &Out);
+      else if (Run >= 2) FTBenchItcm::FTBenchRun(Roms, Hooks, NULL, &Out);
+      else FTBenchFlash::FTBenchRun(Roms, Hooks, NULL, &Out);
+      Out.LiveFailed = FTLiveFailed;
    }
    free(Roms);
-   free(BasicEmuHeap);
-   free(EmuBenchHeap);
-   BasicEmuHeap = NULL;
-   EmuBenchHeap = NULL;
-   if (Status == FTSt_Done && !FTTransfer(DMA_WRITE, FTBenchResults + 32 * Hooks, (uint8_t *)&Out, sizeof Out))
+   if (Status == FTSt_Done && !FTTransfer(DMA_WRITE, FTBenchResults + 32 * Run, (uint8_t *)&Out, sizeof Out))
       Status = FTSt_DMAFailed;
    return Status;
 }
@@ -416,7 +481,8 @@ static FLASHMEM uint8_t FTEmuBench(bool Hooks)
 static FLASHMEM uint8_t FTRunRoutine(uint32_t *ComputeCyc)
 {
    uint8_t Routine = FTRegs[FTReg_Routine - FTReg_First];
-   if (Routine == FTBenchRoutine || Routine == FTBenchRoutine + 1) return FTEmuBench(Routine == FTBenchRoutine + 1);
+   if (Routine >= FTBenchRoutine && Routine < FTBenchRoutine + 4) return FTEmuBench(Routine - FTBenchRoutine);
+   if (Routine == FTBenchLive) return FTEmuBench(4);
    if (Routine >= sizeof FTRoutines / sizeof FTRoutines[0]) return FTSt_BadCommand;
 
    CbmCpu Cpu;

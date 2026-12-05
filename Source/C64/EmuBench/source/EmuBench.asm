@@ -3,13 +3,15 @@
 ; Launch it with the Special IO set to Debug: IOH_Debug answers $DEF0-$DEFF (see its "emulator
 ; benchmark"). Each run holds this C64 while the TR+ reads its BASIC and KERNAL ROMs by DMA,
 ; boots them on the Teensy, runs SinePlot.bas there to the end, and writes what it took to
-; $C000, 32 bytes a run: first with the ROM's float routines emulated, then with every one
-; answered by BasicAccel/CbmFloat.h. Nothing of the run reaches this C64's screen; the bitmap's
-; checksum is compared with what tools/basic-accel/emu_model.c draws on the same ROMs.
+; $C000, 32 bytes a run. Four runs: the emulator's code in flash, then in ITCM, each with the
+; ROM's float routines emulated and then answered by BasicAccel/CbmFloat.h. Nothing of the run
+; reaches this C64's screen; the bitmap's checksum is compared with what
+; tools/basic-accel/emu_model.c draws on the same ROMs.
 
    !cpu 6510
 
 CHROUT   = $ffd2
+PLOT     = $fff0
 LINPRT   = $bdcd       ; prints A (high) / X (low) as an unsigned decimal
 
 FTCommand = $def0      ; W: command, R: status
@@ -18,11 +20,13 @@ FTIdent   = $deff
 CmdRoutine = 3
 StBusy     = 1
 StDone     = 2
-BenchFirst = 6         ; FTRoutine: 6 without the hooks, 7 with them
+BenchFirst = 6         ; FTRoutine: 6 to 9, in the order of the table's columns
+Runs       = 4
 
 Results  = $c000
 ; each run's 32 bytes, as IOH_Debug's struct FTBench lays them out
 RStatus  = 0
+RIrqH    = 1
 RMs      = 2
 RSpeed   = 4
 RSpeedH  = 6
@@ -33,6 +37,10 @@ RBitmap  = 12
 RBasic   = 16
 RKernal  = 18
 RStopPc  = 20
+RHookNs  = 22
+RIrq     = 24
+RIrqNs   = 26
+RHookMs  = 28
 ; RStatus, as IOH_Debug's FTBenchStatuses numbers them; 2 is a JAM or undocumented opcode
 BenchTimeLimit = 1
 BenchNoMemory  = 3
@@ -42,6 +50,7 @@ BenchNoMemory  = 3
 Expected = $f4b7cd00
 
 Ptr      = $fb
+Ptr2     = $fd
 
    * = $0801
    !word BasicEnd
@@ -66,7 +75,7 @@ SysAddress
    ldy #>MsgRunning
    jsr PrintMsg
 
-   ldx #63
+   ldx #32*Runs-1
    lda #$ff               ; a status no run writes
 -  sta Results,x
    dex
@@ -88,7 +97,7 @@ SysAddress
    ldx Run
    sta TRStatus,x
    inx
-   cpx #2
+   cpx #Runs
    bne -
 
    lda #<MsgTitle
@@ -109,18 +118,41 @@ SysAddress
    lda Results+RKernal
    jsr PrintHex
 
+   lda #<MsgHeader
+   ldy #>MsgHeader
+   jsr PrintMsg
    ldx #0
--  stx Run
-   jsr Report
-   ldx Run
+--  stx Row
+   lda RowLabelLo,x
+   ldy RowLabelHi,x
+   jsr PrintMsg
+   lda #0
+   sta Run
+-  jsr RunOk
+   bcc +
+   jsr ToColumn
+   jsr PrintCell
++  inc Run
+   lda Run
+   cmp #Runs
+   bne -
+   ldx Row
    inx
-   cpx #2
+   cpx #Rows
+   bne --
+
+   lda #0
+   sta Run
+-  jsr Note
+   inc Run
+   lda Run
+   cmp #Runs
    bne -
    lda #$0d
    jmp CHROUT
 
-; one run's report; Run is 0 or 1
-Report
+; Ptr to run Run's results; carry set if it ran to the end
+RunOk
    lda Run
    asl
    asl
@@ -132,15 +164,84 @@ Report
    sta Ptr
    lda #>Results
    sta Ptr+1
-   lda Run
+   ldx Run
+   lda TRStatus,x
+   cmp #StDone
    bne +
-   lda #<MsgPlain
-   ldy #>MsgPlain
-   bne ++
-+  lda #<MsgHooked
-   ldy #>MsgHooked
-++ jsr PrintMsg
+   ldy #RStatus
+   lda (Ptr),y
+   bne +
+   sec
+   rts
++  clc
+   rts
 
+; the cursor to run Run's column on this row
+ToColumn
+   sec
+   jsr PLOT               ; X: the row
+   ldy Run
+   lda Columns,y
+   tay
+   clc
+   jmp PLOT
+
+PrintCell
+   ldx Row
+   lda RowField,x
+   cmp #RBitmap
+   beq ++
+   tax
+   jsr PrintValue
+   ldx Row
+   lda RowHundredths,x
+   bmi +
+   tax
+   jmp PrintHundredths
++  rts
+++ jsr BitmapOk
+   bne +
+   lda #<MsgOk
+   ldy #>MsgOk
+   jmp PrintMsg
++  lda #<MsgBad
+   ldy #>MsgBad
+   jmp PrintMsg
+
+; Z set if this run's bitmap is the expected one
+BitmapOk
+   ldx #3
+   ldy #RBitmap+3
+-  lda (Ptr),y
+   cmp ExpectedBytes,x
+   bne +
+   dey
+   dex
+   bpl -
+   lda #0
++  rts
+
+; under the table: why run Run did not finish, or what its bitmap was if not the expected one
+Note
+   jsr RunOk
+   bcc NoteFailed
+   jsr BitmapOk
+   bne +
+   rts
++  jsr NoteHead
+   lda #<MsgDiffers
+   ldy #>MsgDiffers
+   jsr PrintMsg
+   ldy #RBitmap+3
+-  lda (Ptr),y
+   jsr PrintHex
+   dey
+   cpy #RBitmap-1
+   bne -
+   rts
+
+NoteFailed
+   jsr NoteHead
    ldx Run
    lda TRStatus,x
    cmp #StDone
@@ -155,7 +256,6 @@ Report
    jmp LINPRT
 +  ldy #RStatus
    lda (Ptr),y
-   beq ReportDone
    cmp #BenchNoMemory
    bne +
    lda #<MsgNoMemory
@@ -176,58 +276,16 @@ Report
    lda (Ptr),y
    jmp PrintHex
 
-ReportDone
-   lda #<MsgTime
-   ldy #>MsgTime
-   ldx #RMs
-   jsr PrintWord
-   lda #<MsgSpeed
-   ldy #>MsgSpeed
-   ldx #RSpeed
-   jsr PrintWord
-   ldx #RSpeedH
-   jsr PrintHundredths
-   lda #<MsgMips
-   ldy #>MsgMips
-   ldx #RMips
-   jsr PrintWord
-   ldx #RMipsH
-   jsr PrintHundredths
-   lda #<MsgHooks
-   ldy #>MsgHooks
-   ldx #RHooks
-   jsr PrintWord
-
-   lda #<MsgBitmap
-   ldy #>MsgBitmap
-   jsr PrintMsg
-   ldx #3
-   ldy #RBitmap+3
--  lda (Ptr),y
-   cmp ExpectedBytes,x
-   bne +
-   dey
-   dex
-   bpl -
-   lda #<MsgSame
-   ldy #>MsgSame
+NoteHead
+   ldx Run
+   lda RunNameLo,x
+   ldy RunNameHi,x
    jmp PrintMsg
-+  lda #<MsgDiffers
-   ldy #>MsgDiffers
-   jsr PrintMsg
-   ldy #RBitmap+3
--  lda (Ptr),y
-   jsr PrintHex
-   dey
-   cpy #RBitmap-1
-   bne -
-   rts
 
-; A/Y: label; X: offset of a 16-bit value in this run's results
-PrintWord
-   stx Field
-   jsr PrintMsg
-   ldy Field
+; X: offset of a 16-bit value in this run's results
+PrintValue
+   txa
+   tay
    iny
    lda (Ptr),y
    pha
@@ -237,7 +295,7 @@ PrintWord
    pla
    jmp LINPRT
 
-; X: offset of a byte of hundredths (0-99), printed as .NN; not LINPRT, which leads with a space
+; X: offset of a byte of hundredths (0-99), printed as .NN
 PrintHundredths
    txa
    tay
@@ -283,33 +341,53 @@ PrintMsg
    bne -
 +  rts
 
-Ptr2 = $fd
-
 ExpectedBytes !byte <Expected, >Expected, <(Expected >> 16), >(Expected >> 16)
+
+Columns  !byte 13, 20, 27, 34
+
+; the table's rows: label, field, and its hundredths ($ff for none); RBitmap is checked, not printed
+Rows = 9
+RowLabelLo    !byte <LMs, <LSpeed, <LMips, <LHooks, <LHookNs, <LHookMs, <LIrq, <LIrqNs, <LBitmap
+RowLabelHi    !byte >LMs, >LSpeed, >LMips, >LHooks, >LHookNs, >LHookMs, >LIrq, >LIrqNs, >LBitmap
+RowField      !byte RMs, RSpeed, RMips, RHooks, RHookNs, RHookMs, RIrq, RIrqNs, RBitmap
+RowHundredths !byte $ff, RSpeedH, RMipsH, $ff, $ff, $ff, RIrqH, $ff, $ff
+
+LMs      !pet $0d, "run, ms", 0
+LSpeed   !pet $0d, "x 1mhz 6502", 0
+LMips    !pet $0d, "mips", 0
+LHooks   !pet $0d, "hook calls", 0
+LHookNs  !pet $0d, "ns a hook", 0
+LHookMs  !pet $0d, "in hooks, ms", 0
+LIrq     !pet $0d, "irq, %", 0
+LIrqNs   !pet $0d, "ns an irq", 0
+LBitmap  !pet $0d, "bitmap", 0
+
+RunNameLo !byte <NFlash6502, <NFlashC, <NItcm6502, <NItcmC
+RunNameHi !byte >NFlash6502, >NFlashC, >NItcm6502, >NItcmC
+NFlash6502 !pet $0d, "flash, 6502:", 0
+NFlashC    !pet $0d, "flash, c:", 0
+NItcm6502  !pet $0d, "itcm, 6502:", 0
+NItcmC     !pet $0d, "itcm, c:", 0
 
 MsgNoTR    !pet $0d, "no emulator benchmark at $def0.", $0d
            !pet "launch this with the special io set to", $0d
            !pet "debug, on a teensyrom+.", $0d, 0
-MsgRunning !pet $0d, "emulator benchmark: two runs of the", $0d
+MsgRunning !pet $0d, "emulator benchmark: four runs of the", $0d
            !pet "sine plot on the teensy, up to a minute", $0d
            !pet "each...", $0d, 0
 MsgTitle   !pet $93, "emulator benchmark, sineplot.bas", $0d, 0
 MsgRoms    !pet "roms read: basic $", 0
 MsgKernal  !pet " kernal $", 0
-MsgPlain   !pet $0d, $0d, "float routines emulated:", 0
-MsgHooked  !pet $0d, $0d, "float routines answered in c:", 0
-MsgTRStatus !pet $0d, " tr status ", 0
-MsgStopped !pet $0d, " stopped at $", 0
-MsgTimeLimit !pet $0d, " time limit at $", 0
-MsgNoMemory !pet $0d, " no memory for the emulator", 0
-MsgTime    !pet $0d, " run to done, ms ", 0
-MsgSpeed   !pet $0d, " x a 1 mhz 6502  ", 0
-MsgMips    !pet $0d, " mips            ", 0
-MsgHooks   !pet $0d, " hook calls      ", 0
-MsgBitmap  !pet $0d, " bitmap          ", 0
-MsgSame    !pet "as expected", 0
-MsgDiffers !pet "differs: $", 0
+MsgHeader  !pet $0d, $0d, "code in      flash  flash  itcm   itcm"
+           !pet $0d, "floats in    6502   c      6502   c", 0
+MsgTRStatus !pet " tr status ", 0
+MsgStopped !pet " stopped at $", 0
+MsgTimeLimit !pet " time limit at $", 0
+MsgNoMemory !pet " no memory for the emulator", 0
+MsgOk      !pet "ok", 0
+MsgBad     !pet "bad", 0
+MsgDiffers !pet " bitmap $", 0
 
 Run      !byte 0
-Field    !byte 0
-TRStatus !byte 0, 0
+Row      !byte 0
+TRStatus !byte 0, 0, 0, 0
