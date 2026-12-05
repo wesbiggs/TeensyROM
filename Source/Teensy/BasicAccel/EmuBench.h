@@ -22,6 +22,9 @@
 // The includer defines, besides what BasicEmu.h asks for:
 //
 //   CPU6502_INLINE uint64_t EmuBenchNowNs(void);   // a clock for the time limit and RunNs
+//
+// With EMU_BENCH_OWN_BUS defined, the includer also defines BasicEmuBusRead and BasicEmuBusWrite,
+// and passes to EmuBenchRead and EmuBenchWrite what the model should answer.
 #ifndef EMU_BENCH_H
 #define EMU_BENCH_H
 
@@ -205,8 +208,10 @@ static EMU_BENCH_FN void EmuBenchWrite(uint16_t Addr, uint8_t Value)
    EmuBenchC64.Io[R] = Value;
 }
 
+#ifndef EMU_BENCH_OWN_BUS
 CPU6502_INLINE uint8_t BasicEmuBusRead(uint16_t Addr) { return EmuBenchRead(Addr); }
 CPU6502_INLINE void BasicEmuBusWrite(uint16_t Addr, uint8_t Value) { EmuBenchWrite(Addr, Value); }
+#endif
 
 CPU6502_INLINE uint32_t EmuBenchHookCalls(const uint32_t *Calls)
 {
@@ -230,7 +235,7 @@ CPU6502_INLINE uint32_t EmuBenchTi(void)
 
 // Runs Prg (a .prg, load address first) on the ROMs BasicEmuInit was given. The counts in
 // EmuBenchC64 and in R start at RUN.
-static EMU_BENCH_FN EmuBenchStatus EmuBenchRun(const uint8_t *Prg, uint32_t PrgLen, const EmuBenchOptions *Opt,
+static EMU_BENCH_FN __attribute__((unused)) EmuBenchStatus EmuBenchRun(const uint8_t *Prg, uint32_t PrgLen, const EmuBenchOptions *Opt,
                                                EmuBenchResult *R)
 {
    memset(&EmuBenchC64, 0, sizeof EmuBenchC64);
