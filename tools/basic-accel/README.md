@@ -355,6 +355,30 @@ screen bytes flushed to the VIC. The hooks remove 65% of the 6502's cycles (7.3 
 instructions from RUN, against 20.4 million). So what decides the result is the emulator's own
 speed, which the model only assumes.
 
+### The Rugg/Feldman benchmarks
+
+`benchmarks/rugg-feldman-1.bas` to `-8.bas` are the eight BASIC benchmarks Tom Rugg and Phil
+Feldman published in Kilobaud in 1977. Each adds to the one before: an empty FOR loop, then an IF
+loop, arithmetic, constants, a GOSUB, an inner FOR loop, an array store, and last `^`, LOG and
+SIN. The listings here were written from the published ones without a copy at hand, and are not
+yet checked against the article. Each keeps the original lines from 100 on, and adds what the
+model reads: line 90 zeroes TI through `TI$` (which creates no variable, so K stays the first
+variable BASIC looks up), and the last line stores TI at 830-831 and 1 at 828 in place of `END`.
+`benchmarks.test.mjs` runs each natively and at 20× with the hooks.
+
+| | Native, TI jiffies | 20×, no hooks | 20×, hooks |
+|---|---|---|---|
+| BM1 | 81 | 4 | 3 |
+| BM2 | 569 | 27 | 14 |
+| BM3 | 1075 | 51 | 28 |
+| BM4 | 1187 | 56 | 24 |
+| BM5 | 1281 | 60 | 28 |
+| BM6 | 1909 | 90 | 50 |
+| BM7 | 3015 | 142 | 95 |
+| BM8 | 6946 | 326 | 52 |
+
+A jiffy is 1/60 s, on PAL too. BM8 is nearly all float work, which is what the hooks answer.
+
 ### What it does not do yet
 
 - **Measure its speed on the Teensy.** That depends on `isrPHI2`, which still runs every cycle
