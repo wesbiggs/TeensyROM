@@ -1,15 +1,18 @@
 // SPDX-License-Identifier: MIT
-// emu_tdrive: BasicEmu.h booting the TDrive KERNAL, with TDrive's drive answering the mailbox from
-// C. It is the model of the boot-to-emulation mode: the KERNAL's mailbox accesses never cross the
-// bus, and a command is answered before the KERNAL reads STAT, so a LOAD never hands the bus to
-// the 6510. The rest of the C64 is EmuBench.h's model.
+// emu_tdrive: the boot-to-emulation mode (BasicAccel/TDriveEmu.h, which IOH_TDriveEmu.c runs on the
+// TR+) on the host: BasicEmu.h boots the TDrive KERNAL, and TDrive's drive answers the mailbox from
+// C. The rest of the C64 is EmuBench.h's model, at --speed native cycles per C64 cycle from reset;
+// the KERNAL's PAL test answers PAL, as the firmware's does on a PAL machine (--no-pal-fix: the
+// ROM's own test).
 //
-//   emu_tdrive BASIC KERNAL CHARGEN PROGRAM.prg [--speed N] [--dma] [--line TEXT]...
+//   emu_tdrive BASIC KERNAL CHARGEN PROGRAM.prg [--speed N] [--dma] [--no-pal-fix] [--put] [--line TEXT]...
 //
 // PROGRAM.prg goes on a D64 held in memory as SINE, on device 8. At each READY. the next --line
 // is typed (a CR is added; ten keys at most, the size of the keyboard buffer); the default lines
 // are LOAD"SINE",8 and RUN. The run ends when the program writes 1 to $033C, as SinePlot.bas does.
-// --dma gives the drive a DMA host, which here writes the emulator's RAM directly.
+// --dma gives the drive a DMA host, which here writes the emulator's RAM directly. --put puts the
+// program in memory at the first READY. instead (as the firmware hands over the one the TR menu
+// launched), before the first line is typed.
 //
 // Prints the run as JSON: how it ended ("done"; "ready", every line typed and BASIC waiting for
 // another; "menu", the KERNAL asked for the TR menu; "stopped" on a JAM or undocumented opcode;
@@ -28,47 +31,27 @@
 #define PROGMEM
 #include "../../Source/Teensy/MinimalBoot/Common/tdrive/td_kpatch.h"
 
-#define MBOX 0xde10  // TD_MboxBase in IOH_TDrive.c
-#define WINDOW (0xdf00 + VIO_WIN_OFS)
-#define MAIN 0xa480  // BASIC's main loop, where it asks for a line
+#include "../../Source/Teensy/BasicAccel/TDriveEmu.h"
 
 static vio_t V;
 static vio_hot_t H;
-static bool Booted;
-static uint64_t Commands, CommandsBy[32];
-
-// The patched KERNAL's cold start sends VIO_MENU (back to the TR menu) once it reads both ID
-// registers, so ID1 reads as the floating bus until BASIC is up: then a SYS 64738 leaves, as
-// under the TDrive handler. ID0 alone is the KERNAL's test that the drive is there.
-static uint8_t MailboxRead(uint8_t Off)
-{
-   if (Off == VIO_ID1 && !Booted) return 0xde;
-   return vio_io1_read(&H, Off);
-}
-
-static void MailboxWrite(uint8_t Off, uint8_t Value)
-{
-   vio_io1_write(&H, Off, Value);
-   if (Off != VIO_CMD) return;
-   Commands++;
-   CommandsBy[Value & 31]++;
-   vio_poll(&V);
-}
+static uint64_t CommandsBy[32], DmaBytes;
 
 CPU6502_INLINE uint8_t BasicEmuBusRead(uint16_t Addr)
 {
-   if (Addr >= MBOX && Addr < MBOX + VIO_NREGS) return MailboxRead((uint8_t)(Addr - MBOX));
-   if (Addr >= WINDOW) return vio_io2_read(&H, (uint8_t)(Addr - WINDOW));
-   if (Addr >= 0xde00) return 0xde;  // nothing else answers IO1 or IO2
-   return EmuBenchRead(Addr);
+   uint8_t Value;
+   return TDriveEmuRead(Addr, &Value) ? Value : EmuBenchRead(Addr);
 }
 
 CPU6502_INLINE void BasicEmuBusWrite(uint16_t Addr, uint8_t Value)
 {
-   if (Addr >= MBOX && Addr < MBOX + VIO_NREGS) MailboxWrite((uint8_t)(Addr - MBOX), Value);
-   else if (Addr >= WINDOW) vio_io2_write(&H, (uint8_t)(Addr - WINDOW), Value);
-   else if (Addr < 0xde00) EmuBenchWrite(Addr, Value);
+   int Ours = TDriveEmuWrite(Addr, Value);
+   if (Ours == 2) CommandsBy[Value & 31]++;
+   else if (!Ours) EmuBenchWrite(Addr, Value);
 }
+
+CPU6502_INLINE bool Cpu6502IrqLine(void) { return EmuBenchIrqLine(); }
+CPU6502_INLINE bool Cpu6502TakeNmi(void) { return false; }
 
 static inline uint64_t EmuBenchNowNs(void)
 {
@@ -77,24 +60,10 @@ static inline uint64_t EmuBenchNowNs(void)
    return (uint64_t)T.tv_sec * 1000000000u + (uint64_t)T.tv_nsec;
 }
 
-// The drive's DMA host: on the board the C64's RAM is the emulator's copy too
-static uint64_t DmaBytes;
 static int DmaWrite(void *Ctx, uint16_t Addr, const uint8_t *Buf, uint16_t Len)
 {
-   (void)Ctx;
-   for (uint32_t i = 0; i < Len; i++)
-   {
-      BasicEmu.Ram[(uint16_t)(Addr + i)] = Buf[i];
-      BasicEmuMarkDirty((uint16_t)(Addr + i));
-   }
    DmaBytes += Len;
-   return 1;
-}
-static int DmaRead(void *Ctx, uint16_t Addr, uint8_t *Buf, uint16_t Len)
-{
-   (void)Ctx;
-   for (uint32_t i = 0; i < Len; i++) Buf[i] = BasicEmu.Ram[(uint16_t)(Addr + i)];
-   return 1;
+   return TDriveEmuDmaWrite(Ctx, Addr, Buf, Len);
 }
 
 // TD_KernalPatchApply (IOH_TDrive.c)
@@ -174,17 +143,19 @@ static void PrintScreen(void)
 int main(int argc, char **argv)
 {
    double Speed = 20;
-   bool Dma = false;
+   bool Dma = false, PalFix = true, Put = false;
    const char *Lines[16];
    int NLines = 0;
    if (argc < 5)
    {
-      fprintf(stderr, "usage: emu_tdrive BASIC KERNAL CHARGEN PROGRAM.prg [--speed N] [--dma] [--line TEXT]...\n");
+      fprintf(stderr, "usage: emu_tdrive BASIC KERNAL CHARGEN PROGRAM.prg [--speed N] [--dma] [--no-pal-fix] [--put] [--line TEXT]...\n");
       return 2;
    }
    for (int i = 5; i < argc; i++)
    {
       if (!strcmp(argv[i], "--dma")) Dma = true;
+      else if (!strcmp(argv[i], "--no-pal-fix")) PalFix = false;
+      else if (!strcmp(argv[i], "--put")) Put = true;
       else if (i + 1 < argc && !strcmp(argv[i], "--speed")) Speed = atof(argv[++i]);
       else if (i + 1 < argc && !strcmp(argv[i], "--line"))
       {
@@ -216,18 +187,21 @@ int main(int argc, char **argv)
       return 2;
    }
    MountWith(Prg, PrgLen);
+   TDriveEmu.V = &V;
    static uint8_t DmaBuf[2048];
-   if (Dma) vio_set_dma(&V, DmaWrite, DmaRead, NULL, DmaBuf, sizeof DmaBuf);
+   if (Dma) vio_set_dma(&V, DmaWrite, TDriveEmuDmaRead, NULL, DmaBuf, sizeof DmaBuf);
    BasicEmuInit(NULL, Basic, Kernal, Chargen, (1u << BasicEmuHook_Count) - 1);
+   if (PalFix && !TDriveEmuSetPal(BasicEmu.Kernal, true))
+   {
+      fprintf(stderr, "the KERNAL's PAL test is not where it was expected\n");
+      return 2;
+   }
    memset(&EmuBenchC64, 0, sizeof EmuBenchC64);
    EmuBenchC64.ReadCost = 3;
    EmuBenchC64.WriteCost = 1;
 
-   uint8_t MainByte = BasicEmu.Basic[MAIN - 0xa000];
-   BasicEmu.Basic[MAIN - 0xa000] = 0x02;
    Cpu6502 Cpu;
-   memset(&Cpu, 0, sizeof Cpu);
-   Cpu6502Reset(&Cpu);
+   TDriveEmuReset(&Cpu);
    double NextFrame = EMU_BENCH_PAL_FRAME, BootedAt = 0;
    int Typed = 0;
    const char *Why = NULL;
@@ -236,31 +210,29 @@ int main(int argc, char **argv)
    {
       uint64_t Cycles = Cpu.Cycles;
       Cpu6502Stop Stop = BasicEmuRun(&Cpu, Cpu.Cycles + 64);
-      // boot at the C64's speed: faster, the KERNAL's PAL check finds NTSC (EmuBench.h)
-      EmuBenchAdvance((double)(uint32_t)(Cpu.Cycles - Cycles) / (Booted ? Speed : 1));
-      if (Stop == Cpu6502_Jam && Cpu.PC == MAIN)
+      EmuBenchAdvance((double)(uint32_t)(Cpu.Cycles - Cycles) / Speed);
+      if (Stop == Cpu6502_Jam && Cpu.PC == TDRIVE_EMU_MAIN)
       {
-         if (!Booted)
+         if (!TDriveEmu.Booted) BootedAt = EmuBenchC64.Time;
+         if (TDriveEmuWaiting())
          {
-            Booted = true;
-            BootedAt = EmuBenchC64.Time;
-         }
-         // a line typed and not yet taken: an IRQ came between the trap and the instruction
-         if (BasicEmu.Ram[0xc6] == 0)
-         {
+            if (Put)
+            {
+               Put = false;
+               if (!TDriveEmuPutProgram(Prg + 2, (uint16_t)(PrgLen - 2)))
+               {
+                  fprintf(stderr, "the program does not fit below $A000\n");
+                  return 2;
+               }
+            }
             if (Typed == NLines)
             {
                Why = "ready";
                break;
             }
-            size_t Len = strlen(Lines[Typed]);
-            memcpy(&BasicEmu.Ram[0x277], Lines[Typed++], Len);
-            BasicEmu.Ram[0x277 + Len] = '\r';
-            BasicEmu.Ram[0xc6] = (uint8_t)(Len + 1);
+            TDriveEmuType(Lines[Typed++]);
          }
-         BasicEmu.Basic[MAIN - 0xa000] = MainByte;
-         BasicEmuRun(&Cpu, Cpu.Cycles + 1);
-         BasicEmu.Basic[MAIN - 0xa000] = 0x02;
+         TDriveEmuStepMain(&Cpu);
          continue;
       }
       if (Stop != Cpu6502_Budget) Why = "stopped";
@@ -279,7 +251,7 @@ int main(int argc, char **argv)
    PrintScreen();
    printf(",\"speed\":%g,\"dma\":%s,\"bootCycles\":%.0f,\"runCycles\":%.0f,\"jiffies\":%u,", Speed, Dma ? "true" : "false",
           BootedAt, EmuBenchC64.Time - BootedAt, BasicEmu.Ram[830] | BasicEmu.Ram[831] << 8);
-   printf("\"commands\":%llu,\"commandsBy\":{", (unsigned long long)Commands);
+   printf("\"pal\":%u,\"commands\":%llu,\"commandsBy\":{", BasicEmu.Ram[0x2a6], (unsigned long long)TDriveEmu.Commands);
    for (int i = 0, n = 0; i < 32; i++)
       if (CommandsBy[i]) printf("%s\"%d\":%llu", n++ ? "," : "", i, (unsigned long long)CommandsBy[i]);
    printf("},\"dmaBytes\":%llu,\"busReads\":%llu,\"busWrites\":%llu,", (unsigned long long)DmaBytes,
