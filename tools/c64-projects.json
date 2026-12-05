@@ -189,6 +189,33 @@
         { "assembler": "acme", "source": "vmhello.a", "output": "vmhello.bin", "format": "plain" }
       ],
       "headers": []
+    },
+    {
+      "name": "FMultBench",
+      "description": "Times a long series of BASIC ROM float multiplies, for tools/basic-accel/vice-float.mjs. Not embedded in the firmware, so it has no header.",
+      "dir": "Source/C64/FMultBench",
+      "steps": [
+        { "assembler": "acme", "source": "source/FMultBench.asm", "output": "FMultBench.prg", "format": "cbm", "labels": "FMultBench.labels" }
+      ],
+      "headers": []
+    },
+    {
+      "name": "EmuBench",
+      "description": "Times, on hardware, the TR+ running BASIC on the Teensy in BasicAccel/BasicEmu.h, through IOH_Debug's emulator benchmark. Run with the Special IO set to Debug. Not embedded in the firmware, so it has no header.",
+      "dir": "Source/C64/EmuBench",
+      "steps": [
+        { "assembler": "acme", "source": "source/EmuBench.asm", "output": "EmuBench.prg", "format": "cbm", "labels": "EmuBench.labels" }
+      ],
+      "headers": []
+    },
+    {
+      "name": "FloatHandoff",
+      "description": "Times, on hardware, the TR+ answering BASIC float routines through IOH_Debug's float hand-off test, and checks its results against the ROM. Run with the Special IO set to Debug. Not embedded in the firmware, so it has no header.",
+      "dir": "Source/C64/FloatHandoff",
+      "steps": [
+        { "assembler": "acme", "source": "source/FloatHandoff.asm", "output": "FloatHandoff.prg", "format": "cbm", "labels": "FloatHandoff.labels" }
+      ],
+      "headers": []
     }
   ]
 }

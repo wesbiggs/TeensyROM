@@ -21,7 +21,8 @@
 
 void IO1Hndlr_Debug(uint8_t Address, bool R_Wn);  
 void PollingHndlr_Debug();                           
-void InitHndlr_Debug();                           
+void InitHndlr_Debug();
+static void FTReset();
 
 stcIOHandlers IOHndlr_Debug =
 {
@@ -216,23 +217,265 @@ DEBUG_MEMLOC void InitHndlr_Debug()
    usbDevMIDI.setHandleSongSelect          (DbgOnSongSelect);          // F3
    usbDevMIDI.setHandleTuneRequest         (DbgOnTuneRequest);         // F6
    usbDevMIDI.setHandleRealTimeSystem      (DbgOnRealTimeSystem);      // F8-FF (except FD)
+
+   FTReset();
+}
+
+//The float hand-off test ______________________________________________________________________
+// For measuring, on hardware, what answering a BASIC float routine from the cartridge costs: the
+// C64 (Source/C64/FloatHandoff) writes a command to $DEF0, the TR holds it by DMA, and
+// PollingHndlr_Debug reads the zero page, runs the port in BasicAccel/CbmFloat.h, writes the
+// result back and lets the C64 go. The C64 times the hold and checks the result against the ROM.
+// Only this handler answers these addresses, and only while it is the active one.
+
+#define CBM_FLOAT_FN    FLASHMEM
+#define CBM_FLOAT_DATA  PROGMEM
+#include "../../../BasicAccel/CbmFloat.h"
+
+#define FTReg_First  0xf0
+enum FTRegs
+{
+   FTReg_Command = 0xf0, // W: command, R: status
+   FTReg_Routine = 0xf1, // W/R: the routine FTCmd_Routine runs, FTRoutines index
+   FTReg_A       = 0xf2, // R: the result's A, X, Y, P and Set (lo, hi)
+   FTReg_LatencyLo = 0xf8, // R: nS from the command write to thread mode taking it up
+   FTReg_ComputeLo = 0xfa, // R: nS in the port
+   FTReg_WorkLo    = 0xfc, // R: nS from taking it up to letting the C64 go
+   //$fe is rRegIOHSwapPoll during a handler swap
+   FTReg_Ident   = 0xff, // R: FTIdent
+};
+#define FTIdent  'F'
+
+enum FTCommands
+{
+   FTCmd_PingPoll = 1, // no hold: thread mode sets the status, the C64 polls for it
+   FTCmd_PingHalt = 2, // hold the C64, take it up in thread mode, let it go
+   FTCmd_Routine  = 3, // hold, read the zero page, run the routine, write back, let go
+};
+
+enum FTStatuses
+{
+   FTSt_Idle, FTSt_Busy, FTSt_Done, FTSt_Native, FTSt_DMAFailed, FTSt_NoDMA, FTSt_BadCommand,
+};
+
+static CbmFloatResult (* const FTRoutines[])(CbmCpu *) PROGMEM = { CbmFAddT, CbmFSubT, CbmFMultT, CbmFDivT, CbmQint, CbmAyint };
+
+volatile uint8_t FTRegs[0x100 - FTReg_First];
+volatile uint8_t FTPending;
+volatile uint32_t FTCommandCyc;
+
+static FLASHMEM void FTReset()
+{
+   memset((void *)FTRegs, 0, sizeof FTRegs);
+   FTRegs[FTReg_Ident - FTReg_First] = FTIdent;
+   FTPending = 0;
+}
+
+static FLASHMEM void FTPut16(uint8_t Reg, uint32_t Cycles)
+{
+   uint32_t nS = (uint64_t)Cycles * 1000 / (F_CPU_ACTUAL / 1000000);
+   if (nS > 0xffff) nS = 0xffff;
+   FTRegs[Reg - FTReg_First] = nS;
+   FTRegs[Reg - FTReg_First + 1] = nS >> 8;
+}
+
+#ifdef Fab04_FullDMACapable
+// The zero page the routines read and write, in the spans DMA moves: $22-$2A and $56-$70
+static const uint8_t FTSpanFirst[2] PROGMEM = { 0x22, 0x56 };
+static const uint8_t FTSpanLen[2] PROGMEM = { 9, 27 };
+
+// The C64 is already held when this runs: DMA_S_StartImmediate asserted on the read cycle after
+// its write to $DEF0. PerformDMA would start over with the safe freeze, which waits for a write
+// then a read the held 6510 never makes, and so sits out DMA_TIMEOUT_CYCLES (5 mS) per span.
+static FLASHMEM bool FTTransfer(DMA_Trans_RnW RnW, uint16_t First, uint8_t *Buffer, uint32_t Len)
+{
+   SetUpDMA(RnW, First, Buffer, Len, DMA_ADDR_INCREMENT);
+   DMA_State = DMA_S_TransferReady;
+   return FinishDMA();
+}
+
+// The emulator benchmark: $DEF1 = 6 (no hooks) or 7 (every float hook), then command 3. With the
+// C64 held, it reads the C64's BASIC and KERNAL ROMs by DMA, boots them in BasicAccel/EmuBench.h,
+// runs SinePlot.bas there to the end, and writes what it took to $C000 + 32 x (routine - 6)
+// (FTBench below). It is the work tools/basic-accel/emu_model.c does with --speed 1 --read 0
+// --write 0 --hook 0, so the two compare directly. The C64 stays held for the whole run, a few
+// seconds, and loop() with it: USB, TCP and the rest wait. The ~96 KB of state is on the heap
+// (RAM2) for the run only.
+#define BASIC_EMU_ON_HEAP
+#define CPU6502_FN       FLASHMEM
+#define BASIC_EMU_FN     FLASHMEM
+#define BASIC_EMU_CONST  PROGMEM
+#define EMU_BENCH_FN     FLASHMEM
+#include "../../../BasicAccel/EmuBench.h"
+#include "../../../BasicAccel/SinePlotPrg.h"
+
+#define FTBenchRoutine  6        // and 7, with the hooks
+#define FTBenchResults  0xc000
+#define FTBenchMaxNs    60000000000ull
+
+enum FTBenchStatuses { FTBench_Done, FTBench_TimeLimit, FTBench_Stopped, FTBench_NoMemory };
+
+// What the C64 reads at FTBenchResults, 32 bytes a run
+struct FTBench
+{
+   uint8_t Status, Pad;
+   uint16_t ElapsedmS;
+   uint16_t Speed;           // emulated 6502 cycles per uS, whole part...
+   uint8_t SpeedHundredths;  // ...and hundredths: the speed against a 1 MHz 6502
+   uint8_t MipsHundredths;
+   uint16_t Mips;            // emulated instructions per uS
+   uint16_t HookCalls;       // to 65535
+   uint32_t Bitmap;          // EmuBenchChecksum of $2000-$3F3F
+   uint16_t BasicSum, KernalSum;  // the ROMs read from the C64, summed
+   uint16_t StopPc;
+   uint8_t Pad2[10];
+};
+static_assert(sizeof(struct FTBench) == 32, "the C64 reads 32 bytes a run");
+
+// The DWT counter widened to 64 bits, kept on the heap with the rest of the run; EmuBenchRun
+// asks for it every slice, well inside a wrap
+CPU6502_INLINE uint64_t EmuBenchNowNs(void)
+{
+   uint32_t Now = ARM_DWT_CYCCNT;
+   EmuBenchC64.ClockTicks += (uint32_t)(Now - EmuBenchC64.ClockLast);
+   EmuBenchC64.ClockLast = Now;
+   return EmuBenchC64.ClockTicks * 1000 / (F_CPU_ACTUAL / 1000000);
+}
+
+static FLASHMEM uint16_t FTBenchSum(const uint8_t *Data, uint32_t Len)
+{
+   uint16_t Sum = 0;
+   while (Len--) Sum += *Data++;
+   return Sum;
+}
+
+static FLASHMEM uint8_t FTEmuBench(bool Hooks)
+{
+   struct FTBench Out;
+   memset(&Out, 0, sizeof Out);
+   uint8_t *Roms = (uint8_t *)malloc(0x4000);
+   BasicEmuHeap = (BasicEmuState *)malloc(sizeof(BasicEmuState));
+   EmuBenchHeap = (EmuBenchState *)malloc(sizeof(EmuBenchState));
+   uint8_t Status = FTSt_Done;
+   if (!Roms || !BasicEmuHeap || !EmuBenchHeap) Out.Status = FTBench_NoMemory;
+   else if (!FTTransfer(DMA_READ, 0xa000, Roms, 0x2000) || !FTTransfer(DMA_READ, 0xe000, Roms + 0x2000, 0x2000))
+      Status = FTSt_DMAFailed;
+   else
+   {
+      Out.BasicSum = FTBenchSum(Roms, 0x2000);
+      Out.KernalSum = FTBenchSum(Roms + 0x2000, 0x2000);
+      BasicEmuInit(NULL, Roms, Roms + 0x2000, NULL, Hooks ? (1u << BasicEmuHook_Count) - 1 : 0);
+      free(Roms);
+      Roms = NULL;
+
+      EmuBenchOptions Opt = { 1, 0, 0, 0, false, 1e12, FTBenchMaxNs };
+      EmuBenchResult R;
+      EmuBenchRun(SinePlotPrg, sizeof SinePlotPrg, &Opt, &R);
+      Out.Status = R.Status == EmuBench_Done ? FTBench_Done : R.Status == EmuBench_TimeLimit ? FTBench_TimeLimit : FTBench_Stopped;
+      Out.StopPc = R.StopPc;
+      uint64_t Ns = R.RunNs ? R.RunNs : 1;
+      uint64_t Ms = Ns / 1000000;
+      Out.ElapsedmS = Ms > 0xffff ? 0xffff : Ms;
+      uint64_t Speed = R.CpuCycles * 100000 / Ns, Mips = R.Instructions * 100000 / Ns;
+      Out.Speed = Speed / 100;
+      Out.SpeedHundredths = Speed % 100;
+      Out.Mips = Mips / 100;
+      Out.MipsHundredths = Mips % 100;
+      Out.HookCalls = R.HookCalls > 0xffff ? 0xffff : R.HookCalls;
+      Out.Bitmap = R.Bitmap;
+   }
+   free(Roms);
+   free(BasicEmuHeap);
+   free(EmuBenchHeap);
+   BasicEmuHeap = NULL;
+   EmuBenchHeap = NULL;
+   if (Status == FTSt_Done && !FTTransfer(DMA_WRITE, FTBenchResults + 32 * Hooks, (uint8_t *)&Out, sizeof Out))
+      Status = FTSt_DMAFailed;
+   return Status;
+}
+
+static FLASHMEM uint8_t FTRunRoutine(uint32_t *ComputeCyc)
+{
+   uint8_t Routine = FTRegs[FTReg_Routine - FTReg_First];
+   if (Routine == FTBenchRoutine || Routine == FTBenchRoutine + 1) return FTEmuBench(Routine == FTBenchRoutine + 1);
+   if (Routine >= sizeof FTRoutines / sizeof FTRoutines[0]) return FTSt_BadCommand;
+
+   CbmCpu Cpu;
+   uint8_t Before[256];
+   memset(&Cpu, 0, sizeof Cpu);
+   for (int i = 0; i < 2; i++)
+      if (!FTTransfer(DMA_READ, FTSpanFirst[i], &Cpu.Zp[FTSpanFirst[i]], FTSpanLen[i])) return FTSt_DMAFailed;
+   memcpy(Before, Cpu.Zp, sizeof Before);
+
+   // The caller leaves A = $61 with N/Z from it, as at the ROM entries
+   Cpu.A = Cpu.Zp[0x61];
+   Cpu.P = (Cpu.A ? 0 : CBM_FLAG_Z) | (Cpu.A & CBM_FLAG_N);
+
+   uint32_t Start = ARM_DWT_CYCCNT;
+   CbmFloatResult Result = FTRoutines[Routine](&Cpu);
+   *ComputeCyc = ARM_DWT_CYCCNT - Start;
+   if (Result != CbmFloat_Done) return FTSt_Native;
+
+   for (int i = 0; i < 2; i++)
+      if (memcmp(&Cpu.Zp[FTSpanFirst[i]], &Before[FTSpanFirst[i]], FTSpanLen[i]) &&
+          !FTTransfer(DMA_WRITE, FTSpanFirst[i], &Cpu.Zp[FTSpanFirst[i]], FTSpanLen[i])) return FTSt_DMAFailed;
+
+   uint8_t *Out = (uint8_t *)&FTRegs[FTReg_A - FTReg_First];
+   Out[0] = Cpu.A; Out[1] = Cpu.X; Out[2] = Cpu.Y; Out[3] = Cpu.P;
+   Out[4] = Cpu.Set; Out[5] = Cpu.Set >> 8;
+   return FTSt_Done;
+}
+#endif
+
+static FLASHMEM void FTService()
+{
+   uint8_t Command = FTPending;
+   bool Held = Command == FTCmd_PingHalt || Command == FTCmd_Routine;
+#ifdef Fab04_FullDMACapable
+   if (Held && DMA_State != DMA_S_ActiveReady) return;  //not stopped yet: the next loop()
+#endif
+   uint32_t TakenUp = ARM_DWT_CYCCNT;
+   FTPending = 0;
+   uint32_t ComputeCyc = 0;
+   uint8_t Status = FTSt_Done;
+#ifdef Fab04_FullDMACapable
+   if (Command == FTCmd_Routine) Status = FTRunRoutine(&ComputeCyc);
+#else
+   if (Held) Status = FTSt_NoDMA;
+#endif
+   if (!Held && Command != FTCmd_PingPoll) Status = FTSt_BadCommand;
+   FTPut16(FTReg_LatencyLo, TakenUp - FTCommandCyc);
+   FTPut16(FTReg_ComputeLo, ComputeCyc);
+   FTPut16(FTReg_WorkLo, ARM_DWT_CYCCNT - TakenUp);
+   FTRegs[FTReg_Command - FTReg_First] = Status;
+#ifdef Fab04_FullDMACapable
+   if (Held) CloseDMA();
+#endif
 }
 
 void IO1Hndlr_Debug(uint8_t Address, bool R_Wn)
 {
    #ifndef DbgIOTraceLog
-      BigBuf[BigBufCount] = Address; //initialize w/ address 
+      BigBuf[BigBufCount] = Address; //initialize w/ address
    #endif
    if (R_Wn) //High (IO1 Read)
    {
-      //DataPortWriteWaitLog(0); //respond to all reads
-      //BigBuf[BigBufCount] |= (0<<8) | IOTLDataValid;
-      //Serial.printf("Rd $de%02x\n", Address);
+      if (Address >= FTReg_First) DataPortWriteWaitLog(FTRegs[Address - FTReg_First]);
    }
    else  // IO1 write
    {
-      BigBuf[BigBufCount] |= (DataPortWaitRead()<<8) | IOTLDataValid;
-      //Serial.printf("wr $de%02x:$%02x\n", Address, Data);
+      uint8_t Data = DataPortWaitRead();
+      BigBuf[BigBufCount] |= (Data<<8) | IOTLDataValid;
+      if (Address == FTReg_Command)
+      {
+         FTCommandCyc = ARM_DWT_CYCCNT;
+         FTRegs[FTReg_Command - FTReg_First] = FTSt_Busy;
+         FTPending = Data;
+#ifdef Fab04_FullDMACapable
+         if (Data == FTCmd_PingHalt || Data == FTCmd_Routine) DMA_State = DMA_S_StartImmediate;
+#endif
+      }
+      else if (Address == FTReg_Routine) FTRegs[FTReg_Routine - FTReg_First] = Data;
    }
    #ifndef DbgIOTraceLog
       if (R_Wn) BigBuf[BigBufCount] |= IOTLRead;
@@ -240,9 +483,10 @@ void IO1Hndlr_Debug(uint8_t Address, bool R_Wn)
    #endif
 }
 
-void PollingHndlr_Debug()
+FLASHMEM void PollingHndlr_Debug()
 {
    usbHostMIDI.read();
    usbDevMIDI.read();
+   if (FTPending) FTService();
 }
 
