@@ -52,6 +52,8 @@ CPU6502_INLINE void BasicEmuBusWrite(uint16_t Addr, uint8_t Value)
 
 CPU6502_INLINE bool Cpu6502IrqLine(void) { return EmuBenchIrqLine(); }
 CPU6502_INLINE bool Cpu6502TakeNmi(void) { return false; }
+CPU6502_INLINE bool BasicEmuBusFetch(uint8_t Page, uint8_t Out[256]) { return EmuBenchFetch(Page, Out); }
+CPU6502_INLINE bool Cpu6502Aborted(void) { return EmuBenchAborted(); }
 
 static inline uint64_t EmuBenchNowNs(void)
 {

@@ -20,7 +20,7 @@ import { tokenize } from './basic-tokenize.mjs';
 const HERE = import.meta.dirname;
 const MODEL_SOURCE = path.join(HERE, 'emu_model.c');
 export const SINE_PLOT = path.join(HERE, 'SinePlot.bas');
-export const ALL_HOOKS = (1 << 11) - 1;
+export const ALL_HOOKS = (1 << 15) - 1;
 
 export function findRoms() {
   const basic = findBasicRom();
@@ -45,6 +45,9 @@ export function prepare(roms, listing) {
   return (options = {}) => {
     const args = [...files, prg];
     if (options.native) args.push('--native');
+    if (options.live) args.push('--live');
+    if (options.resume) args.push('--resume');
+    if (options.stop) args.push('--stop');
     for (const key of ['speed', 'read', 'write', 'hook', 'hooks']) if (options[key] !== undefined) args.push(`--${key}`, String(options[key]));
     const ran = spawnSync(exe, args, { encoding: 'utf8' });
     if (ran.status !== 0) throw new Error(`emu_model ${args.slice(4).join(' ')}: ${ran.stderr}`);

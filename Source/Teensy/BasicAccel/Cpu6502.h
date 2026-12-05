@@ -40,6 +40,14 @@
 #ifndef CPU6502_FN
 #define CPU6502_FN
 #endif
+// Cpu6502Exec, a second copy of the whole opcode switch for a rarely taken path, can go elsewhere
+#ifndef CPU6502_EXEC_FN
+#define CPU6502_EXEC_FN CPU6502_FN
+#endif
+// Cpu6502Undoc, the undocumented opcodes, which BASIC and the KERNAL never run, likewise
+#ifndef CPU6502_UNDOC_FN
+#define CPU6502_UNDOC_FN CPU6502_FN
+#endif
 #define CPU6502_INLINE static inline __attribute__((always_inline))
 
 #define CPU6502_C 0x01
@@ -63,6 +71,7 @@ typedef enum {
    Cpu6502_Budget,     // Cycles reached the limit
    Cpu6502_Jam,        // PC is on a JAM opcode ($02, $12, ... $F2)
    Cpu6502_Undefined,  // PC is on ANE or LXA, whose result differs between chips
+   Cpu6502_Aborted,    // PC is on an instruction the includer's bus refused (CPU6502_ABORTABLE)
 } Cpu6502Stop;
 
 CPU6502_INLINE uint8_t Cpu6502Read(uint16_t Addr);
@@ -70,6 +79,13 @@ CPU6502_INLINE void Cpu6502Write(uint16_t Addr, uint8_t Value);
 CPU6502_INLINE void Cpu6502Modify(uint16_t Addr, uint8_t Old, uint8_t New);
 CPU6502_INLINE bool Cpu6502IrqLine(void);
 CPU6502_INLINE bool Cpu6502TakeNmi(void);
+
+// An includer that defines CPU6502_ABORTABLE also defines Cpu6502Aborted: true once its bus has
+// refused an access of the instruction running. Run then puts the registers back as they were
+// before that instruction and stops on its opcode, for something else to run it.
+#ifdef CPU6502_ABORTABLE
+CPU6502_INLINE bool Cpu6502Aborted(void);
+#endif
 
 #define CPU6502_VECTOR_NMI   0xfffa
 #define CPU6502_VECTOR_RESET 0xfffc
@@ -125,6 +141,8 @@ CPU6502_INLINE uint8_t Cpu6502NZ(Cpu6502 *R, uint8_t V)
 
 CPU6502_INLINE void Cpu6502Adc(Cpu6502 *R, uint8_t V);
 CPU6502_INLINE void Cpu6502Sbc(Cpu6502 *R, uint8_t V);
+
+static CPU6502_UNDOC_FN __attribute__((unused, noinline)) Cpu6502Stop Cpu6502Undoc(Cpu6502 *R, uint8_t Op);
 
 // One instruction, with PC already past the opcode. Inlined into its two callers so that R, a
 // local copy, stays in registers: the bus writes through uint8_t, which may alias anything.
@@ -298,6 +316,30 @@ CPU6502_INLINE Cpu6502Stop Cpu6502Op(Cpu6502 *R, uint8_t Op)
       case 0xf8: CY(2); R->P |= CPU6502_D; break;
       case 0xea: CY(2); break;
 
+      case 0x02: case 0x12: case 0x22: case 0x32: case 0x42: case 0x52:
+      case 0x62: case 0x72: case 0x92: case 0xb2: case 0xd2: case 0xf2:
+         return Cpu6502_Jam;
+      default:   // out of line: inlined, the undocumented opcodes add 11 KB to Cpu6502Run
+      {
+         Cpu6502 U = *R;   // a copy, so R's address never escapes Run and R stays in registers
+         Cpu6502Stop Stop = Cpu6502Undoc(&U, Op);
+         *R = U;
+         return Stop;
+      }
+   }
+   R->Instructions++;
+   return Cpu6502_Budget;
+}
+
+// The undocumented opcodes but the JAMs, ANE and LXA: Cpu6502Op's switch, continued
+static CPU6502_UNDOC_FN __attribute__((unused, noinline)) Cpu6502Stop Cpu6502Undoc(Cpu6502 *R, uint8_t Op)
+{
+   uint16_t Ea = 0;
+   uint8_t V, T;
+   unsigned Sum;
+
+   switch (Op)
+   {
       COMBO(0x07, (O_ASL, R->A = NZ(R->A | V)))              // SLO
       COMBO(0x27, (O_ROL, R->A = NZ(R->A & V)))              // RLA
       COMBO(0x47, (O_LSR, R->A = NZ(R->A ^ V)))              // SRE
@@ -344,9 +386,6 @@ CPU6502_INLINE Cpu6502Stop Cpu6502Op(Cpu6502 *R, uint8_t Op)
       case 0x0c: CY(4); A_ABS(); (void)Cpu6502Read(Ea); break;
       case 0x1c: case 0x3c: case 0x5c: case 0x7c: case 0xdc: case 0xfc: CY(4); A_ABSI(R->X, 1); (void)Cpu6502Read(Ea); break;
 
-      case 0x02: case 0x12: case 0x22: case 0x32: case 0x42: case 0x52:
-      case 0x62: case 0x72: case 0x92: case 0xb2: case 0xd2: case 0xf2:
-         return Cpu6502_Jam;
       default:
          return Cpu6502_Undefined;
    }
@@ -465,8 +504,19 @@ static CPU6502_FN __attribute__((unused, noinline)) Cpu6502Stop Cpu6502Run(Cpu65
    {
       if (Cpu6502TakeNmi()) Cpu6502Interrupt(&R, CPU6502_VECTOR_NMI, 0);
       else if (!(R.P & CPU6502_I) && Cpu6502IrqLine()) Cpu6502Interrupt(&R, CPU6502_VECTOR_IRQ, 0);
+#ifdef CPU6502_ABORTABLE
+      const Cpu6502 Before = R;
+#endif
       uint8_t Op = Cpu6502Read(R.PC++);
       Stop = Cpu6502Op(&R, Op);
+#ifdef CPU6502_ABORTABLE
+      if (Cpu6502Aborted())
+      {
+         R = Before;
+         Stop = Cpu6502_Aborted;
+         break;
+      }
+#endif
       if (Stop != Cpu6502_Budget)
       {
          R.PC--;
@@ -479,7 +529,7 @@ static CPU6502_FN __attribute__((unused, noinline)) Cpu6502Stop Cpu6502Run(Cpu65
 
 // Runs one instruction whose opcode is Op rather than the byte at PC, which a caller uses to run
 // the instruction it patched over with a JAM. PC is on the patched byte, and moves past it.
-static CPU6502_FN __attribute__((unused, noinline)) Cpu6502Stop Cpu6502Exec(Cpu6502 *Cpu, uint8_t Op)
+static CPU6502_EXEC_FN __attribute__((unused, noinline)) Cpu6502Stop Cpu6502Exec(Cpu6502 *Cpu, uint8_t Op)
 {
    Cpu6502 R = *Cpu;
    R.PC++;

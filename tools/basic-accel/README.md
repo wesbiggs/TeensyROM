@@ -385,12 +385,9 @@ A jiffy is 1/60 s, on PAL too. BM8 is nearly all float work, which is what the h
   while the 6510 is held, and on where the code and the 92 KB of state live. The firmware
   would want the core in flash (`FLASHMEM`) and the state in RAM2 (`DMAMEM`). On the host it
   runs about 90 million instructions a second.
-- **Start from a running C64.** The model boots from reset. On the board, entry would copy 64K
-  by DMA, read the VIC's and CIA2's registers into `IoLast`, and take the 6510's registers
-  from the C64.
-- **Give the C64 its CPU back.** The serial bus, and anything that counts cycles, needs the
-  real 6510. That means flushing every dirty byte, serving the registers back from IO1, and
-  catching the return.
+- **A way back in.** A resumed run (below) hands disk I/O to the 6510, and the rest of the
+  program runs there. The wedge sees every statement, so it could hand the program to the
+  Teensy again at the next one.
 - **Keep time.** Raster effects, SID playback and anything else timed run at the 6502's
   speed, not the C64's.
 - **Cartridges, ANE and LXA, the NMI.** None is modeled.
@@ -398,39 +395,153 @@ A jiffy is 1/60 s, on PAL too. BM8 is nearly all float work, which is what the h
 ### On hardware: the emulator benchmark
 
 `Source/C64/EmuBench` measures how fast `Cpu6502.h` runs on a TR+, which the model can only
-assume. It uses the float hand-off test's routine command with `$DEF1` = 6 (float routines
-emulated) or 7 (answered by `CbmFloat.h`). For each run the TR+:
+assume. It uses the float hand-off test's routine command with `$DEF1` = 6 to 9, four runs:
+
+| `$DEF1` | The emulator's code | The float routines |
+|---|---|---|
+| 6 | flash | emulated |
+| 7 | flash | answered by `CbmFloat.h` |
+| 8 | ITCM | emulated |
+| 9 | ITCM | answered by `CbmFloat.h` |
+
+For each run the TR+:
 
 1. holds the C64 and reads its BASIC and KERNAL ROMs by DMA;
-2. boots them in `EmuBench.h` on the Teensy and runs `SinePlot.bas` (`SinePlotPrg.h`) to the end;
-3. writes what it took to `$C000`, 32 bytes a run (`struct FTBench` in `IOH_Debug.c`), and lets go.
+2. samples, for 10 ms, how much of thread mode's time the interrupts take with the C64 held;
+3. boots the ROMs in `EmuBench.h` on the Teensy and runs `SinePlot.bas` (`SinePlotPrg.h`) to the end;
+4. writes what it took to `$C000`, 32 bytes a run (`struct FTBench` in `IOH_Debug.c`), and lets go.
 
 It is the work `emu_model.c` does with `--speed 1 --read 0 --write 0 --hook 0`, against the
 same model of the C64's chips, so nothing reaches the real ones but the ROM reads. The C64
 stays held for each whole run, and `loop()` waits with it. The emulator's ~96 KB of state is
-on the heap (RAM2) for the run only; the code is in flash, where the firmware version would
-put it. The PHI2 interrupt runs on every cycle throughout, as it would in real use.
+on the heap (RAM2) for the run only. The PHI2 interrupt runs on every cycle throughout, as it
+would in real use.
+
+The ITCM runs use a second copy of the emulator and `CbmFloat.h`, compiled in a namespace of its
+own with their functions `FASTRUN`; `Cpu6502Exec`, a second opcode switch that only a declined
+hook reaches, stays in flash. That copy is an experiment's: about 40 KB of RAM1 code, which on
+the TR+ crosses an ITCM bank and leaves 38,844 bytes free for locals instead of 71,644.
 
 To run it, build the program with `npm run build:c64 -- --project EmuBench`, set the Special IO
-to Debug, and launch `EmuBench.prg`. It reports, per run:
+to Debug, and launch `EmuBench.prg`. It prints a column per run:
 
-| Line | What it is |
+| Row | What it is |
 |---|---|
-| run to done, ms | the Teensy's time from RUN to the plot's end |
-| x a 1 mhz 6502 | emulated 6502 cycles per µs: the speed `emu-model.mjs --speed` assumes |
-| mips | emulated instructions per µs |
+| run, ms | the Teensy's time from RUN to the plot's end |
+| x 1mhz 6502 | emulated 6502 cycles per µs of emulating, the time in the hooks taken out: the speed `emu-model.mjs --speed` assumes |
+| mips | emulated instructions per µs of emulating |
 | hook calls | the float routines answered in C |
+| ns a hook | the time in the hooks, by the cycle counter around `BasicEmuHook`, per call |
+| in hooks, ms | the same, all told |
+| irq, % | the share of thread mode's time the interrupts took while the C64 was held, sampled before the run |
+| ns an irq | the same, per interrupt: a gap of more than 40 cycles between two reads of the cycle counter |
 | bitmap | the plot's checksum, against the model's on BASIC 901226-01 and KERNAL 901227-03 |
+
+The times include what the interrupts take while they run, the hooks' as much as the emulation's.
+Under the table, a line for each run that did not finish, or whose bitmap differs.
 
 `roms read` sums the ROMs the TR+ read from the C64; on 901226-01 and 901227-03 they are
 `$3D56` and `$C70A`. Other ROMs can draw the same plot, but the check assumes those.
 `emubench-run.test.mjs` runs the program against a model of the handler.
+
+The first board run, with only the flash runs and the speed taken over the whole run (TR+, NTSC
+C128 in C64 mode):
+
+| | Floats emulated | Floats in C |
+|---|---|---|
+| RUN to done | 4037 ms | 2651 ms |
+| Emulated cycles per µs, over the whole run | 16.80 | 9.18 |
+| Instructions | 20.4 M | 7.3 M |
+| Hook calls | 0 | 62,882 |
+| Bitmap | as expected | as expected |
+
+The instruction counts are the model's. If the emulation ran at 16.8 cycles a µs in both runs,
+the hooks took about 1.2 s, some 19 µs a call, where the model charges 2 C64 cycles. A call
+saves about 691 emulated cycles, 41 µs, so answering in C was only about 2.2 times faster than
+emulating the ROM. The new rows measure that directly, and the ITCM columns show how much of it
+is fetching code from flash.
+
+### On hardware: the sine plot on the C64's screen
+
+`EmuPlot.prg`, built with EmuBench, asks for routine 10: the ITCM run with the float routines in
+C, run live. The run is the benchmark's, against the same model of the C64's chips, but the writes
+`EmuBenchLiveAddr` passes also go to the C64 by DMA as they happen, from RUN on:
+
+- the RAM the VIC shows, as `BasicEmuFlushVideo` writes it once a frame of the model's time, and
+  once more at the end;
+- the VIC's registers and color RAM, as the 6502 writes them.
+
+Nothing goes before RUN. Until the KERNAL booting on the Teensy sets `$D018`, the screen it
+describes is at `$0000`, and the boot's flushes would write over the C64's own zero page, stack
+and vectors. The CIAs and the SID get nothing. The KERNAL booting on the Teensy reads the model's raster, finds
+PAL, and would set CIA1's timer for PAL on an NTSC machine. Reads all come from the model too: a
+read of the real CIA1 would clear its interrupt flags, which the real KERNAL needs once the 6510
+runs again.
+
+When the 6510 gets its CPU back, at the `STA $DEF0` that asked for the run, the VIC is already
+showing the plot. EmuPlot waits for a key, puts back the five VIC registers it saved, clears the
+screen and prints how long the run took, how many float routines were answered in C, and any live
+write whose DMA failed. `emu-model.mjs`'s `live` option (`emu_model --live`) runs the same writes
+into a second C64's memory; `emu-model.test.mjs` checks that its bitmap and screen are the plot,
+in bitmap mode. `emuplot-run.test.mjs` runs EmuPlot against a model of the handler.
+
+On the board (TR+, NTSC C128 in C64 mode, image from e255f16), the plot showed correctly and the
+C64 returned to BASIC. RUN to done took 2058 ms, with 62,882 float routines answered in C and no
+live write failed. The same run without the live writes took 1887 ms in the benchmark, so sending
+the screen, bitmap and VIC writes a byte at a time by DMA cost about 170 ms.
 
 Adding the emulator to the firmware's one translation unit raised the compiler's inlining
 budget. It now also inlines four existing functions into their callers, among them
 `DMAWaitAssertReady` into `isrPHI2`. That is 192 bytes more of RAM1 code. The DMA assert's
 timing is set by `WaitUntil_nS`, not by code length, but rerunning `FloatHandoff` with this
 build checks the DMA paths on the board.
+
+### On hardware: RUN on the Teensy
+
+TeensyCPU makes RUN run the C64's own program on the Teensy, on a TR+. "BASIC with TeensyCPU" in
+the TR menu's Utilities sets the Special IO to TeensyCPU (`IOH_TeensyCPU.c`) and runs
+`Source/C64/TeensyCPU`'s program, which puts a wedge at `$02A7` in BASIC's statement loop (IGONE,
+`$0308`), clears BASIC's program as NEW does, and returns, so the next program can be typed or
+loaded straight in. NEW and LOAD leave the wedge in place; running the program again takes it
+out.
+
+Every statement goes through the wedge, which passes all but RUN to the ROM. At RUN it saves the
+stack pointer and `$01` in its mailbox at `$02FE`, masks IRQs, and writes the run command to
+`$DEF0`. Held, the TR+ reads
+the C64's ROMs and its PAL flag (`$02A6`) by DMA, and runs from GONE's dispatch with RUN in A
+(`EmuBenchResume`). The C64's RAM is fetched by DMA a page at a time, the first time the emulator
+reads it; a page written all through first is never fetched. The keyboard, the VIC, the SID,
+color RAM and CIA2's port A are read from the C64 by DMA, a byte at a time; CIA1's timer and
+interrupt flags are the model's, on the Teensy's clock at the C64's rate. Writes to the VIC, the
+SID, color RAM, the CIA ports, and the screen and bitmap the VIC shows, go to the C64 as they
+happen. A program that reaches machine code through SYS runs it on the Teensy too.
+
+The run ends where the 6510 must take over: at READY (`$A480`), at a JAM or undocumented opcode,
+at an instruction that reads or writes IO1 or IO2 (`$DE00-$DFFF`, whose cartridge devices answer
+only the C64's own cycles), at one that moves CIA2's ATN, CLK or DATA lines (the serial bus, which
+DMA a byte at a time cannot clock), or after a minute. The CPU core takes such an instruction back
+before it has changed anything (`CPU6502_ABORTABLE`), and the 6510 runs it after the hand-back:
+a LOAD or SAVE from a program goes to the drive at full speed, and the rest of the program runs
+on the 6510. The TR+ pushes an RTI frame and A, X and Y below the program's stack, flushes
+every byte the program changed, and lets the C64 go. CIA1's interrupt is pending by then; the wedge's RTI brings back the
+program's own I flag, so it is taken on the program's stack, not over the frame. The wedge restores the 6510 from the frame
+and goes on from wherever the run stopped. If the run could not start (no memory, a failed ROM
+read), the wedge runs RUN on the C64 as usual. After a run, `$DEF2`/`$DEF3` hold its
+milliseconds, `$DEF4`/`$DEF5` the pages it fetched and `$DEF6`/`$DEF7` the DMA transfers that
+failed: `PRINT PEEK(57074)+256*PEEK(57075)` gives the time. A run that never gives the C64 back
+leaves the border green (it reached READY, so the flush stopped), yellow (the time limit) or red (an
+instruction the 6510 runs); the border is the program's own again once the flush is done.
+
+`emu-model.mjs`'s `resume` option (`emu_model --resume`) boots the model to READY with a listing
+loaded, catches it at RUN as the wedge would, and runs `EmuBenchResume` against a second C64 made
+from that state. `emu-model.test.mjs` checks the sine plot's bitmap on that C64 after the
+hand-back, a PRINT loop's output, SYS into machine code and back, a JAM handed to the 6510 with
+its registers, IO1, IO2 and the serial bus handed over on the instruction that reaches them, and
+STOP breaking an endless loop. `teensycpu-run.test.mjs` runs the wedge itself on the real ROMs.
+
+Not covered: RAM under the BASIC and KERNAL ROMs (DMA reads the ROM there while the held 6510's
+`$01` maps it in), raster timing, RESTORE and NMIs, the plain TR.
+`loop()` waits for the whole run: USB, TCP and NFC with it.
 
 ## Running it
 
