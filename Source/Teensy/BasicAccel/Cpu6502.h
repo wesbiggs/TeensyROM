@@ -19,9 +19,13 @@
 // visible (`INC $D019` acknowledges a VIC interrupt by it), on RAM it is not.
 //
 // Every operand is read once: the real part's dummy reads (an indexed access that crosses a page
-// reads the unfixed address first) do not happen. The 151 documented opcodes run; the twelve
-// JAM opcodes stop the run with PC on them, which is how a caller patches in its own routines;
-// any other undocumented opcode stops it the same way, as Cpu6502_Undefined.
+// reads the unfixed address first) do not happen. The 151 documented opcodes run, and so do the
+// undocumented ones whose NMOS behavior is known (as VICE models it): SLO, RLA, SRE, RRA, SAX,
+// LAX, DCP, ISC, ANC, ALR, ARR, SBX, SBC #, LAS, the NOPs, and SHA, SHX, SHY and TAS, whose
+// "AND the address's high byte plus one" only goes wrong on the real part when DMA lands in
+// their fourth cycle, which here it never does. The twelve JAM opcodes stop the run with PC on
+// them, which is how a caller patches in its own routines; ANE ($8B) and LXA ($AB), whose result
+// differs from one chip to the next, stop it the same way, as Cpu6502_Undefined.
 //
 // Decimal mode follows the NMOS flags, as tools/lib/mos6502.mjs does, which the test checks
 // this against.
@@ -58,7 +62,7 @@ typedef struct {
 typedef enum {
    Cpu6502_Budget,     // Cycles reached the limit
    Cpu6502_Jam,        // PC is on a JAM opcode ($02, $12, ... $F2)
-   Cpu6502_Undefined,  // PC is on another undocumented opcode
+   Cpu6502_Undefined,  // PC is on ANE or LXA, whose result differs between chips
 } Cpu6502Stop;
 
 CPU6502_INLINE uint8_t Cpu6502Read(uint16_t Addr);
@@ -160,6 +164,20 @@ CPU6502_INLINE Cpu6502Stop Cpu6502Op(Cpu6502 *R, uint8_t Op)
    case base + 0x08: CY(6); A_ABS(); goto Rmw_##base;               \
    case base + 0x18: CY(7); A_ABSI(R->X, 0); goto Rmw_##base;       \
    Rmw_##base: T = Cpu6502Read(Ea); V = T; OPER; Cpu6502Modify(Ea, T, V); break;
+   // the undocumented read-modify-write-then-ALU group (SLO ... ISC); base is the zero-page opcode
+#define COMBO(base, OPER) \
+   case base + 0x00: CY(5); A_ZP(); goto Combo_##base;              \
+   case base + 0x10: CY(6); A_ZPX(); goto Combo_##base;             \
+   case base + 0x08: CY(6); A_ABS(); goto Combo_##base;             \
+   case base + 0x18: CY(7); A_ABSI(R->X, 0); goto Combo_##base;     \
+   case base + 0x14: CY(7); A_ABSI(R->Y, 0); goto Combo_##base;     \
+   case base - 0x04: CY(8); A_INDX(); goto Combo_##base;            \
+   case base + 0x0c: CY(8); A_INDY(0); goto Combo_##base;           \
+   Combo_##base: T = Cpu6502Read(Ea); V = T; OPER; Cpu6502Modify(Ea, T, V); break;
+   // SHA, SHX, SHY, TAS: the value ANDed with the base address's high byte plus one, which also
+   // becomes the high byte written to when the indexing crosses a page
+#define SH_STORE(base, value) do { uint8_t W_ = (uint8_t)((value) & (((base) >> 8) + 1)); \
+   if (CROSS(base, Ea)) { Ea = (uint16_t)(W_ << 8 | (Ea & 0xff)); } Cpu6502Write(Ea, W_); } while (0)
 #define BRANCH(op, cond) \
    case op: CY(2); V = FETCH(); if (cond) { Ea = (uint16_t)(R->PC + (int8_t)V); CY(CROSS(R->PC, Ea) ? 2 : 1); R->PC = Ea; } break;
 
@@ -280,12 +298,79 @@ CPU6502_INLINE Cpu6502Stop Cpu6502Op(Cpu6502 *R, uint8_t Op)
       case 0xf8: CY(2); R->P |= CPU6502_D; break;
       case 0xea: CY(2); break;
 
+      COMBO(0x07, (O_ASL, R->A = NZ(R->A | V)))              // SLO
+      COMBO(0x27, (O_ROL, R->A = NZ(R->A & V)))              // RLA
+      COMBO(0x47, (O_LSR, R->A = NZ(R->A ^ V)))              // SRE
+      COMBO(0x67, (O_ROR, Cpu6502Adc(R, V)))                 // RRA
+      COMBO(0xc7, (V = (uint8_t)(V - 1), O_CMP))             // DCP
+      COMBO(0xe7, (V = (uint8_t)(V + 1), O_SBC))             // ISC
+
+      // SAX
+      case 0x87: CY(3); A_ZP(); Cpu6502Write(Ea, R->A & R->X); break;
+      case 0x97: CY(4); A_ZPY(); Cpu6502Write(Ea, R->A & R->X); break;
+      case 0x8f: CY(4); A_ABS(); Cpu6502Write(Ea, R->A & R->X); break;
+      case 0x83: CY(6); A_INDX(); Cpu6502Write(Ea, R->A & R->X); break;
+      // LAX
+      case 0xa7: CY(3); A_ZP(); goto Lax;
+      case 0xb7: CY(4); A_ZPY(); goto Lax;
+      case 0xaf: CY(4); A_ABS(); goto Lax;
+      case 0xbf: CY(4); A_ABSI(R->Y, 1); goto Lax;
+      case 0xa3: CY(6); A_INDX(); goto Lax;
+      case 0xb3: CY(5); A_INDY(1);
+      Lax: R->A = R->X = NZ(Cpu6502Read(Ea)); break;
+      // LAS
+      case 0xbb: CY(4); A_ABSI(R->Y, 1); R->A = R->X = R->S = NZ(Cpu6502Read(Ea) & R->S); break;
+
+      case 0x0b: case 0x2b: CY(2); V = FETCH(); O_AND; SETF(CPU6502_C, R->A & 0x80); break;  // ANC
+      case 0x4b: CY(2); V = FETCH(); V &= R->A; O_LSR; R->A = V; break;                         // ALR
+      case 0x6b: CY(2); V = (uint8_t)(R->A & FETCH()); goto Arr;                                // ARR
+      case 0xcb: CY(2); V = FETCH(); T = R->A & R->X;                                           // SBX
+         SETF(CPU6502_C, T >= V); R->X = NZ(T - V); break;
+      case 0xeb: CY(2); V = FETCH(); O_SBC; break;                                              // SBC #
+
+      // SHA, SHX, SHY, TAS
+      case 0x93: CY(6); { uint8_t Z_ = FETCH(); uint16_t B_ = Cpu6502Read(Z_) | Cpu6502Read((uint8_t)(Z_ + 1)) << 8;
+         Ea = (uint16_t)(B_ + R->Y); SH_STORE(B_, R->A & R->X); } break;
+      case 0x9f: CY(5); A_ABS(); { uint16_t B_ = Ea; Ea = (uint16_t)(B_ + R->Y); SH_STORE(B_, R->A & R->X); } break;
+      case 0x9e: CY(5); A_ABS(); { uint16_t B_ = Ea; Ea = (uint16_t)(B_ + R->Y); SH_STORE(B_, R->X); } break;
+      case 0x9c: CY(5); A_ABS(); { uint16_t B_ = Ea; Ea = (uint16_t)(B_ + R->X); SH_STORE(B_, R->Y); } break;
+      case 0x9b: CY(5); A_ABS(); { uint16_t B_ = Ea; Ea = (uint16_t)(B_ + R->Y); R->S = R->A & R->X; SH_STORE(B_, R->S); } break;
+
+      // the NOPs: the forms with an address read it, as the real part does
+      case 0x1a: case 0x3a: case 0x5a: case 0x7a: case 0xda: case 0xfa: CY(2); break;
+      case 0x80: case 0x82: case 0x89: case 0xc2: case 0xe2: CY(2); R->PC++; break;
+      case 0x04: case 0x44: case 0x64: CY(3); A_ZP(); (void)Cpu6502Read(Ea); break;
+      case 0x14: case 0x34: case 0x54: case 0x74: case 0xd4: case 0xf4: CY(4); A_ZPX(); (void)Cpu6502Read(Ea); break;
+      case 0x0c: CY(4); A_ABS(); (void)Cpu6502Read(Ea); break;
+      case 0x1c: case 0x3c: case 0x5c: case 0x7c: case 0xdc: case 0xfc: CY(4); A_ABSI(R->X, 1); (void)Cpu6502Read(Ea); break;
+
       case 0x02: case 0x12: case 0x22: case 0x32: case 0x42: case 0x52:
       case 0x62: case 0x72: case 0x92: case 0xb2: case 0xd2: case 0xf2:
          return Cpu6502_Jam;
       default:
          return Cpu6502_Undefined;
    }
+   R->Instructions++;
+   return Cpu6502_Budget;
+
+   // ARR: AND, then ROR A, with the flags from neither (VICE's arr(), the NMOS part's)
+Arr:
+   T = (uint8_t)(V >> 1 | (R->P & CPU6502_C) << 7);
+   if (!(R->P & CPU6502_D))
+   {
+      R->A = NZ(T);
+      SETF(CPU6502_C, T & 0x40);
+      SETF(CPU6502_V, (T ^ T << 1) & 0x40);
+      R->Instructions++;
+      return Cpu6502_Budget;
+   }
+   SETF(CPU6502_N, R->P & CPU6502_C);
+   SETF(CPU6502_Z, T == 0);
+   SETF(CPU6502_V, (T ^ V) & 0x40);
+   if ((V & 0x0f) + (V & 0x01) > 0x05) T = (uint8_t)((T & 0xf0) | ((T + 0x06) & 0x0f));
+   SETF(CPU6502_C, (V & 0xf0) + (V & 0x10) > 0x50);
+   if (R->P & CPU6502_C) T = (uint8_t)((T & 0x0f) | ((T + 0x60) & 0xf0));
+   R->A = T;
    R->Instructions++;
    return Cpu6502_Budget;
 
@@ -304,6 +389,8 @@ CPU6502_INLINE Cpu6502Stop Cpu6502Op(Cpu6502 *R, uint8_t Op)
 #undef GROUP1
 #undef RMW
 #undef BRANCH
+#undef COMBO
+#undef SH_STORE
 #undef O_ORA
 #undef O_AND
 #undef O_EOR
@@ -368,7 +455,7 @@ CPU6502_INLINE void Cpu6502Sbc(Cpu6502 *R, uint8_t V)
 
 // Run and Exec each hold their own copy of the instruction switch, not inlined into their
 // callers, so the loop that runs nearly everything is one function the cache can hold.
-// Runs until Cycles reaches Until or a JAM or undefined opcode, taking an NMI or IRQ between
+// Runs until Cycles reaches Until or a JAM, ANE or LXA, taking an NMI or IRQ between
 // instructions. On a stop other than the budget, PC is on the opcode that stopped it.
 static CPU6502_FN __attribute__((unused, noinline)) Cpu6502Stop Cpu6502Run(Cpu6502 *Cpu, uint64_t Until)
 {

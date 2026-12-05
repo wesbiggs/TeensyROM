@@ -259,7 +259,7 @@ static BASIC_EMU_FN bool BasicEmuHook(Cpu6502 *Cpu)
 }
 
 // Runs to Until, answering the hooks. Stops early, with PC on it, at a JAM that is not a hook
-// or an undocumented opcode.
+// or an opcode Cpu6502.h does not run (ANE, LXA).
 static BASIC_EMU_FN __attribute__((unused)) Cpu6502Stop BasicEmuRun(Cpu6502 *Cpu, uint64_t Until)
 {
    for (;;)

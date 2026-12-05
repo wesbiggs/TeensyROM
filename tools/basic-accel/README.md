@@ -309,11 +309,15 @@ Teensy, against a copy of the C64's RAM, with the 6510 held as the REU holds it:
 - **Interrupts** come from the C64's chips through `Cpu6502IrqLine`, since with the 6510 held
   nothing else takes them. The KERNAL's IRQ runs on the 6502 here, keyboard scan included.
 
-`Cpu6502.h` runs the 151 documented opcodes and counts the cycles each would take on the real
-part. It stops at a JAM or any other undocumented opcode, and makes none of the real part's
-dummy reads. `cpu6502.test.js` checks every documented opcode against `mos6502.mjs`: registers,
-flags, cycles and every write, from random states steered onto page crossings, wraps and
-interrupts. `basic-emu.test.js` checks the banking, the bus, the hooks and the flush on
+`Cpu6502.h` runs the 151 documented opcodes, and the undocumented ones whose NMOS behavior is
+known (as VICE models it), and counts the cycles each would take on the real part. It stops at a
+JAM, and at ANE ($8B) and LXA ($AB), whose result differs from one chip to the next; it makes
+none of the real part's dummy reads. `cpu6502.test.js` checks every documented opcode against
+`mos6502.mjs`: registers, flags, cycles and every write, from random states steered onto page
+crossings, wraps and interrupts. The undocumented ones are checked the same way against a
+reference built from `mos6502.mjs`'s documented halves (SLO is ASL then ORA) and VICE's ARR, SBX
+and SHA/SHX/SHY/TAS; that a NOP with an address reads it is not checked, since the harness does
+not record reads. `basic-emu.test.js` checks the banking, the bus, the hooks and the flush on
 made-up ROMs.
 
 ### The model
@@ -365,7 +369,7 @@ speed, which the model only assumes.
   catching the return.
 - **Keep time.** Raster effects, SID playback and anything else timed run at the 6502's
   speed, not the C64's.
-- **Cartridges, undocumented opcodes, the NMI.** None is modeled.
+- **Cartridges, ANE and LXA, the NMI.** None is modeled.
 
 ### On hardware: the emulator benchmark
 

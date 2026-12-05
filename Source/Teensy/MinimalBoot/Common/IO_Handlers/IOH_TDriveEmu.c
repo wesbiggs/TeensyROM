@@ -265,7 +265,7 @@ FLASHMEM static void TDE_Slice()
          }
          TDriveEmuStepMain(&tdeCpu);
       }
-      else if (Stop != Cpu6502_Budget) TDE_Fail(Stop == Cpu6502_Jam ? "the 6502 met a JAM" : "the 6502 met an undocumented opcode");
+      else if (Stop != Cpu6502_Budget) TDE_Fail(Stop == Cpu6502_Jam ? "the 6502 met a JAM" : "the 6502 met ANE or LXA, which it does not run");
    }
    if (tdeState == TDE_Running && micros() - tdeFlushAtuS >= TDE_FlushuS)
    {
