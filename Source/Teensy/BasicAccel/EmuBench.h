@@ -23,8 +23,9 @@
 //
 //   CPU6502_INLINE uint64_t EmuBenchNowNs(void);   // a clock for the time limit and RunNs
 //
-// With EMU_BENCH_OWN_BUS defined, the includer also defines BasicEmuBusRead and BasicEmuBusWrite,
-// and passes to EmuBenchRead and EmuBenchWrite what the model should answer.
+// With EMU_BENCH_OWN_BUS defined, the includer also defines BasicEmuBusRead, BasicEmuBusWrite,
+// Cpu6502IrqLine and Cpu6502TakeNmi, and passes to EmuBenchRead, EmuBenchWrite and EmuBenchIrqLine
+// what the model should answer.
 #ifndef EMU_BENCH_H
 #define EMU_BENCH_H
 
@@ -134,12 +135,15 @@ static EMU_BENCH_FN void EmuBenchAdvance(double Cycles)
    EmuBenchVicUpdate();
 }
 
-CPU6502_INLINE bool Cpu6502IrqLine(void)
+CPU6502_INLINE bool EmuBenchIrqLine(void)
 {
    return (EmuBenchC64.Icr & EmuBenchC64.IcrMask & 0x1f) || (EmuBenchC64.VicIrq & EmuBenchC64.Io[0x01a] & 0x0f);
 }
 
+#ifndef EMU_BENCH_OWN_BUS
+CPU6502_INLINE bool Cpu6502IrqLine(void) { return EmuBenchIrqLine(); }
 CPU6502_INLINE bool Cpu6502TakeNmi(void) { return false; }
+#endif
 
 static EMU_BENCH_FN uint8_t EmuBenchRead(uint16_t Addr)
 {

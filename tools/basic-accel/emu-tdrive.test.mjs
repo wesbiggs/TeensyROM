@@ -65,6 +65,15 @@ test('with a DMA host the load is one command, written straight into the emulate
   assert.equal(loaded.dmaBytes, prg.length, 'the program without its load address, and the 2-byte end pointer into $AE/$AF');
 });
 
+// The firmware hands the emulator the program the TR menu launched: put in memory at the first READY., then RUN
+test('a program put in memory at the first READY. runs as a loaded one does, with no mailbox command', { skip }, () => {
+  const put = run('--put', '--line', 'RUN');
+  assert.equal(put.end, 'done', put.screen.join('\n'));
+  assert.equal(put.bitmap, run().bitmap);
+  assert.equal(put.basicEnd, 0x801 + prg.length - 2);
+  assert.equal(put.commands, 0);
+});
+
 test('a file the disk does not have is ?FILE NOT FOUND, from the drive', { skip }, () => {
   const ran = run('--line', 'LOAD"X",8');
   assert.equal(ran.end, 'ready');
@@ -76,6 +85,13 @@ test('the directory lists the disk', { skip }, () => {
   const ran = run('--line', 'LOAD"$",8', '--line', 'LIST');
   assert.equal(ran.end, 'ready');
   assert.deepEqual(ran.screen.slice(-4), ["0 'EMU             ' TR 2A", "2    'SINE'             PRG", '662 BLOCKS FREE.', 'READY.']);
+});
+
+// The ROM's PAL test reads whether the VIC passed line 311 since CINT set its compare; at 20 times the C64's speed CINT
+// ends in the same frame. The firmware stores what the TR measured instead (TDriveEmuSetPal), here PAL as the model is.
+test('a boot faster than the C64 finds PAL through TDriveEmuSetPal, where the ROM\'s own test finds NTSC', { skip }, () => {
+  assert.equal(run('--line', 'PRINT').pal, 1);
+  assert.equal(run('--line', 'PRINT', '--no-pal-fix').pal, 0);
 });
 
 // The patched cold start asks for the TR menu once it reads both ID registers. The boot itself must not (every run above
