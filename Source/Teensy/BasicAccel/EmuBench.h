@@ -53,7 +53,7 @@ typedef struct {
 typedef enum {
    EmuBench_Done,
    EmuBench_TimeLimit,
-   EmuBench_Stopped,  // a JAM or undocumented opcode at StopPc
+   EmuBench_Stopped,  // a JAM, ANE or LXA at StopPc
 } EmuBenchStatus;
 
 typedef struct {

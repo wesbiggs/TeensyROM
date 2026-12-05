@@ -15,7 +15,7 @@
 // launched), before the first line is typed.
 //
 // Prints the run as JSON: how it ended ("done"; "ready", every line typed and BASIC waiting for
-// another; "menu", the KERNAL asked for the TR menu; "stopped" on a JAM or undocumented opcode;
+// another; "menu", the KERNAL asked for the TR menu; "stopped" on a JAM, ANE or LXA;
 // "time limit"), the screen, and what it took.
 #define _POSIX_C_SOURCE 200809L  // clock_gettime under -std=c99
 #include <stdio.h>
