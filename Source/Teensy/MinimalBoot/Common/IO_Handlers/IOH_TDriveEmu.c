@@ -9,8 +9,9 @@
 //
 // The launch is a TDrive one (KERNALPreStart: TD_IsKernalHandler): PreStart patches the KERNAL
 // into KernalBin and sets the drive up, and the menu probes the bus. Once the C64 has left the
-// launch handshake, the first poll holds it, reads its BASIC ROM and the program the menu loaded,
-// and boots the emulator from the reset vector. At the first READY. the program is put back at
+// launch handshake, the first poll holds it, reads its BASIC ROM, the character ROM the menu
+// copied to $C000 (DMA cannot read the ROM itself) and the program the menu loaded, and boots the
+// emulator from the reset vector. At the first READY. the program is put back at
 // $0801 and RUN typed.
 //
 // The jiffy IRQ is timed here from CIA1 timer A's latch, at the measured bus clock: the real CIA
@@ -44,6 +45,7 @@ stcIOHandlers IOHndlr_TDriveEmu =
 #define TDE_SliceuS    1000     // the 6502's share of each main loop pass
 #define TDE_RunCycles  256      // between checks of the IRQ timer and the slice's end
 #define TDE_FlushuS    20000    // the screen as the C64 shows it, at 50 Hz
+#define TDE_CharCopy   0xc000   // where the menu copied the character ROM (MainMenu.asm, CharRomCopy)
 
 enum TDEStates { TDE_Off, TDE_Waiting, TDE_Running };
 
@@ -191,7 +193,7 @@ FLASHMEM static void TDE_Start()
       return;
    }
    BasicEmuHeap = (BasicEmuState *)malloc(sizeof(BasicEmuState));
-   uint8_t *Basic = (uint8_t *)malloc(0x2000);
+   uint8_t *Basic = (uint8_t *)malloc(0x3000);  // and the character ROM after it
    if (!BasicEmuHeap || !Basic)
    {
       free(Basic);
@@ -207,11 +209,14 @@ FLASHMEM static void TDE_Start()
    tdeHeld = true;
    tdeState = TDE_Running;          // TDE_Dma's reads are live from here
    uint8_t Zp[4];                   // TXTTAB, VARTAB
+   uint8_t *Chargen = NULL;
    bool Ok = TDE_Dma(DMA_READ, 0xa000, Basic, 0x2000) && TDE_Dma(DMA_READ, 0x2b, Zp, sizeof Zp);
    if (Ok)
    {
       uint16_t Start = Zp[0] | Zp[1] << 8, End = Zp[2] | Zp[3] << 8;
-      if (Start == 0x801 && End > 0x803 && End <= 0xa000)
+      Chargen = End <= TDE_CharCopy ? Basic + 0x2000 : NULL;   // a program over the copy leaves the emulator's blank
+      Ok = !Chargen || TDE_Dma(DMA_READ, TDE_CharCopy, Chargen, 0x1000);
+      if (Ok && Start == 0x801 && End > 0x803 && End <= 0xa000)
       {
          tdeProgramLen = End - 0x801;
          tdeProgram = (uint8_t *)malloc(tdeProgramLen);
@@ -224,7 +229,8 @@ FLASHMEM static void TDE_Start()
       if (tdeState == TDE_Running) TDE_Fail("could not read the program");
       return;
    }
-   BasicEmuInit(NULL, Basic, KernalBin, NULL, (1u << BasicEmuHook_Count) - 1);
+   if (!Chargen) Serial.println("TDrive BASIC Emu: the program covers the character ROM's copy; the emulator's is blank");
+   BasicEmuInit(NULL, Basic, KernalBin, Chargen, (1u << BasicEmuHook_Count) - 1);
    free(Basic);
    if (!TDriveEmuSetPal(BasicEmu.Kernal, MeasuredVidStd != rvtcNTSC))
       Serial.println("TDrive BASIC Emu: the KERNAL's PAL test is not the stock one; left as it is");

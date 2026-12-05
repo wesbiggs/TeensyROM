@@ -600,6 +600,9 @@ FLASHMEM void KERNALPreStart()
 #ifdef Fab04_TDrive
    if (TDrive_ProbeStep()) return; //a step of the menu's bus probe after a TDrive PreStart (MainMenu.asm, TDriveProbe)
 #endif
+#ifdef Fab04_TDriveEmu
+   IO1[rRegCharRomCopy] = 0; //set below for the one Special IO that asks for the copy
+#endif
 #ifdef TDrive_Agent
    //the agent's drive (IOH_TDriveAgent.c): SD/USB probing now, while the C64 still waits; it serves no KERNAL
    if (TDrive_AgentPreStart((IO1[rWRegCurrMenuWAIT] == rmtTeensy && MenuSource[SelItemFullIdx].IOHndlrAssoc != IOH_None) ?
@@ -642,6 +645,9 @@ FLASHMEM void KERNALPreStart()
       InitHndlr_KERNALReplace_PreStart(); //separate function so it doesn't get called twice
 #ifdef Fab04_TDrive
       if (TD_IsKernalHandler(NextIOHndlr)) TDrive_PreStart(); //SD/USB probing now, while the C64 still waits
+#ifdef Fab04_TDriveEmu
+      if (TD_IsEmuHandler(NextIOHndlr)) IO1[rRegCharRomCopy] = 1; //read by IOH_TDriveEmu.c's first poll, at $C000
+#endif
 #endif
       //Serial.println("Bye from KERNALPreStart");
    }

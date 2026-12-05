@@ -931,6 +931,7 @@ XferCopyRun:
    sta wRegControl+IO1Port
    jsr WaitForTRDots ;use WaitForTRWaitMsg instead?
    jsr TDriveProbe
+   jsr CharRomCopy
 
    
 ; initialize mem/ints to be ready for PRG
@@ -999,6 +1000,39 @@ PrgLoaderSize
 ;program finds the right numbers in $DE16/$DE17 from its first instruction. Each number from 8 up that no drive answers
 ;is offered with another PreStart (rwRegScratch = the number); the answer is how many drives still wait. $ff: none left.
 ;(teensyrom-tdrive firmware/tdrive_probe.asm, inserted into MainMenu.asm by tools/make_tr_patch.sh; docs/DESIGN.md 37)
+CharRomCopy:
+   ;TDrive BASIC Emu (IOH_TDriveEmu.c): its 6502 needs the character ROM, which DMA cannot read
+   ;  (the held 6510's own port decides what $D000 shows), so the copy is made here, where it reads it
+   lda rRegCharRomCopy+IO1Port
+   beq CharRomCopyDone
+   php
+   sei
+   lda $01
+   pha
+   lda #$33 ;CHAREN low: the character ROM at $D000
+   sta $01
+   ldy #$00
+   sty PtrAddrLo
+   sty Ptr2AddrLo
+   lda #$d0
+   sta PtrAddrHi
+   lda #$c0
+   sta Ptr2AddrHi
+-  lda (PtrAddrLo),y
+   sta (Ptr2AddrLo),y
+   iny
+   bne -
+   inc PtrAddrHi
+   inc Ptr2AddrHi
+   lda Ptr2AddrHi
+   cmp #$d0
+   bne -
+   pla
+   sta $01
+   plp
+CharRomCopyDone:
+   rts
+
 TDriveProbe:
    lda rwRegScratch+IO1Port
    beq TDriveProbeDone ;nothing to probe
