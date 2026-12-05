@@ -306,7 +306,26 @@ static FLASHMEM bool FTTransfer(DMA_Trans_RnW RnW, uint16_t First, uint8_t *Buff
 #define BASIC_EMU_FN     FLASHMEM
 #define BASIC_EMU_CONST  PROGMEM
 #define EMU_BENCH_FN     FLASHMEM
+#ifdef Fab04_TDriveEmu
+#define EMU_BENCH_OWN_BUS
+#endif
 #include "../../../BasicAccel/EmuBench.h"
+#ifdef Fab04_TDriveEmu
+// IOH_TDriveEmu.c runs the same 6502 against the real C64. The firmware is one translation unit,
+// so there is one bus, and it asks which of the two is running.
+static bool TDEmuLive = false;
+static bool TDEmuIrq = false;   // CIA1 timer A's IRQ, timed by IOH_TDriveEmu.c
+uint8_t TDEmu_BusRead(uint16_t Addr);
+void TDEmu_BusWrite(uint16_t Addr, uint8_t Value);
+CPU6502_INLINE uint8_t BasicEmuBusRead(uint16_t Addr) { return TDEmuLive ? TDEmu_BusRead(Addr) : EmuBenchRead(Addr); }
+CPU6502_INLINE void BasicEmuBusWrite(uint16_t Addr, uint8_t Value)
+{
+   if (TDEmuLive) TDEmu_BusWrite(Addr, Value);
+   else EmuBenchWrite(Addr, Value);
+}
+CPU6502_INLINE bool Cpu6502IrqLine(void) { return TDEmuLive ? TDEmuIrq : EmuBenchIrqLine(); }
+CPU6502_INLINE bool Cpu6502TakeNmi(void) { return false; }
+#endif
 #include "../../../BasicAccel/SinePlotPrg.h"
 
 #define FTBenchRoutine  6        // and 7, with the hooks

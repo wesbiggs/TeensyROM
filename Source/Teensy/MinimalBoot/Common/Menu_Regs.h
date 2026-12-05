@@ -465,6 +465,9 @@ enum enumIOHandlers //Synch order/qty with IOHandler[] (IOHandlers.h)
    #ifdef TDrive_Agent
       IOH_TDriveAgent,
    #endif  
+   #ifdef Fab04_TDriveEmu
+      IOH_TDriveEmu,
+   #endif
 
    //*not* manually selectable, see LastSelectableIOH
       
@@ -502,4 +505,8 @@ enum enumIOHandlers //Synch order/qty with IOHandler[] (IOHandlers.h)
 #ifdef TDrive_Agent
    #undef LastSelectableIOH
    #define LastSelectableIOH  IOH_TDriveAgent   //the TDrive entries follow upstream's; the agent is last on both boards
+#endif
+#ifdef Fab04_TDriveEmu
+   #undef LastSelectableIOH
+   #define LastSelectableIOH  IOH_TDriveEmu
 #endif
