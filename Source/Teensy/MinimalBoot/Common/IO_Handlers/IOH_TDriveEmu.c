@@ -102,10 +102,12 @@ FLASHMEM static void TDE_Fail(const char *Why)
 // alike. It is unmasked for each transfer and between slices, so the main loop, the
 // drive and the way back to the menu see it as ever. Only PHI2's mask bit: the button and reset
 // detect share the vector.
+#define TDE_MaskPhi2  1   // 0 to leave isrPHI2 running, to tell the masking's effects from the rest
 static bool tdePhi2Off = false;
 
 FLASHMEM static void TDE_Phi2(bool On)
 {
+   if (!TDE_MaskPhi2) return;
    volatile uint32_t *Gpio = portOutputRegister(PHI2_PIN);
    const uint32_t Mask = digitalPinToBitMask(PHI2_PIN);
    if (!On)
