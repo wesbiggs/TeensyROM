@@ -12,21 +12,24 @@
 //   - points TDriveEmu.V at its drive, devices set, with TDriveEmuDmaWrite and TDriveEmuDmaRead
 //     as its DMA host;
 //   - asks TDriveEmuRead and TDriveEmuWrite first, in BasicEmuBusRead and BasicEmuBusWrite;
-//   - starts the 6502 with TDriveEmuReset, and calls TDriveEmuStepMain whenever BasicEmuRun stops
+//   - starts the 6502 with TDriveEmuReset, and calls TDriveEmuStep whenever BasicEmuRun stops
 //     on the JAM at TDRIVE_EMU_MAIN, after typing a line there if it wants (TDriveEmuWaiting,
-//     TDriveEmuType).
+//     TDriveEmuType); and at TDRIVE_EMU_LINE, if it set that trap too (TDriveEmuTrapLine).
 #ifndef TDRIVE_EMU_H
 #define TDRIVE_EMU_H
 
 #define TDRIVE_EMU_MBOX 0xde10                     // TD_MboxBase in IOH_TDrive.c
 #define TDRIVE_EMU_WINDOW (0xdf00 + VIO_WIN_OFS)
 #define TDRIVE_EMU_MAIN 0xa480                     // BASIC's main loop, where it asks for a line
+#define TDRIVE_EMU_LINE 0xa486                     // the main loop, just after INLIN took the line
 #define TDRIVE_EMU_KEYS 10                         // the KERNAL's keyboard buffer, $0277-$0280
 
 typedef struct {
    vio_t *V;
    bool Booted;        // BASIC has asked for its first line
    uint8_t MainByte;   // the ROM byte the trap at TDRIVE_EMU_MAIN covers
+   uint8_t LineByte;   // and at TDRIVE_EMU_LINE, while LineTrap
+   bool LineTrap;
    uint32_t Commands;  // mailbox commands answered
 } TDriveEmuState;
 
@@ -107,6 +110,7 @@ static BASIC_EMU_FN __attribute__((unused)) int TDriveEmuDmaRead(void *Ctx, uint
 static BASIC_EMU_FN __attribute__((unused)) void TDriveEmuReset(Cpu6502 *Cpu)
 {
    TDriveEmu.Booted = false;
+   TDriveEmu.LineTrap = false;
    TDriveEmu.MainByte = BasicEmu.Basic[TDRIVE_EMU_MAIN - 0xa000];
    BasicEmu.Basic[TDRIVE_EMU_MAIN - 0xa000] = 0x02;
    memset(Cpu, 0, sizeof *Cpu);
@@ -142,13 +146,26 @@ static BASIC_EMU_FN __attribute__((unused)) bool TDriveEmuPutProgram(const uint8
    return true;
 }
 
-// Runs the instruction the trap covers, and sets the trap again
-static BASIC_EMU_FN __attribute__((unused)) void TDriveEmuStepMain(Cpu6502 *Cpu)
+// After TDriveEmuReset: also stop where a line typed starts to run
+static BASIC_EMU_FN __attribute__((unused)) void TDriveEmuTrapLine(void)
 {
-   TDriveEmu.Booted = true;
-   BasicEmu.Basic[TDRIVE_EMU_MAIN - 0xa000] = TDriveEmu.MainByte;
+   TDriveEmu.LineByte = BasicEmu.Basic[TDRIVE_EMU_LINE - 0xa000];
+   BasicEmu.Basic[TDRIVE_EMU_LINE - 0xa000] = 0x02;
+   TDriveEmu.LineTrap = true;
+}
+
+// Runs the instruction the trap at PC covers, and sets the trap again
+static BASIC_EMU_FN __attribute__((unused)) void TDriveEmuStep(Cpu6502 *Cpu)
+{
+   uint8_t *At = &BasicEmu.Basic[Cpu->PC - 0xa000];
+   if (Cpu->PC == TDRIVE_EMU_MAIN)
+   {
+      TDriveEmu.Booted = true;
+      *At = TDriveEmu.MainByte;
+   }
+   else *At = TDriveEmu.LineByte;
    BasicEmuRun(Cpu, Cpu->Cycles + 1);
-   BasicEmu.Basic[TDRIVE_EMU_MAIN - 0xa000] = 0x02;
+   *At = 0x02;
 }
 
 #endif

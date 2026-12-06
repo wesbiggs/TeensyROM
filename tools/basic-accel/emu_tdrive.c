@@ -234,7 +234,7 @@ int main(int argc, char **argv)
             }
             TDriveEmuType(Lines[Typed++]);
          }
-         TDriveEmuStepMain(&Cpu);
+         TDriveEmuStep(&Cpu);
          continue;
       }
       if (Stop != Cpu6502_Budget) Why = "stopped";
