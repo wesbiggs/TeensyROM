@@ -238,6 +238,8 @@ enum FTRegs
    FTReg_Command = 0xf0, // W: command, R: status
    FTReg_Routine = 0xf1, // W/R: the routine FTCmd_Routine runs, FTRoutines index
    FTReg_A       = 0xf2, // R: the result's A, X, Y, P and Set (lo, hi)
+   FTReg_FloatmS = 0xf2, // W: FTHoldCycled's floating phase, mS
+   FTReg_DrivemS = 0xf3, // W: FTHoldCycled's driven phase, mS
    FTReg_LatencyLo = 0xf8, // R: nS from the command write to thread mode taking it up
    FTReg_ComputeLo = 0xfa, // R: nS in the port
    FTReg_WorkLo    = 0xfc, // R: nS from taking it up to letting the C64 go
@@ -311,7 +313,11 @@ static FLASHMEM bool FTTransfer(DMA_Trans_RnW RnW, uint16_t First, uint8_t *Buff
 // bits doing so, on a C64 and a C128; a bare hold of 2 s does it too. FTHoldFixed + N holds as
 // long reading one address all the while, so the bus never floats; FTHoldSweep + N reads through
 // 4 KB, which also refreshes every DRAM row. N is 1 to 63.
+// FTHoldCycle + N (N 1 to 47) holds for N seconds in turns: $DEF2 mS with nothing on the bus,
+// then $DEF3 mS reading one address. If the damage scales with the time floating, short floats
+// buy nothing; if floats under some length never do it, that length is the margin.
 #define FTHoldRoutine   16
+#define FTHoldCycle     80
 #define FTHoldFixed     128
 #define FTHoldSweep     192
 #define FTHoldChunk     4096
@@ -334,6 +340,38 @@ static FLASHMEM uint8_t FTHold(uint32_t Seconds, int Reads)  // Reads: 0 none, 1
    }
    free(Buf);
    Serial.printf("Debug: letting the C64 go (%lu reads of %u bytes, %lu failed)\n", Chunks, FTHoldChunk, Failed);
+   return Failed ? FTSt_DMAFailed : FTSt_Done;
+}
+static FLASHMEM uint8_t FTHoldCycled(uint32_t Seconds)
+{
+   const uint32_t FloatuS = FTRegs[FTReg_FloatmS - FTReg_First] * 1000u;
+   const uint32_t DriveuS = FTRegs[FTReg_DrivemS - FTReg_First] * 1000u;
+   uint8_t *Buf = (uint8_t *)malloc(FTHoldChunk);
+   if (!Buf) return FTSt_BadCommand;
+   Serial.printf("Debug: holding the C64 for %lu s, %lu mS floating then %lu mS driven\n", Seconds, FloatuS / 1000, DriveuS / 1000);
+   const uint32_t Began = micros(), TotaluS = Seconds * 1000000u;
+   uint32_t FloatingTotal = 0, Turns = 0, Chunks = 0, Failed = 0;
+   while (micros() - Began < TotaluS)
+   {
+      const uint32_t FloatBegan = micros();
+      while (micros() - FloatBegan < FloatuS && micros() - Began < TotaluS) {}
+      FloatingTotal += micros() - FloatBegan;
+      const uint32_t DriveBegan = micros();
+      for (uint32_t Driven; (Driven = micros() - DriveBegan) < DriveuS && micros() - Began < TotaluS; )
+      {
+         const uint32_t Left = DriveuS - Driven;   // uS, and about one cycle, one byte, each
+         SetUpDMA(DMA_READ, FTHoldAt, Buf, Left < FTHoldChunk ? Left : FTHoldChunk, DMA_ADDR_FIXED);
+         DMA_State = DMA_S_TransferReady;
+         if (!FinishDMA()) Failed++;
+         Chunks++;
+      }
+      Turns++;
+   }
+   free(Buf);
+   const uint32_t WalluS = micros() - Began;
+   Serial.printf("Debug: letting the C64 go: %lu turns, floating %lu.%03lu s of %lu.%03lu (%lu%%), %lu reads, %lu failed\n",
+      Turns, FloatingTotal / 1000000, FloatingTotal / 1000 % 1000, WalluS / 1000000, WalluS / 1000 % 1000,
+      (uint32_t)((uint64_t)FloatingTotal * 100 / WalluS), Chunks, Failed);
    return Failed ? FTSt_DMAFailed : FTSt_Done;
 }
 #define FTBenchResults  0xc000
@@ -515,6 +553,7 @@ static FLASHMEM uint8_t FTRunRoutine(uint32_t *ComputeCyc)
    if (Routine == FTBenchLive) return FTEmuBench(4);
    if (Routine > FTHoldSweep) return FTHold(Routine - FTHoldSweep, 2);
    if (Routine > FTHoldFixed) return FTHold(Routine - FTHoldFixed, 1);
+   if (Routine > FTHoldCycle && Routine < FTHoldFixed) return FTHoldCycled(Routine - FTHoldCycle);
    if (Routine > FTHoldRoutine && Routine < FTHoldRoutine + 64) return FTHold(Routine - FTHoldRoutine, 0);
    if (Routine >= sizeof FTRoutines / sizeof FTRoutines[0]) return FTSt_BadCommand;
 
@@ -593,7 +632,7 @@ void IO1Hndlr_Debug(uint8_t Address, bool R_Wn)
          if (Data == FTCmd_PingHalt || Data == FTCmd_Routine) DMA_State = DMA_S_StartImmediate;
 #endif
       }
-      else if (Address == FTReg_Routine) FTRegs[FTReg_Routine - FTReg_First] = Data;
+      else if (Address >= FTReg_Routine && Address <= FTReg_DrivemS) FTRegs[Address - FTReg_First] = Data;
    }
    #ifndef DbgIOTraceLog
       if (R_Wn) BigBuf[BigBufCount] |= IOTLRead;
