@@ -308,8 +308,34 @@ static FLASHMEM bool FTTransfer(DMA_Trans_RnW RnW, uint16_t First, uint8_t *Buff
 #define FTBenchLive     10
 // $DEF1 = FTHoldRoutine + N, then command 3: hold the C64 for N seconds with nothing on the bus,
 // then let it go. The TDrive BASIC Emu holds it for seconds at a time, and the C64's RAM lost
-// bits doing so, on a C64 and a C128: this asks whether the hold alone does that.
+// bits doing so, on a C64 and a C128; a bare hold of 2 s does it too. FTHoldFixed + N holds as
+// long reading one address all the while, so the bus never floats; FTHoldSweep + N reads through
+// 4 KB, which also refreshes every DRAM row. N is 1 to 63.
 #define FTHoldRoutine   16
+#define FTHoldFixed     128
+#define FTHoldSweep     192
+#define FTHoldChunk     4096
+#define FTHoldAt        0x8000
+
+static FLASHMEM uint8_t FTHold(uint32_t Seconds, int Reads)  // Reads: 0 none, 1 fixed, 2 sweep
+{
+   static const char *const Kind[3] = { "nothing on the bus", "reading one address", "reading through 4 KB" };
+   uint8_t *Buf = Reads ? (uint8_t *)malloc(FTHoldChunk) : NULL;
+   if (Reads && !Buf) return FTSt_BadCommand;
+   Serial.printf("Debug: holding the C64 for %lu s, %s\n", Seconds, Kind[Reads]);
+   uint32_t Began = millis(), Chunks = 0, Failed = 0;
+   while (millis() - Began < Seconds * 1000)
+   {
+      if (!Reads) continue;
+      SetUpDMA(DMA_READ, FTHoldAt, Buf, FTHoldChunk, Reads == 1 ? DMA_ADDR_FIXED : DMA_ADDR_INCREMENT);
+      DMA_State = DMA_S_TransferReady;
+      if (!FinishDMA()) Failed++;
+      Chunks++;
+   }
+   free(Buf);
+   Serial.printf("Debug: letting the C64 go (%lu reads of %u bytes, %lu failed)\n", Chunks, FTHoldChunk, Failed);
+   return Failed ? FTSt_DMAFailed : FTSt_Done;
+}
 #define FTBenchResults  0xc000
 #define FTBenchMaxNs    60000000000ull
 
@@ -487,14 +513,9 @@ static FLASHMEM uint8_t FTRunRoutine(uint32_t *ComputeCyc)
    uint8_t Routine = FTRegs[FTReg_Routine - FTReg_First];
    if (Routine >= FTBenchRoutine && Routine < FTBenchRoutine + 4) return FTEmuBench(Routine - FTBenchRoutine);
    if (Routine == FTBenchLive) return FTEmuBench(4);
-   if (Routine > FTHoldRoutine)
-   {
-      uint32_t Seconds = Routine - FTHoldRoutine, Began = millis();
-      Serial.printf(PSTR("Debug: holding the C64 for %lu s\n"), Seconds);
-      while (millis() - Began < Seconds * 1000) {}
-      Serial.printf(PSTR("Debug: letting the C64 go\n"));
-      return FTSt_Done;
-   }
+   if (Routine > FTHoldSweep) return FTHold(Routine - FTHoldSweep, 2);
+   if (Routine > FTHoldFixed) return FTHold(Routine - FTHoldFixed, 1);
+   if (Routine > FTHoldRoutine && Routine < FTHoldRoutine + 64) return FTHold(Routine - FTHoldRoutine, 0);
    if (Routine >= sizeof FTRoutines / sizeof FTRoutines[0]) return FTSt_BadCommand;
 
    CbmCpu Cpu;
