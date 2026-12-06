@@ -103,6 +103,7 @@ typedef struct {
    uint8_t Original[BasicEmuHook_Count];  // the ROM byte each JAM replaced
    uint32_t HookCalls[BasicEmuHook_Count], HookNative[BasicEmuHook_Count];
    uint64_t HookTicks;  // BASIC_EMU_HOOK_CLOCK's ticks in the hooks
+   uint64_t HookTicksBy[BasicEmuHook_Count];
    CbmCpu Cbm;  // a hook's registers and zero page
 } BasicEmuState;
 
@@ -245,6 +246,7 @@ static BASIC_EMU_FN __attribute__((unused)) void BasicEmuInit(const uint8_t Ram[
    memset(BasicEmu.HookCalls, 0, sizeof BasicEmu.HookCalls);
    memset(BasicEmu.HookNative, 0, sizeof BasicEmu.HookNative);
    BasicEmu.HookTicks = 0;
+   memset(BasicEmu.HookTicksBy, 0, sizeof BasicEmu.HookTicksBy);
    BasicEmu.Ddr = 0x2f;
    BasicEmu.Port = 0x37;
    BasicEmuRemap();
@@ -541,6 +543,13 @@ static BASIC_EMU_FN bool BasicEmuChrget(Cpu6502 *Cpu, bool Jmp)
    return true;
 }
 
+CPU6502_INLINE void BasicEmuHookTime(unsigned Id, uint32_t Began)
+{
+   uint32_t Ticks = (uint32_t)(BASIC_EMU_HOOK_CLOCK() - Began);
+   BasicEmu.HookTicks += Ticks;
+   BasicEmu.HookTicksBy[Id] += Ticks;
+}
+
 // Answers the hook at PC, or runs the instruction it patched over. False if PC is not a hook.
 static BASIC_EMU_FN bool BasicEmuHook(Cpu6502 *Cpu)
 {
@@ -560,7 +569,7 @@ static BASIC_EMU_FN bool BasicEmuHook(Cpu6502 *Cpu)
          BasicEmu.HookNative[BasicEmuHook_Chrget]++;
          Cpu6502Exec(Cpu, Jmp ? 0x4c : 0x20);
       }
-      BasicEmu.HookTicks += (uint32_t)(BASIC_EMU_HOOK_CLOCK() - Began);
+      BasicEmuHookTime(BasicEmuHook_Chrget, Began);
       return true;
    }
    unsigned Id = 0;
@@ -577,7 +586,7 @@ static BASIC_EMU_FN bool BasicEmuHook(Cpu6502 *Cpu)
          BasicEmu.HookNative[Id]++;
          Cpu6502Exec(Cpu, BasicEmu.Original[Id]);
       }
-      BasicEmu.HookTicks += (uint32_t)(BASIC_EMU_HOOK_CLOCK() - Began);
+      BasicEmuHookTime(Id, Began);
       return true;
    }
 
@@ -620,7 +629,7 @@ static BASIC_EMU_FN bool BasicEmuHook(Cpu6502 *Cpu)
       BasicEmu.HookNative[Id]++;
       Cpu6502Exec(Cpu, BasicEmu.Original[Id]);
    }
-   BasicEmu.HookTicks += (uint32_t)(BASIC_EMU_HOOK_CLOCK() - Began);
+   BasicEmuHookTime(Id, Began);
    return true;
 }
 

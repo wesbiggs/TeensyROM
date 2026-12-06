@@ -69,6 +69,25 @@ static bool      tdeHeld = false;    // HoldC64 succeeded: DMA_State is ours unt
 static uint8_t   tdeRun[256];
 static uint16_t  tdeRunAt, tdeRunLen;
 
+// Where a command's time goes, from TDRIVE_EMU_LINE, where it starts, to READY. (TDRIVE_EMU_MAIN):
+// printed to USB serial when it took TDE_ProfMinmS or more. Times are ARM cycles (ARM_DWT_CYCCNT).
+#define TDE_ProfMinmS  100
+enum TDEProfIn { TDE_InSlice, TDE_InRun, TDE_InFlush };
+static struct {
+   bool On;
+   uint8_t In;                         // TDE_InSlice, TDE_InRun or TDE_InFlush
+   uint32_t StartuS;
+   uint64_t Cycles, Instructions;      // the 6502's, at the start
+   uint64_t Slice, Run, Flush;         // in TDE_Slice, in BasicEmuRun, in BasicEmuFlushVideo
+   uint64_t Dma[3];                    // in DMA, by In
+   uint32_t Reads, Writes, Batches, BatchBytes, Irqs, IrqsLate;
+} tdeProf;
+
+static const char tdeHookNames[BasicEmuHook_Count][10] PROGMEM = {
+   "FADDT", "FSUBT", "FMULTT", "FDIVT", "FADD", "FSUB", "FMULT", "FDIV",
+   "FIN", "QINT", "AYINT", "VarSearch", "AryScan", "UMULT", "CHRGET",
+};
+
 FLASHMEM static void TDE_Fail(const char *Why)
 {
    Serial.printf("TDrive BASIC Emu: %s (PC $%04x), back to the menu\n", Why, tdeCpu.PC);
@@ -79,9 +98,20 @@ FLASHMEM static void TDE_Fail(const char *Why)
 
 FLASHMEM static bool TDE_Dma(DMA_Trans_RnW RnW, uint16_t Addr, uint8_t *Buf, uint32_t Len)
 {
+   uint32_t Began = ARM_DWT_CYCCNT;
    SetUpDMA(RnW, Addr, Buf, Len, DMA_ADDR_INCREMENT);
    DMA_State = DMA_S_TransferReady;
-   if (FinishDMA()) return true;
+   bool Ok = FinishDMA();
+   uint32_t Took = ARM_DWT_CYCCNT - Began;
+   tdeProf.Dma[tdeProf.In] += Took;
+   if (RnW == DMA_READ) tdeProf.Reads++;
+   else if (Len == 1) tdeProf.Writes++;
+   else
+   {
+      tdeProf.Batches++;
+      tdeProf.BatchBytes += Len;
+   }
+   if (Ok) return true;
    TDE_Fail(RnW == DMA_READ ? "a DMA read failed" : "a DMA write failed");
    return false;
 }
@@ -108,9 +138,14 @@ FLASHMEM static void TDE_IrqUpdate()
       if ((int32_t)(Now - tdeIrqAtuS) >= 0)
       {
          tdeIcr |= 1;
+         tdeProf.Irqs++;
          uint32_t Period = TDE_TimerAuS();
          tdeIrqAtuS += Period;
-         if ((int32_t)(Now - tdeIrqAtuS) >= 0) tdeIrqAtuS = Now + Period;  // a slice ran long: no burst of IRQs to catch up
+         if ((int32_t)(Now - tdeIrqAtuS) >= 0)  // a slice ran long: no burst of IRQs to catch up
+         {
+            tdeIrqAtuS = Now + Period;
+            tdeProf.IrqsLate++;
+         }
       }
    }
    TDEmuIrq = tdeIcr & tdeIcrMask & 1;
@@ -249,19 +284,85 @@ FLASHMEM static void TDE_Start()
    tdeIcr = tdeIcrMask = 0;
    tdeFlushAtuS = micros();
    TDriveEmuReset(&tdeCpu);
+   TDriveEmuTrapLine();
    TDEmuLive = true;
    Serial.printf("TDrive BASIC Emu: running, %u bytes of program\n", tdeProgram ? tdeProgramLen : 0);
 }
 
+FLASHMEM static void TDE_ProfBegin()
+{
+   memset(&tdeProf, 0, sizeof tdeProf);
+   memset(BasicEmu.HookCalls, 0, sizeof BasicEmu.HookCalls);
+   memset(BasicEmu.HookNative, 0, sizeof BasicEmu.HookNative);
+   memset(BasicEmu.HookTicksBy, 0, sizeof BasicEmu.HookTicksBy);
+   BasicEmu.HookTicks = 0;
+   tdeProf.On = true;
+   tdeProf.StartuS = micros();
+   tdeProf.Cycles = tdeCpu.Cycles;
+   tdeProf.Instructions = tdeCpu.Instructions;
+}
+
+static FLASHMEM uint32_t TDE_ProfuS(uint64_t ArmCycles) { return (uint32_t)(ArmCycles / (F_CPU_ACTUAL / 1000000)); }
+
+static FLASHMEM void TDE_ProfLine(const char *What, uint32_t uS, uint32_t WalluS)
+{
+   Serial.printf(PSTR("  %-34s %6lu.%01lu ms %3lu%%\n"), What, uS / 1000, uS / 100 % 10, (uint32_t)((uint64_t)uS * 100 / WalluS));
+}
+
+FLASHMEM static void TDE_ProfEnd()
+{
+   if (!tdeProf.On) return;
+   tdeProf.On = false;
+   uint32_t WalluS = micros() - tdeProf.StartuS;
+   if (WalluS < TDE_ProfMinmS * 1000) return;
+   uint64_t Cycles = tdeCpu.Cycles - tdeProf.Cycles;
+   uint32_t C64Hz = MeasuredVidStd == rvtcNTSC ? 1022727 : 985248;
+   uint32_t Speed10 = (uint32_t)(Cycles * 10000000 / C64Hz / WalluS);
+   uint32_t SliceuS = TDE_ProfuS(tdeProf.Slice), RunuS = TDE_ProfuS(tdeProf.Run);
+   uint32_t HookuS = TDE_ProfuS(BasicEmu.HookTicks), DmaRunuS = TDE_ProfuS(tdeProf.Dma[TDE_InRun]);
+   uint32_t FlushuS = TDE_ProfuS(tdeProf.Flush), DmaSliceuS = TDE_ProfuS(tdeProf.Dma[TDE_InSlice]);
+   Serial.printf(PSTR("TDrive BASIC Emu profile: %lu ms, %lu 6502 cycles, %lu instructions: %lu.%01lux a C64\n"),
+                 WalluS / 1000, (uint32_t)Cycles, (uint32_t)(tdeCpu.Instructions - tdeProf.Instructions), Speed10 / 10, Speed10 % 10);
+   TDE_ProfLine(PSTR("the main loop, outside the emulator"), WalluS > SliceuS ? WalluS - SliceuS : 0, WalluS);
+   TDE_ProfLine(PSTR("6502 emulation"), RunuS - HookuS - DmaRunuS, WalluS);
+   TDE_ProfLine(PSTR("hooks"), HookuS, WalluS);
+   TDE_ProfLine(PSTR("DMA from the 6502's I/O"), DmaRunuS, WalluS);
+   TDE_ProfLine(PSTR("video flush, its DMA included"), FlushuS, WalluS);
+   TDE_ProfLine(PSTR("DMA of writes left at a slice's end"), DmaSliceuS, WalluS);
+   TDE_ProfLine(PSTR("the slice's own (IRQ timer, clock)"), SliceuS - RunuS - FlushuS - DmaSliceuS, WalluS);
+   Serial.printf(PSTR("  DMA: %lu reads, %lu writes, %lu batches of %lu bytes; IRQs %lu, %lu of them late\n"),
+                 tdeProf.Reads, tdeProf.Writes, tdeProf.Batches, tdeProf.BatchBytes, tdeProf.Irqs, tdeProf.IrqsLate);
+   for (int i = 0; i < BasicEmuHook_Count; i++)
+   {
+      uint32_t Calls = BasicEmu.HookCalls[i];
+      if (!Calls) continue;
+      uint32_t uS = TDE_ProfuS(BasicEmu.HookTicksBy[i]);
+      uint32_t Ns = (uint32_t)(BasicEmu.HookTicksBy[i] * 1000 / (F_CPU_ACTUAL / 1000000) / Calls);
+      Serial.printf(PSTR("  hook %-9s %7lu calls %6lu declined %6lu.%01lu ms %6lu ns a call\n"),
+                    tdeHookNames[i], Calls, BasicEmu.HookNative[i], uS / 1000, uS / 100 % 10, Ns);
+   }
+}
+
 FLASHMEM static void TDE_Slice()
 {
+   uint32_t SliceAt = ARM_DWT_CYCCNT;
    uint32_t Began = micros();
    while (tdeState == TDE_Running && micros() - Began < TDE_SliceuS)
    {
       TDE_IrqUpdate();
+      uint32_t RunAt = ARM_DWT_CYCCNT;
+      tdeProf.In = TDE_InRun;
       Cpu6502Stop Stop = BasicEmuRun(&tdeCpu, tdeCpu.Cycles + TDE_RunCycles);
-      if (Stop == Cpu6502_Jam && tdeCpu.PC == TDRIVE_EMU_MAIN)
+      tdeProf.In = TDE_InSlice;
+      tdeProf.Run += ARM_DWT_CYCCNT - RunAt;
+      if (Stop == Cpu6502_Jam && tdeCpu.PC == TDRIVE_EMU_LINE)
       {
+         TDE_ProfBegin();
+         TDriveEmuStep(&tdeCpu);
+      }
+      else if (Stop == Cpu6502_Jam && tdeCpu.PC == TDRIVE_EMU_MAIN)
+      {
+         TDE_ProfEnd();
          if (tdeProgram && TDriveEmuWaiting())
          {
             TDriveEmuPutProgram(tdeProgram, tdeProgramLen);
@@ -269,16 +370,22 @@ FLASHMEM static void TDE_Slice()
             free(tdeProgram);
             tdeProgram = NULL;
          }
-         TDriveEmuStepMain(&tdeCpu);
+         TDriveEmuStep(&tdeCpu);
       }
       else if (Stop != Cpu6502_Budget) TDE_Fail(Stop == Cpu6502_Jam ? "the 6502 met a JAM" : "the 6502 met ANE or LXA, which it does not run");
    }
    if (tdeState == TDE_Running && micros() - tdeFlushAtuS >= TDE_FlushuS)
    {
+      uint32_t FlushAt = ARM_DWT_CYCCNT;
+      tdeProf.In = TDE_InFlush;
       BasicEmuFlushVideo();
+      TDE_RunOut();
+      tdeProf.In = TDE_InSlice;
+      tdeProf.Flush += ARM_DWT_CYCCNT - FlushAt;
       tdeFlushAtuS = micros();
    }
    TDE_RunOut();
+   tdeProf.Slice += ARM_DWT_CYCCNT - SliceAt;
 }
 
 FLASHMEM void PollingHndlr_TDriveEmu()
