@@ -96,12 +96,46 @@ FLASHMEM static void TDE_Fail(const char *Why)
    BtnPressed = true;
 }
 
+// While a slice runs, isrPHI2 is masked at its pin. The C64 is held (DMA_S_TransferReady), so
+// the interrupt has nothing to do but decode a bus nobody drives, yet its waits for RWn and the
+// PLA alone are nS_RWnReady + nS_PLAprop of every ~1 uS cycle, taken from the 6502 and the hooks
+// alike. It is unmasked for each transfer and between slices, so the main loop, the
+// drive and the way back to the menu see it as ever. Only PHI2's mask bit: the button and reset
+// detect share the vector.
+static bool tdePhi2Off = false;
+
+FLASHMEM static void TDE_Phi2(bool On)
+{
+   volatile uint32_t *Gpio = portOutputRegister(PHI2_PIN);
+   const uint32_t Mask = digitalPinToBitMask(PHI2_PIN);
+   if (!On)
+   {
+      Gpio[5] &= ~Mask;  // IMR, as the core's interrupt.c indexes it
+      tdePhi2Off = true;
+      return;
+   }
+   if (!tdePhi2Off) return;
+   Gpio[6] = Mask;      // ISR: an edge from while it was masked would enter mid-cycle
+   Gpio[5] |= Mask;
+   tdePhi2Off = false;
+   // The first entry finds LastCycCnt stale, takes itself for late and moves its timing to the
+   // past (ISRs.c, nS_MaxAdj): no transfer starts until a second has seen a normal gap.
+   for (int i = 0; i < 2; i++)
+   {
+      const uint32_t Seen = LastCycCnt, Began = ARM_DWT_CYCCNT;
+      while (LastCycCnt == Seen && ARM_DWT_CYCCNT - Began < F_CPU_ACTUAL / 100000) {}  // 10 uS: PHI2 stopped
+   }
+}
+
 FLASHMEM static bool TDE_Dma(DMA_Trans_RnW RnW, uint16_t Addr, uint8_t *Buf, uint32_t Len)
 {
    uint32_t Began = ARM_DWT_CYCCNT;
+   const bool Masked = tdePhi2Off;
+   TDE_Phi2(true);
    SetUpDMA(RnW, Addr, Buf, Len, DMA_ADDR_INCREMENT);
    DMA_State = DMA_S_TransferReady;
    bool Ok = FinishDMA();
+   if (Masked) TDE_Phi2(false);
    uint32_t Took = ARM_DWT_CYCCNT - Began;
    tdeProf.Dma[tdeProf.In] += Took;
    if (RnW == DMA_READ) tdeProf.Reads++;
@@ -198,6 +232,7 @@ FLASHMEM void TDEmu_BusWrite(uint16_t Addr, uint8_t Value)
 
 FLASHMEM void TDriveEmu_Stop()
 {
+   TDE_Phi2(true);
    TDEmuLive = false;
    tdeState = TDE_Off;
    tdeRunLen = 0;
@@ -320,6 +355,11 @@ FLASHMEM static void TDE_ProfEnd()
    uint32_t Speed10 = (uint32_t)(Cycles * 10000000 / C64Hz / WalluS);
    uint32_t SliceuS = TDE_ProfuS(tdeProf.Slice), RunuS = TDE_ProfuS(tdeProf.Run);
    uint32_t HookuS = TDE_ProfuS(BasicEmu.HookTicks), DmaRunuS = TDE_ProfuS(tdeProf.Dma[TDE_InRun]);
+   const bool Masked = tdePhi2Off;
+   struct FTBench Irq;
+   TDE_Phi2(true);
+   FTBenchIrq(&Irq);
+   if (Masked) TDE_Phi2(false);
    uint32_t FlushuS = TDE_ProfuS(tdeProf.Flush), DmaSliceuS = TDE_ProfuS(tdeProf.Dma[TDE_InSlice]);
    Serial.printf(PSTR("TDrive BASIC Emu profile: %lu ms, %lu 6502 cycles, %lu instructions: %lu.%01lux a C64\n"),
                  WalluS / 1000, (uint32_t)Cycles, (uint32_t)(tdeCpu.Instructions - tdeProf.Instructions), Speed10 / 10, Speed10 % 10);
@@ -330,6 +370,8 @@ FLASHMEM static void TDE_ProfEnd()
    TDE_ProfLine(PSTR("video flush, its DMA included"), FlushuS, WalluS);
    TDE_ProfLine(PSTR("DMA of writes left at a slice's end"), DmaSliceuS, WalluS);
    TDE_ProfLine(PSTR("the slice's own (IRQ timer, clock)"), SliceuS - RunuS - FlushuS - DmaSliceuS, WalluS);
+   Serial.printf(PSTR("  isrPHI2 and the rest, unmasked with the C64 held: %u.%02u%% of the CPU, %u ns an entry\n"),
+                 Irq.IrqPercent, Irq.IrqHundredths, Irq.IrqNs);
    Serial.printf(PSTR("  DMA: %lu reads, %lu writes, %lu batches of %lu bytes; IRQs %lu, %lu of them late\n"),
                  tdeProf.Reads, tdeProf.Writes, tdeProf.Batches, tdeProf.BatchBytes, tdeProf.Irqs, tdeProf.IrqsLate);
    for (int i = 0; i < BasicEmuHook_Count; i++)
@@ -347,6 +389,7 @@ FLASHMEM static void TDE_Slice()
 {
    uint32_t SliceAt = ARM_DWT_CYCCNT;
    uint32_t Began = micros();
+   TDE_Phi2(false);
    while (tdeState == TDE_Running && micros() - Began < TDE_SliceuS)
    {
       TDE_IrqUpdate();
@@ -384,6 +427,7 @@ FLASHMEM static void TDE_Slice()
       tdeProf.Flush += ARM_DWT_CYCCNT - FlushAt;
       tdeFlushAtuS = micros();
    }
+   TDE_Phi2(true);
    TDE_RunOut();
    tdeProf.Slice += ARM_DWT_CYCCNT - SliceAt;
 }
