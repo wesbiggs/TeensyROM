@@ -289,12 +289,20 @@ static BASIC_EMU_FN void BasicEmuToCbm(const Cpu6502 *Cpu, CbmCpu *C)
 
 static BASIC_EMU_FN void BasicEmuFromCbm(Cpu6502 *Cpu, const CbmCpu *C)
 {
-   for (int i = 2; i < 256; i++)
-      if (BasicEmu.Ram[i] != C->Zp[i])
-      {
-         BasicEmu.Ram[i] = C->Zp[i];
-         BasicEmuMarkDirty((uint16_t)i);
-      }
+   // a word at a time: byte by byte, the compare took most of a float hook's time on the TR+
+   for (int w = 0; w < 256; w += 4)
+   {
+      uint32_t Was, Now;
+      memcpy(&Was, &BasicEmu.Ram[w], 4);
+      memcpy(&Now, &C->Zp[w], 4);
+      if (Was == Now) continue;
+      for (int i = w ? w : 2; i < w + 4; i++)
+         if (BasicEmu.Ram[i] != C->Zp[i])
+         {
+            BasicEmu.Ram[i] = C->Zp[i];
+            BasicEmuMarkDirty((uint16_t)i);
+         }
+   }
    if (C->Set & CBM_SET_A) Cpu->A = C->A;
    if (C->Set & CBM_SET_X) Cpu->X = C->X;
    if (C->Set & CBM_SET_Y) Cpu->Y = C->Y;
