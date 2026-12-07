@@ -1,0 +1,361 @@
+
+; ******** Source: source/DMAHoldTest.asm
+     1                          ; DMAHoldTest: whether holding the C64 by DMA, with nothing driving its address bus, damages
+     2                          ; its RAM, and how long a stretch of float that takes.
+     3                          ;
+     4                          ; Launch it with the Special IO set to Debug: IOH_Debug's routine FTHoldCycle + N holds the C64
+     5                          ; in turns of F uS floating and D uS driven (fixed-address DMA reads) until it has floated N
+     6                          ; seconds in all. The screen is the one SinePlot showed the damage on: a hi-res bitmap at $2000,
+     7                          ; all clear, its colors at $0400. Damage shows up as lit pixels or colored cells while the
+     8                          ; program waits for a key; it then counts the bytes that changed and lists the first few.
+     9                          
+    10                             !cpu 6510
+    11                          
+    12                          CHROUT   = $ffd2
+    13                          CHRIN    = $ffcf
+    14                          GETIN    = $ffe4
+    15                          LINPRT   = $bdcd       ; prints A (high) / X (low) as an unsigned decimal
+    16                          NDX      = $c6         ; keys in the keyboard buffer
+    17                          
+    18                          FTCommand = $def0      ; W: command, R: status
+    19                          FTRoutine = $def1
+    20                          FTFloat   = $def2      ; uS, lo/hi
+    21                          FTDrive   = $def4      ; uS, lo/hi
+    22                          FTIdent   = $deff
+    23                          
+    24                          CmdRoutine  = 3
+    25                          StBusy      = 1
+    26                          StDone      = 2
+    27                          HoldCycle   = 80       ; IOH_Debug's FTHoldCycle
+    28                          Seconds     = 10       ; of floating, in all
+    29                          
+    30                          Bitmap   = $2000
+    31                          BitmapPages = 32
+    32                          Colors   = $0400
+    33                          ColorPages  = 4
+    34                          Color    = $10         ; white pixels on black
+    35                          MaxListed = 4
+    36                          
+    37                          Ptr      = $fb
+    38                          Num      = $fd         ; ReadNum's result
+    39                          
+    40                             * = $0801
+    41  0801 0b08                  !word BasicEnd
+    42  0803 ea07                  !word 2026
+    43  0805 9e                    !byte $9e
+    44  0806 32                    !byte (SysAddress/1000)+$30
+    45  0807 30                    !byte ((SysAddress/100)%10)+$30
+    46  0808 36                    !byte ((SysAddress/10)%10)+$30
+    47  0809 31                    !byte SysAddress%10+$30
+    48  080a 00                    !byte $00
+    49                          BasicEnd
+    50  080b 0000                  !word $0000
+    51                          
+    52                          SysAddress
+    53  080d adffde                lda FTIdent
+    54  0810 c946                  cmp #'F'
+    55  0812 f007                  beq +
+    56  0814 a955                  lda #<MsgNoTR
+    57  0816 a00a                  ldy #>MsgNoTR
+    58  0818 4c440a                jmp PrintMsg
+    59                          +
+    60  081b a98b               -- lda #<MsgFloat
+    61  081d a00a                  ldy #>MsgFloat
+    62  081f 20440a                jsr PrintMsg
+    63  0822 20ad09                jsr ReadNum
+    64  0825 b0f4                  bcs --
+    65  0827 a5fd                  lda Num
+    66  0829 05fe                  ora Num+1
+    67  082b f0ee                  beq --                 ; the TR refuses a hold that never floats
+    68  082d a5fd                  lda Num
+    69  082f 8df90a                sta FloatuS
+    70  0832 a5fe                  lda Num+1
+    71  0834 8dfa0a                sta FloatuS+1
+    72  0837 a9a1               -- lda #<MsgDrive
+    73  0839 a00a                  ldy #>MsgDrive
+    74  083b 20440a                jsr PrintMsg
+    75  083e 20ad09                jsr ReadNum
+    76  0841 b0f4                  bcs --
+    77  0843 a5fd                  lda Num
+    78  0845 8dfb0a                sta DriveuS
+    79  0848 a5fe                  lda Num+1
+    80  084a 8dfc0a                sta DriveuS+1
+    81                          
+    82  084d a220                  ldx #BitmapPages       ; the screen
+    83  084f a920                  lda #>Bitmap
+    84  0851 a000                  ldy #0
+    85  0853 205809                jsr Fill
+    86  0856 a204                  ldx #ColorPages
+    87  0858 a904                  lda #>Colors
+    88  085a a010                  ldy #Color
+    89  085c 205809                jsr Fill
+    90  085f ad11d0                lda $d011
+    91  0862 8dfd0a                sta SaveD011
+    92  0865 0920                  ora #$20
+    93  0867 8d11d0                sta $d011
+    94  086a ad18d0                lda $d018
+    95  086d 8dfe0a                sta SaveD018
+    96  0870 0908                  ora #$08
+    97  0872 8d18d0                sta $d018
+    98                          
+    99  0875 adf90a                lda FloatuS            ; the hold: the TR takes the bus on the command write
+   100  0878 8df2de                sta FTFloat
+   101  087b adfa0a                lda FloatuS+1
+   102  087e 8df3de                sta FTFloat+1
+   103  0881 adfb0a                lda DriveuS
+   104  0884 8df4de                sta FTDrive
+   105  0887 adfc0a                lda DriveuS+1
+   106  088a 8df5de                sta FTDrive+1
+   107  088d a95a                  lda #HoldCycle + Seconds
+   108  088f 8df1de                sta FTRoutine
+   109  0892 a903                  lda #CmdRoutine
+   110  0894 8df0de                sta FTCommand
+   111  0897 adf0de             -  lda FTCommand
+   112  089a c901                  cmp #StBusy
+   113  089c f0f9                  beq -
+   114  089e 8dff0a                sta Status
+   115                          
+   116  08a1 a900                  lda #0                 ; the screen stays up until a key
+   117  08a3 85c6                  sta NDX
+   118  08a5 20e4ff             -  jsr GETIN
+   119  08a8 f0fb                  beq -
+   120                          
+   121  08aa a900                  lda #0                 ; the damage, before text mode writes to $0400
+   122  08ac 8d000b                sta Changed
+   123  08af 8d010b                sta Changed+1
+   124  08b2 8d020b                sta Listed
+   125  08b5 a220                  ldx #BitmapPages
+   126  08b7 a920                  lda #>Bitmap
+   127  08b9 a000                  ldy #0
+   128  08bb 206c09                jsr Scan
+   129  08be a204                  ldx #ColorPages
+   130  08c0 a904                  lda #>Colors
+   131  08c2 a010                  ldy #Color
+   132  08c4 206c09                jsr Scan
+   133                          
+   134  08c7 adfd0a                lda SaveD011
+   135  08ca 8d11d0                sta $d011
+   136  08cd adfe0a                lda SaveD018
+   137  08d0 8d18d0                sta $d018
+   138  08d3 a9b6                  lda #<MsgResult
+   139  08d5 a00a                  ldy #>MsgResult
+   140  08d7 20440a                jsr PrintMsg
+   141  08da aef90a                ldx FloatuS
+   142  08dd adfa0a                lda FloatuS+1
+   143  08e0 20cdbd                jsr LINPRT
+   144  08e3 a9be                  lda #<MsgResult2
+   145  08e5 a00a                  ldy #>MsgResult2
+   146  08e7 20440a                jsr PrintMsg
+   147  08ea aefb0a                ldx DriveuS
+   148  08ed adfc0a                lda DriveuS+1
+   149  08f0 20cdbd                jsr LINPRT
+   150  08f3 a9ca                  lda #<MsgResult3
+   151  08f5 a00a                  ldy #>MsgResult3
+   152  08f7 20440a                jsr PrintMsg
+   153  08fa adff0a                lda Status
+   154  08fd c902                  cmp #StDone
+   155  08ff f014                  beq +
+   156  0901 a9de                  lda #<MsgStatus
+   157  0903 a00a                  ldy #>MsgStatus
+   158  0905 20440a                jsr PrintMsg
+   159  0908 aeff0a                ldx Status
+   160  090b a900                  lda #0
+   161  090d 20cdbd                jsr LINPRT
+   162  0910 a90d                  lda #13
+   163  0912 20d2ff                jsr CHROUT
+   164  0915 ae000b             +  ldx Changed
+   165  0918 ad010b                lda Changed+1
+   166  091b 20cdbd                jsr LINPRT
+   167  091e a9e9                  lda #<MsgChanged
+   168  0920 a00a                  ldy #>MsgChanged
+   169  0922 20440a                jsr PrintMsg
+   170  0925 a200                  ldx #0
+   171  0927 ec020b             -  cpx Listed
+   172  092a f02b                  beq +
+   173  092c 8e030b                stx Index
+   174  092f bd0f0b                lda ListHi,x
+   175  0932 202e0a                jsr PrintHex
+   176  0935 ae030b                ldx Index
+   177  0938 bd0b0b                lda ListLo,x
+   178  093b 202e0a                jsr PrintHex
+   179  093e a93d                  lda #'='
+   180  0940 20d2ff                jsr CHROUT
+   181  0943 ae030b                ldx Index
+   182  0946 bd130b                lda ListVal,x
+   183  0949 202e0a                jsr PrintHex
+   184  094c a90d                  lda #13
+   185  094e 20d2ff                jsr CHROUT
+   186  0951 ae030b                ldx Index
+   187  0954 e8                    inx
+   188  0955 d0d0                  bne -
+   189  0957 60                 +  rts
+   190                          
+   191                          ; X pages from page A on, every byte Y
+   192                          Fill
+   193  0958 85fc                  sta Ptr+1
+   194  095a a900                  lda #0
+   195  095c 85fb                  sta Ptr
+   196  095e 98                    tya
+   197  095f a000                  ldy #0
+   198  0961 91fb               -  sta (Ptr),y
+   199  0963 c8                    iny
+   200  0964 d0fb                  bne -
+   201  0966 e6fc                  inc Ptr+1
+   202  0968 ca                    dex
+   203  0969 d0f6                  bne -
+   204  096b 60                    rts
+   205                          
+   206                          ; X pages from page A on, against Y: counts the bytes that differ, lists the first MaxListed
+   207                          Scan
+   208  096c 85fc                  sta Ptr+1
+   209  096e 8c040b                sty Expect
+   210  0971 a900                  lda #0
+   211  0973 85fb                  sta Ptr
+   212  0975 a000                  ldy #0
+   213  0977 b1fb               -  lda (Ptr),y
+   214  0979 cd040b                cmp Expect
+   215  097c f026                  beq ++
+   216  097e 48                    pha
+   217  097f ee000b                inc Changed
+   218  0982 d003                  bne +
+   219  0984 ee010b                inc Changed+1
+   220  0987 8e050b             +  stx SaveX
+   221  098a ae020b                ldx Listed
+   222  098d e004                  cpx #MaxListed
+   223  098f 68                    pla
+   224  0990 b00f                  bcs +
+   225  0992 9d130b                sta ListVal,x
+   226  0995 98                    tya
+   227  0996 9d0b0b                sta ListLo,x
+   228  0999 a5fc                  lda Ptr+1
+   229  099b 9d0f0b                sta ListHi,x
+   230  099e ee020b                inc Listed
+   231  09a1 ae050b             +  ldx SaveX
+   232  09a4 c8                 ++ iny
+   233  09a5 d0d0                  bne -
+   234  09a7 e6fc                  inc Ptr+1
+   235  09a9 ca                    dex
+   236  09aa d0cb                  bne -
+   237  09ac 60                    rts
+   238                          
+   239                          ; a line of decimal digits from the keyboard into Num; carry set if it is empty, holds anything
+   240                          ; else, or is over 65535
+   241                          ReadNum
+   242  09ad a900                  lda #0
+   243  09af 85fd                  sta Num
+   244  09b1 85fe                  sta Num+1
+   245  09b3 8d060b                sta Digits
+   246  09b6 8d080b                sta Bad
+   247  09b9 20cfff             -  jsr CHRIN
+   248  09bc c90d                  cmp #13
+   249  09be f018                  beq ++
+   250  09c0 c920                  cmp #' '
+   251  09c2 f0f5                  beq -
+   252  09c4 38                    sec
+   253  09c5 e930                  sbc #'0'
+   254  09c7 c90a                  cmp #10
+   255  09c9 b008                  bcs +
+   256  09cb 20eb09                jsr AddDigit
+   257  09ce ee060b                inc Digits
+   258  09d1 d0e6                  bne -
+   259  09d3 ee080b             +  inc Bad                ; keep reading to the end of the line
+   260  09d6 d0e1                  bne -
+   261  09d8 a90d               ++ lda #13
+   262  09da 20d2ff                jsr CHROUT
+   263  09dd ad080b                lda Bad
+   264  09e0 d007                  bne +
+   265  09e2 ad060b                lda Digits
+   266  09e5 f002                  beq +
+   267  09e7 18                    clc
+   268  09e8 60                    rts
+   269  09e9 38                 +  sec
+   270  09ea 60                    rts
+   271                          
+   272                          ; Num = Num * 10 + A; Bad set on overflow
+   273                          AddDigit
+   274  09eb 8d070b                sta Digit
+   275  09ee a5fe                  lda Num+1
+   276  09f0 8d0a0b                sta Temp+1
+   277  09f3 a5fd                  lda Num
+   278  09f5 8d090b                sta Temp
+   279  09f8 06fd                  asl Num                ; *2
+   280  09fa 26fe                  rol Num+1
+   281  09fc b02c                  bcs Over
+   282  09fe 06fd                  asl Num                ; *4
+   283  0a00 26fe                  rol Num+1
+   284  0a02 b026                  bcs Over
+   285  0a04 18                    clc                    ; *5
+   286  0a05 a5fd                  lda Num
+   287  0a07 6d090b                adc Temp
+   288  0a0a 85fd                  sta Num
+   289  0a0c a5fe                  lda Num+1
+   290  0a0e 6d0a0b                adc Temp+1
+   291  0a11 85fe                  sta Num+1
+   292  0a13 b015                  bcs Over
+   293  0a15 06fd                  asl Num                ; *10
+   294  0a17 26fe                  rol Num+1
+   295  0a19 b00f                  bcs Over
+   296  0a1b 18                    clc
+   297  0a1c a5fd                  lda Num
+   298  0a1e 6d070b                adc Digit
+   299  0a21 85fd                  sta Num
+   300  0a23 9004                  bcc +
+   301  0a25 e6fe                  inc Num+1
+   302  0a27 f001                  beq Over
+   303  0a29 60                 +  rts
+   304                          Over
+   305  0a2a ee080b                inc Bad
+   306  0a2d 60                    rts
+   307                          
+   308                          PrintHex
+   309  0a2e 48                    pha
+   310  0a2f 4a                    lsr
+   311  0a30 4a                    lsr
+   312  0a31 4a                    lsr
+   313  0a32 4a                    lsr
+   314  0a33 20390a                jsr +
+   315  0a36 68                    pla
+   316  0a37 290f                  and #$0f
+   317  0a39 c90a               +  cmp #10
+   318  0a3b 9002                  bcc +
+   319  0a3d 6906                  adc #'A' - '0' - 10 - 1   ; carry is set
+   320  0a3f 6930               +  adc #'0'
+   321  0a41 4cd2ff                jmp CHROUT
+   322                          
+   323                          PrintMsg
+   324  0a44 85fb                  sta Ptr
+   325  0a46 84fc                  sty Ptr+1
+   326  0a48 a000                  ldy #0
+   327  0a4a b1fb               -  lda (Ptr),y
+   328  0a4c f006                  beq +
+   329  0a4e 20d2ff                jsr CHROUT
+   330  0a51 c8                    iny
+   331  0a52 d0f6                  bne -
+   332  0a54 60                 +  rts
+   333                          
+   334  0a55 4e4f205452204445...MsgNoTR    !pet "no tr debug io at $de00: set the special io to debug", 13, 0
+   335  0a8b 0d464c4f41542055...MsgFloat   !pet 13, "float us (1-65535)? ", 0
+   336  0aa1 4452495645205553...MsgDrive   !pet "drive us (0-65535)? ", 0
+   337  0ab6 93464c4f41542000   MsgResult  !pet 147, "float ", 0
+   338  0abe 2055532c20445249...MsgResult2 !pet " us, drive ", 0
+   339  0aca 2055532c20313020...MsgResult3 !pet " us, 10 s floating", 13, 0
+   340  0ade 5452205354415455...MsgStatus  !pet "tr status ", 0
+   341  0ae9 2042595445532043...MsgChanged !pet " bytes changed", 13, 0
+   342                          
+   343  0af9 0000               FloatuS  !word 0
+   344  0afb 0000               DriveuS  !word 0
+   345  0afd 00                 SaveD011 !byte 0
+   346  0afe 00                 SaveD018 !byte 0
+   347  0aff 00                 Status   !byte 0
+   348  0b00 0000               Changed  !word 0
+   349  0b02 00                 Listed   !byte 0
+   350  0b03 00                 Index    !byte 0
+   351  0b04 00                 Expect   !byte 0
+   352  0b05 00                 SaveX    !byte 0
+   353  0b06 00                 Digits   !byte 0
+   354  0b07 00                 Digit    !byte 0
+   355  0b08 00                 Bad      !byte 0
+   356  0b09 0000               Temp     !word 0
+   357  0b0b 00000000           ListLo   !fill MaxListed
+   358  0b0f 00000000           ListHi   !fill MaxListed
+   359  0b13 00000000           ListVal  !fill MaxListed

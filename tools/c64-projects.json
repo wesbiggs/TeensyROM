@@ -226,6 +226,15 @@
         { "assembler": "acme", "source": "source/FloatHandoff.asm", "output": "FloatHandoff.prg", "format": "cbm", "labels": "FloatHandoff.labels" }
       ],
       "headers": []
+    },
+    {
+      "name": "DMAHoldTest",
+      "description": "Holds the C64 by DMA through IOH_Debug's cycled hold, in turns of floating and driven address bus, over a cleared hi-res bitmap, then counts the RAM bytes that changed. Run with the Special IO set to Debug. Not embedded in the firmware, so it has no header.",
+      "dir": "Source/C64/DMAHoldTest",
+      "steps": [
+        { "assembler": "acme", "source": "source/DMAHoldTest.asm", "output": "DMAHoldTest.prg", "format": "cbm", "labels": "DMAHoldTest.labels" }
+      ],
+      "headers": []
     }
   ]
 }
