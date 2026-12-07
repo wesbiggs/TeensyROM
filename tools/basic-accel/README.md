@@ -552,10 +552,11 @@ DMA. LOAD and SAVE on TDrive's devices are answered in C (`BasicAccel/TDriveEmu.
 loads from the BASIC prompt without leaving the emulator. The emulator runs in 1 ms slices from
 `loop()`, so USB, TCP and the drive keep running.
 
-The Rugg/Feldman benchmarks on a breadbin C64, loaded with TDrive at the BASIC prompt, in TI
-jiffies; each listing's last line is `PRINT TI:END` in place of the model's store. Native is the
-same listing on the same C64 at the stock BASIC prompt; the model's native times above are 2.5%
-higher on every benchmark.
+The Rugg/Feldman benchmarks on an NTSC breadbin C64, loaded with TDrive at the BASIC prompt, in
+TI jiffies; each listing's last line is `PRINT TI:END` in place of the model's store. Native is
+the same listing on the same C64 at the stock BASIC prompt. The model's native times above are
+PAL, and 2.5% higher on every benchmark: after badlines, an NTSC jiffy leaves the CPU about 16,050
+cycles to PAL's 15,590, 2.9% more.
 
 | | Native | TDrive BASIC Emu | Speedup |
 |---|---|---|---|
