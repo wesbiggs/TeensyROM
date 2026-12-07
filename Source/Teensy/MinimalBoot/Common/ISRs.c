@@ -20,6 +20,7 @@
 
 #ifdef Fab04_FullDMACapable
    extern void DMATransferISR();
+   extern void DMADrivenTransfer();
 #endif
 
 // The USB controller's registers sit behind the same CPU bus port as the GPIO isrPHI2
@@ -300,6 +301,13 @@ FASTRUN void isrPHI2()
                SnoopTap_ImmediateAssert();
                DMA_State = DMA_S_ActiveReady;
                return;
+#if defined(Fab04_FullDMACapable) && (!defined(MinimumBuild) || defined(FeatVMHost))  //as DMATransferISR's call
+            case DMA_S_StartDriven:
+               WaitUntil_nS(nS_DMAAssert);
+               SetDMAAssert;
+               DMADrivenTransfer();
+               return;
+#endif
          }
       }
       

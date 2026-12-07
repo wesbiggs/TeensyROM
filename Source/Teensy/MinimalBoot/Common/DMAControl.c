@@ -689,4 +689,26 @@ void DMATransferISR()
    DMA_State = DMA_AutoRun ? DMA_S_StartDisable : DMA_S_TransferComplete;
 }
 
+// A held C64 still runs a RAM access in every phase 2, and with nothing driving the address bus
+// some machines write one DRAM row's cells into another: on a C128 within 1 mS of such cycles,
+// and on a breadbin C64 over minutes of the few each transfer's start and end left. So this one
+// runs whole in the Phi2 low the assert was made in: the first address goes out for the very
+// next phase 2, and /DMA is let go at the fall after the last byte. Only the cycles the VIC's BA
+// takes stay undriven. No safe freeze: the CPU must be in a loop that only reads, or a write it
+// was making is lost.
+void DMADrivenTransfer()
+{
+   for (;;)
+   {
+      const bool Ours = DMAByte(&DMA_Buffer[DMA_Count]);
+      if (Ours && ++DMA_Count == DMA_Length) break;
+      if (!Ours) while(!GP6_Phi2(ReadGPIO6)); //the VIC's cycle: to its end
+      while(GP6_Phi2(ReadGPIO6)); //Find phi2 falling
+      StartCycCnt = ARM_DWT_CYCCNT;
+   }
+   while(GP6_Phi2(ReadGPIO6)); //the fall after the last byte
+   SetDMADeassert;
+   DMA_State = DMA_S_DisableReady;
+}
+
 #endif
