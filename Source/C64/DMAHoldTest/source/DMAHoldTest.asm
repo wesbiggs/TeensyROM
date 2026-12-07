@@ -6,6 +6,10 @@
 ; seconds in all. The screen is the one SinePlot showed the damage on: a hi-res bitmap at $2000,
 ; all clear, its colors at $0400. Damage shows up as lit pixels or colored cells while the
 ; program waits for a key; it then counts the bytes that changed and lists the first few.
+; The TR checks the rest of RAM too, and puts it back before letting go, so this program and
+; BASIC survive the hold; it reports what it found here and in full on Serial.
+; Two controls: a hold that reads one address throughout (no floating phase), and no hold at all,
+; for NoHoldJiffies.
 
    !cpu 6510
 
@@ -26,6 +30,10 @@ StBusy      = 1
 StDone      = 2
 HoldCycle   = 80       ; IOH_Debug's FTHoldCycle
 Seconds     = 10       ; of floating, in all
+NoHoldJiffies = 1200   ; 20 s, as long as a 1:1 floating run
+TestFloat   = 1
+TestDriven  = 2
+TestNoHold  = 3
 
 Bitmap   = $2000
 BitmapPages = 32
@@ -36,6 +44,7 @@ MaxListed = 4
 
 Ptr      = $fb
 Num      = $fd         ; ReadNum's result
+TIME     = $a0         ; the jiffy clock, high byte first
 
    * = $0801
    !word BasicEnd
@@ -57,6 +66,26 @@ SysAddress
    ldy #>MsgNoTR
    jmp PrintMsg
 +
+-- lda #<MsgTest
+   ldy #>MsgTest
+   jsr PrintMsg
+   jsr ReadNum
+   bcs --
+   lda Num+1
+   bne --
+   lda Num
+   beq --
+   cmp #TestNoHold + 1
+   bcs --
+   sta Test
+   lda #0
+   sta FloatuS
+   sta FloatuS+1
+   sta DriveuS
+   sta DriveuS+1
+   lda Test
+   cmp #TestFloat
+   bne Ready
 -- lda #<MsgFloat
    ldy #>MsgFloat
    jsr PrintMsg
@@ -64,7 +93,7 @@ SysAddress
    bcs --
    lda Num
    ora Num+1
-   beq --                 ; the TR refuses a hold that never floats
+   beq --                 ; zero would be the driven control
    lda Num
    sta FloatuS
    lda Num+1
@@ -79,6 +108,7 @@ SysAddress
    lda Num+1
    sta DriveuS+1
 
+Ready
    ldx #BitmapPages       ; the screen
    lda #>Bitmap
    ldy #0
@@ -96,7 +126,26 @@ SysAddress
    ora #$08
    sta $d018
 
-   lda FloatuS            ; the hold: the TR takes the bus on the command write
+   lda Test
+   cmp #TestNoHold
+   bne +
+   lda TIME+2
+   sta Began
+   lda TIME+1
+   sta Began+1
+-  sec
+   lda TIME+2
+   sbc Began
+   tax
+   lda TIME+1
+   sbc Began+1
+   cpx #<NoHoldJiffies
+   sbc #>NoHoldJiffies
+   bcc -
+   lda #StDone
+   sta Status
+   jmp Held
++  lda FloatuS            ; the hold: the TR takes the bus on the command write
    sta FTFloat
    lda FloatuS+1
    sta FTFloat+1
@@ -112,7 +161,16 @@ SysAddress
    cmp #StBusy
    beq -
    sta Status
+   lda FTFloat            ; what the TR found in all of RAM, and put back
+   sta TRChanged
+   lda FTFloat+1
+   sta TRChanged+1
+   lda FTDrive
+   sta TRRepaired
+   lda FTDrive+1
+   sta TRRepaired+1
 
+Held
    lda #0                 ; the screen stays up until a key
    sta NDX
 -  jsr GETIN
@@ -135,6 +193,9 @@ SysAddress
    sta $d011
    lda SaveD018
    sta $d018
+   lda Test
+   cmp #TestFloat
+   bne +
    lda #<MsgResult
    ldy #>MsgResult
    jsr PrintMsg
@@ -149,7 +210,34 @@ SysAddress
    jsr LINPRT
    lda #<MsgResult3
    ldy #>MsgResult3
+   jmp ++
++  cmp #TestDriven
+   bne +
+   lda #<MsgDriven
+   ldy #>MsgDriven
+   jmp ++
++  lda #<MsgNoHold
+   ldy #>MsgNoHold
+++ jsr PrintMsg
+   lda Test
+   cmp #TestNoHold
+   beq +
+   lda #<MsgTR
+   ldy #>MsgTR
    jsr PrintMsg
+   ldx TRChanged
+   lda TRChanged+1
+   jsr LINPRT
+   lda #<MsgTR2
+   ldy #>MsgTR2
+   jsr PrintMsg
+   ldx TRRepaired
+   lda TRRepaired+1
+   jsr LINPRT
+   lda #<MsgTR3
+   ldy #>MsgTR3
+   jsr PrintMsg
++
    lda Status
    cmp #StDone
    beq +
@@ -332,14 +420,24 @@ PrintMsg
 +  rts
 
 MsgNoTR    !pet "no tr debug io at $de00: set the special io to debug", 13, 0
-MsgFloat   !pet 13, "float us (1-65535)? ", 0
+MsgTest    !pet 13, "1 floating, 2 driven only, 3 no hold? ", 0
+MsgFloat   !pet "float us (1-65535)? ", 0
 MsgDrive   !pet "drive us (0-65535)? ", 0
+MsgDriven  !pet 147, "driven only, 10 s", 13, 0
+MsgNoHold  !pet 147, "no hold, 20 s", 13, 0
+MsgTR      !pet "tr: ", 0
+MsgTR2     !pet " bytes changed in 44k,", 13, "    ", 0
+MsgTR3     !pet " outside the screen put back", 13, 0
 MsgResult  !pet 147, "float ", 0
 MsgResult2 !pet " us, drive ", 0
 MsgResult3 !pet " us, 10 s floating", 13, 0
 MsgStatus  !pet "tr status ", 0
-MsgChanged !pet " bytes changed", 13, 0
+MsgChanged !pet " screen bytes changed", 13, 0
 
+Test     !byte 0
+Began    !word 0
+TRChanged  !word 0
+TRRepaired !word 0
 FloatuS  !word 0
 DriveuS  !word 0
 SaveD011 !byte 0

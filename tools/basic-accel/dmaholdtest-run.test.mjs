@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Runs Source/C64/DMAHoldTest in mos6502.mjs on the real BASIC and KERNAL ROMs, against a model
-// of IOH_Debug's cycled hold that records what it was asked for and may damage RAM as a held
-// C64 does. That checks the program's input, screen set-up and damage count before it meets a
-// board.
+// of IOH_Debug's cycled hold that records what it was asked for, may damage RAM as a held C64
+// does, and reports its own counts. That checks the program's input, screen set-up, controls
+// and damage count before it meets a board.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -39,8 +39,9 @@ function build() {
   return { prg: fs.readFileSync(prg), symbols };
 }
 
-// typed: the lines CHRIN returns; damage(ram): what the hold does to RAM; status: what it reports
-function run({ prg, symbols }, typed, damage = () => {}, status = 2) {
+// typed: the lines CHRIN returns; damage(ram): what the hold does to RAM; status and counts
+// ([changed, put back]): what the TR reports
+function run({ prg, symbols }, typed, { damage = () => {}, status = 2, counts = [0, 0] } = {}) {
   const kernal = fs.readFileSync(KERNAL);
   const ram = new Uint8Array(0x10000);
   ram.set(prg.subarray(2), prg[0] | prg[1] << 8);
@@ -65,6 +66,7 @@ function run({ prg, symbols }, typed, damage = () => {}, status = 2) {
         holds.push({ routine: ft[1], floatuS: ft[2] | ft[3] << 8, driveuS: ft[4] | ft[5] << 8,
           bitmap: !!(vic[0x11] & 0x20) && !!(vic[0x18] & 0x08) });
         damage(ram);
+        ft.set([counts[0] & 0xff, counts[0] >> 8, counts[1] & 0xff, counts[1] >> 8], 2);
         ft[0] = status;
         return;
       }
@@ -80,42 +82,60 @@ function run({ prg, symbols }, typed, damage = () => {}, status = 2) {
   cpu.s = 0xff;
   cpu.pc = symbols.SysAddress;
   cpu.push16(RETURN_TO - 1);
+  let jiffies = 0;
   for (let i = 0; i < 5_000_000 && cpu.pc !== RETURN_TO; i++) {
+    if (i % 200 === 0) { jiffies++; ram[0xa2] = jiffies & 0xff; ram[0xa1] = jiffies >> 8 & 0xff; ram[0xa0] = jiffies >> 16; }
     if (cpu.pc === CHROUT) { output += String.fromCharCode(cpu.a); ret(cpu.a, 0); continue; }
     if (cpu.pc === CHRIN) { assert.ok(input.length, `CHRIN past the typed input:\n${output}`); ret(input.shift(), 0); continue; }
     if (cpu.pc === GETIN) { ret(0x20, 0); continue; }
     cpu.step();
   }
   assert.equal(cpu.pc, RETURN_TO, 'the program did not finish');
-  return { holds, output: output.replace(/\r/g, '\n'), vic };
+  return { holds, output: output.replace(/\r/g, '\n'), vic, jiffies };
 }
 
 test('DMAHoldTest asks for the hold it was given, on the bitmap, and finds nothing changed', { skip }, () => {
-  const r = run(build(), ['1500', '250']);
+  const r = run(build(), ['1', '1500', '250'], { counts: [3, 2] });
   assert.deepEqual(r.holds, [{ routine: 90, floatuS: 1500, driveuS: 250, bitmap: true }]);
   assert.match(r.output, /float 1500 us, drive 250 us/i);
-  assert.match(r.output, /\n0 bytes changed/i);
+  assert.match(r.output, /tr: 3 bytes changed in 44k,\n +2 outside the screen put back/i);
+  assert.match(r.output, /\n0 screen bytes changed/i);
   assert.equal(r.vic[0x11], 0x1b, 'text mode back');
   assert.equal(r.vic[0x18], 0x15);
 });
 
 test('DMAHoldTest counts the bytes a hold changed, in the bitmap and its colors', { skip }, () => {
-  const r = run(build(), ['3000', '0'], (ram) => {
+  const r = run(build(), ['1', '3000', '0'], { damage: (ram) => {
     for (let row = 0x2017; row < 0x4000; row += 0x80) ram[row] |= 0x20;
     ram[0x0497] = 0x30;
-  });
-  assert.match(r.output, /\n65 bytes changed/i);
+  } });
+  assert.match(r.output, /\n65 screen bytes changed/i);
   assert.match(r.output, /2017=20\n2097=20\n2117=20\n2197=20\n/i);
   assert.doesNotMatch(r.output, /0497/i, 'only the first four listed');
 });
 
 test('DMAHoldTest asks again for a number it cannot take', { skip }, () => {
-  const r = run(build(), ['', 'abc', '0', '70000', '65535', '1 2']);
+  const r = run(build(), ['0', '4', '1', '', 'abc', '0', '70000', '65535', '1 2']);
   assert.deepEqual(r.holds.map((h) => [h.floatuS, h.driveuS]), [[65535, 12]]);
+  assert.equal(r.output.match(/2 driven only/gi).length, 3);
   assert.equal(r.output.match(/float us/gi).length, 5);
 });
 
+test('DMAHoldTest\'s driven control asks for a hold with no floating phase', { skip }, () => {
+  const r = run(build(), ['2'], { counts: [0, 0] });
+  assert.deepEqual(r.holds, [{ routine: 90, floatuS: 0, driveuS: 0, bitmap: true }]);
+  assert.match(r.output, /driven only, 10 s\ntr: 0 bytes changed/i);
+});
+
+test('DMAHoldTest\'s no-hold control waits 20 s without the TR', { skip }, () => {
+  const r = run(build(), ['3']);
+  assert.deepEqual(r.holds, []);
+  assert.ok(r.jiffies >= 1200, `waited ${r.jiffies} jiffies`);
+  assert.match(r.output, /no hold, 20 s\n0 screen bytes changed/i);
+  assert.doesNotMatch(r.output, /tr:/i);
+});
+
 test('DMAHoldTest reports a status other than done', { skip }, () => {
-  const r = run(build(), ['10', '10'], () => {}, 7);
+  const r = run(build(), ['1', '10', '10'], { status: 7 });
   assert.match(r.output, /tr status 7/i);
 });
