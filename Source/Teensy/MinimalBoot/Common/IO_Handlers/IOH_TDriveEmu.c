@@ -271,6 +271,7 @@ FLASHMEM void TDriveEmu_Stop()
    tdeProgram = NULL;
    if (tdeHeld) DMA_State = DMA_S_DisableReady;   // SetUpMainMenuROM dropped /DMA itself
    tdeHeld = tdeParked = false;
+   tdeProf.On = false;               // a command the way out cut short: its profile is not the next run's
 }
 
 FLASHMEM void InitHndlr_TDriveEmu()
