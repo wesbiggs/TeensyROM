@@ -195,7 +195,9 @@ enum DMA_States  //used with DMA_State
 
    //used by REU and CRT pause/bank swap:
    DMA_S_StartImmediate,        //activate immediately (current cycle)            -> DMA_S_ActiveReady
-   
+
+   //used by the TDrive BASIC Emu, with the 6510 in a loop that only reads:
+   DMA_S_StartDriven,           //activate now, transfer, release: no held cycle left undriven -> DMA_S_DisableReady
 };
 
 #define DMA_TIMEOUT_CYCLES  5000

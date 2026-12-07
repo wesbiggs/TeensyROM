@@ -151,19 +151,18 @@ FLASHMEM static bool TDE_Dma(DMA_Trans_RnW RnW, uint16_t Addr, uint8_t *Buf, uin
    uint32_t Began = ARM_DWT_CYCCNT;
    const bool Masked = tdePhi2Off;
    TDE_Phi2(true);
-   bool Ok = true;
+   bool Ok;
+   SetUpDMA(RnW, Addr, Buf, Len, DMA_ADDR_INCREMENT);
    if (tdeParked)
    {
-      DMA_State = DMA_S_StartImmediate;
-      Ok = WaitForDMAState(DMA_S_ActiveReady, DMA_HANDSHAKE_CEILING_mS);
+      DMA_State = DMA_S_StartDriven;
+      Ok = WaitForDMAState(DMA_S_DisableReady, DMATransferCeilingmS(Len));
    }
-   if (Ok)
+   else
    {
-      SetUpDMA(RnW, Addr, Buf, Len, DMA_ADDR_INCREMENT);
       DMA_State = DMA_S_TransferReady;
       Ok = FinishDMA();
    }
-   if (tdeParked) Ok = CloseDMA() && Ok;
    if (Masked) TDE_Phi2(false);
    uint32_t Took = ARM_DWT_CYCCNT - Began;
    tdeProf.Dma[tdeProf.In] += Took;
