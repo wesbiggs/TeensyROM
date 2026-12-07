@@ -315,9 +315,13 @@ static FLASHMEM bool FTTransfer(DMA_Trans_RnW RnW, uint16_t First, uint8_t *Buff
 // 4 KB, which also refreshes every DRAM row. N is 1 to 63.
 // FTHoldCycle + N (N 1 to 47) holds in turns of $DEF2/3 uS with nothing on the bus, then
 // $DEF4/5 uS reading one address, until it has floated N seconds in all (or FTHoldCapuS has
-// passed: FTSt_HoldCapped). On a breadbin C64, floats of 1 mS did no harm where 10 mS ones did,
-// so damage needs some length of float, and the driven turns reset it. Each driven turn is at
-// least one DMA transfer, whose set-up and release leave a few cycles floating too.
+// passed: FTSt_HoldCapped). With $DEF2/3 zero it reads one address for N seconds instead, the
+// control with no floating phase. Each driven turn is at least one DMA transfer, whose set-up
+// and release leave a few cycles floating too.
+// The hold damages the program that asked for it, so its RAM is read before and after: the
+// changes go to Serial, their count to $DEF2/3, and everything but the screen DMAHoldTest
+// shows them on ($0400-$07FF, $2000-$3FFF) is put back, counted at $DEF4/5. RAM under the ROMs
+// and I/O is not checked.
 #define FTHoldRoutine   16
 #define FTHoldCycle     80
 #define FTHoldCapuS     120000000u
@@ -325,6 +329,63 @@ static FLASHMEM bool FTTransfer(DMA_Trans_RnW RnW, uint16_t First, uint8_t *Buff
 #define FTHoldSweep     192
 #define FTHoldChunk     4096
 #define FTHoldAt        0x8000
+
+struct FTSpan { uint16_t First; uint16_t Len; };
+static const FTSpan FTChecked[] = { { 0x0000, 0xa000 }, { 0xc000, 0x1000 } };
+static const FTSpan FTRepaired[] = { { 0x0000, 0x0400 }, { 0x0800, 0x1800 }, { 0x4000, 0x6000 }, { 0xc000, 0x1000 } };
+#define FTCheckedLen    0xb000
+#define FTListed        16
+
+static FLASHMEM bool FTDma(bool Read, uint16_t First, uint8_t *Buf, uint32_t Len, bool Fixed)
+{
+   SetUpDMA(Read ? DMA_READ : DMA_WRITE, First, Buf, Len, Fixed ? DMA_ADDR_FIXED : DMA_ADDR_INCREMENT);
+   DMA_State = DMA_S_TransferReady;
+   return FinishDMA();
+}
+
+static FLASHMEM bool FTSnapshot(uint8_t *Snap)
+{
+   for (const FTSpan &S : FTChecked)
+   {
+      if (!FTDma(true, S.First, Snap, S.Len, false)) return false;
+      Snap += S.Len;
+   }
+   return true;
+}
+
+// What the hold changed since FTSnapshot, on Serial, and RAM put back outside the screen
+static FLASHMEM bool FTCompareRepair(const uint8_t *Snap, uint8_t *Buf)
+{
+   uint32_t Changed = 0, Ups = 0, Downs = 0, Repaired = 0;
+   uint16_t ByRow[256] = {};
+   const uint8_t *Was = Snap;
+   for (const FTSpan &S : FTChecked)
+      for (uint32_t Off = 0; Off < S.Len; Off += FTHoldChunk)
+      {
+         const uint16_t First = S.First + Off;
+         if (!FTDma(true, First, Buf, FTHoldChunk, false)) return false;
+         for (uint32_t i = 0; i < FTHoldChunk; i++, Was++)
+         {
+            if (Buf[i] == *Was) continue;
+            const uint16_t Addr = First + i;
+            Ups += __builtin_popcount(Buf[i] & ~*Was);
+            Downs += __builtin_popcount(*Was & ~Buf[i]);
+            ByRow[Addr & 0xff]++;
+            bool Screen = (Addr >= 0x0400 && Addr < 0x0800) || (Addr >= 0x2000 && Addr < 0x4000);
+            if (!Screen) Repaired++;
+            if (Changed++ < FTListed) Serial.printf("  $%04x: $%02x -> $%02x\n", Addr, *Was, Buf[i]);
+         }
+      }
+   Serial.printf("Debug: %lu of %u bytes changed, %lu bits 0->1, %lu bits 1->0, %lu put back; by low address byte:\n",
+      Changed, FTCheckedLen, Ups, Downs, Repaired);
+   for (int Row = 0; Row < 256; Row++)
+      if (ByRow[Row]) Serial.printf("  $xx%02x: %u\n", Row, ByRow[Row]);
+   for (const FTSpan &S : FTRepaired)
+      if (!FTDma(false, S.First, (uint8_t *)Snap + (S.First >= 0xc000 ? S.First - 0x2000 : S.First), S.Len, false)) return false;
+   const uint16_t Counts[2] = { (uint16_t)(Changed > 0xffff ? 0xffff : Changed), (uint16_t)Repaired };
+   memcpy((void *)&FTRegs[FTReg_FloatLo - FTReg_First], Counts, sizeof Counts);
+   return true;
+}
 
 static FLASHMEM uint8_t FTHold(uint32_t Seconds, int Reads)  // Reads: 0 none, 1 fixed, 2 sweep
 {
@@ -349,36 +410,47 @@ static FLASHMEM uint8_t FTHoldCycled(uint32_t Seconds)
 {
    const uint32_t FloatuS = FTRegs[FTReg_FloatLo - FTReg_First] | FTRegs[FTReg_FloatLo - FTReg_First + 1] << 8;
    const uint32_t DriveuS = FTRegs[FTReg_DriveLo - FTReg_First] | FTRegs[FTReg_DriveLo - FTReg_First + 1] << 8;
-   if (!FloatuS) return FTSt_BadCommand;
    uint8_t *Buf = (uint8_t *)malloc(FTHoldChunk);
-   if (!Buf) return FTSt_BadCommand;
-   Serial.printf("Debug: holding the C64 until it has floated %lu s, in turns of %lu uS floating, %lu uS driven\n", Seconds, FloatuS, DriveuS);
+   uint8_t *Snap = (uint8_t *)malloc(FTCheckedLen);
+   if (!Buf || !Snap || !FTSnapshot(Snap))
+   {
+      free(Buf);
+      free(Snap);
+      return Buf && Snap ? FTSt_DMAFailed : FTSt_BadCommand;
+   }
+   if (FloatuS) Serial.printf("Debug: holding the C64 until it has floated %lu s, in turns of %lu uS floating, %lu uS driven\n", Seconds, FloatuS, DriveuS);
+   else Serial.printf("Debug: holding the C64 for %lu s, reading one address throughout\n", Seconds);
    const uint32_t Began = micros(), TargetuS = Seconds * 1000000u;
    uint32_t FloatingTotal = 0, Turns = 0, Chunks = 0, Failed = 0;
    bool Capped = false;
-   while (FloatingTotal < TargetuS && !(Capped = micros() - Began >= FTHoldCapuS))
+   while (FloatuS ? FloatingTotal < TargetuS && !(Capped = micros() - Began >= FTHoldCapuS) : micros() - Began < TargetuS)
    {
-      const uint32_t ThisFloat = FloatuS < TargetuS - FloatingTotal ? FloatuS : TargetuS - FloatingTotal;
-      const uint32_t FloatBegan = micros();
-      while (micros() - FloatBegan < ThisFloat) {}
-      FloatingTotal += micros() - FloatBegan;
+      if (FloatuS)
+      {
+         const uint32_t ThisFloat = FloatuS < TargetuS - FloatingTotal ? FloatuS : TargetuS - FloatingTotal;
+         const uint32_t FloatBegan = micros();
+         while (micros() - FloatBegan < ThisFloat) {}
+         FloatingTotal += micros() - FloatBegan;
+      }
       const uint32_t DriveBegan = micros();
+      const uint32_t ThisDrive = FloatuS ? DriveuS : FTHoldChunk;
       uint32_t Driven = 0;
       do
       {
-         const uint32_t Left = DriveuS > Driven ? DriveuS - Driven : 1;   // uS, and about one cycle, one byte, each
-         SetUpDMA(DMA_READ, FTHoldAt, Buf, Left < FTHoldChunk ? Left : FTHoldChunk, DMA_ADDR_FIXED);
-         DMA_State = DMA_S_TransferReady;
-         if (!FinishDMA()) Failed++;
+         const uint32_t Left = ThisDrive > Driven ? ThisDrive - Driven : 1;   // uS, and about one cycle, one byte, each
+         if (!FTDma(true, FTHoldAt, Buf, Left < FTHoldChunk ? Left : FTHoldChunk, true)) Failed++;
          Chunks++;
-      } while ((Driven = micros() - DriveBegan) < DriveuS);
+      } while ((Driven = micros() - DriveBegan) < ThisDrive);
       Turns++;
    }
-   free(Buf);
    const uint32_t WalluS = micros() - Began;
-   Serial.printf("Debug: letting the C64 go%s: %lu turns, floating %lu.%03lu s of %lu.%03lu (%lu%%), %lu reads, %lu failed\n",
-      Capped ? " at the time limit" : "", Turns, FloatingTotal / 1000000, FloatingTotal / 1000 % 1000,
-      WalluS / 1000000, WalluS / 1000 % 1000, (uint32_t)((uint64_t)FloatingTotal * 100 / WalluS), Chunks, Failed);
+   Serial.printf("Debug: %lu turns, floating %lu.%03lu s of %lu.%03lu (%lu%%), %lu reads, %lu failed\n",
+      Turns, FloatingTotal / 1000000, FloatingTotal / 1000 % 1000, WalluS / 1000000, WalluS / 1000 % 1000,
+      (uint32_t)((uint64_t)FloatingTotal * 100 / WalluS), Chunks, Failed);
+   if (!FTCompareRepair(Snap, Buf)) Failed++;
+   free(Buf);
+   free(Snap);
+   Serial.printf("Debug: letting the C64 go%s\n", Capped ? ", at the time limit" : "");
    return Failed ? FTSt_DMAFailed : Capped ? FTSt_HoldCapped : FTSt_Done;
 }
 #define FTBenchResults  0xc000
