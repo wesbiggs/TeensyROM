@@ -20,7 +20,11 @@
 //
 // The emulator runs from the main loop, in slices of TDE_SliceuS, so USB, TCP and the drive's
 // write-back keep running. Anything else that wants DMA meanwhile (a remote poke, the REU) does
-// not get it. It leaves for the TR menu as the TDrive handler does: the button, or a SYS 64738
+// not get it.
+//
+// Once booted, the C64's own 6510 is parked in a loop in its RAM (TDE_Park) and the bus is taken
+// only for each transfer: a held C64 runs RAM accesses on an address bus nobody drives, which on
+// some machines writes one DRAM row's cells into another, while a running 6510 drives every one. It leaves for the TR menu as the TDrive handler does: the button, or a SYS 64738
 // (VIO_MENU), which ends in SetUpMainMenuROM and TDriveEmu_Stop.
 
 namespace FTBenchItcm   // IOH_Debug.c's emulator in ITCM, whose bus answers to TDEmuLive
@@ -63,7 +67,18 @@ static uint8_t   tdeCia[16];         // CIA1 as written
 static uint8_t   tdeIcr, tdeIcrMask; // timer A's flag and mask bit, as the emulated KERNAL sees them
 static uint32_t  tdeIrqAtuS, tdeFlushAtuS;
 static bool      tdeDid;             // a mailbox command was answered in this poll
-static bool      tdeHeld = false;    // HoldC64 succeeded: DMA_State is ours until the reset into the menu
+static bool      tdeHeld = false;    // the C64 is held: DMA_State is ours until it is let go
+static bool      tdeParked = false;  // its 6510 runs the park loop: each transfer holds it, then lets it go
+
+// The park loop: an NMI goes through the KERNAL's $FE43 (SEI, JMP ($0318)) to TDE_ParkAt, which
+// counts itself in at TDE_ParkFlag and then reads its own JMP and nothing else, so an immediate
+// hold always stops it on a read. The VIC never sees $1000-$1FFF of banks 0 and 2, so the video
+// flush never writes it. A later NMI (RESTORE) comes back to the same loop.
+#define TDE_ParkOn    1         // 0 to hold the C64 for the whole run, as before
+#define TDE_ParkAt    0x1ff0
+#define TDE_ParkFlag  0x1fff
+static const uint8_t tdeParkLoop[] = { 0xee, TDE_ParkFlag & 0xff, TDE_ParkFlag >> 8, 0x4c, (TDE_ParkAt + 3) & 0xff, (TDE_ParkAt + 3) >> 8 };
+static const uint8_t tdeNmiEntry[] = { 0x78, 0x6c, 0x18, 0x03 };
 
 // RAM writes (the flush) and color RAM go out in runs: DMA costs a few cycles to start
 static uint8_t   tdeRun[256];
@@ -134,9 +149,19 @@ FLASHMEM static bool TDE_Dma(DMA_Trans_RnW RnW, uint16_t Addr, uint8_t *Buf, uin
    uint32_t Began = ARM_DWT_CYCCNT;
    const bool Masked = tdePhi2Off;
    TDE_Phi2(true);
-   SetUpDMA(RnW, Addr, Buf, Len, DMA_ADDR_INCREMENT);
-   DMA_State = DMA_S_TransferReady;
-   bool Ok = FinishDMA();
+   bool Ok = true;
+   if (tdeParked)
+   {
+      DMA_State = DMA_S_StartImmediate;
+      Ok = WaitForDMAState(DMA_S_ActiveReady, DMA_HANDSHAKE_CEILING_mS);
+   }
+   if (Ok)
+   {
+      SetUpDMA(RnW, Addr, Buf, Len, DMA_ADDR_INCREMENT);
+      DMA_State = DMA_S_TransferReady;
+      Ok = FinishDMA();
+   }
+   if (tdeParked) Ok = CloseDMA() && Ok;
    if (Masked) TDE_Phi2(false);
    uint32_t Took = ARM_DWT_CYCCNT - Began;
    tdeProf.Dma[tdeProf.In] += Took;
@@ -243,7 +268,7 @@ FLASHMEM void TDriveEmu_Stop()
    free(tdeProgram);
    tdeProgram = NULL;
    if (tdeHeld) DMA_State = DMA_S_DisableReady;   // SetUpMainMenuROM dropped /DMA itself
-   tdeHeld = false;
+   tdeHeld = tdeParked = false;
 }
 
 FLASHMEM void InitHndlr_TDriveEmu()
@@ -259,6 +284,49 @@ FLASHMEM void InitHndlr_TDriveEmu()
    tdDrivePoll = &PollingHndlr_TDriveEmu;
    TDriveEmu_Stop();                // nothing held: a launch starts from the TR menu
    tdeState = TDE_Waiting;          // the C64 is still in the launch handshake
+}
+
+// The held C64's 6510 into the park loop, and the C64 let go. Left held, as before the park
+// loop, if the KERNAL does not take an NMI the stock way or the loop never counts itself in.
+FLASHMEM static bool TDE_Park()
+{
+   if (!TDE_ParkOn) return true;
+   if (KernalBin[0x1ffa] != (0xfe43 & 0xff) || KernalBin[0x1ffb] != 0xfe43 >> 8 ||
+       memcmp(KernalBin + 0x1e43, tdeNmiEntry, sizeof tdeNmiEntry))
+   {
+      Serial.println("TDrive BASIC Emu: the KERNAL's NMI entry is not the stock one; the C64 stays held");
+      return true;
+   }
+   uint8_t Vector[2] = { TDE_ParkAt & 0xff, TDE_ParkAt >> 8 }, Flag = 0;
+   if (!TDE_Dma(DMA_WRITE, TDE_ParkAt, (uint8_t *)tdeParkLoop, sizeof tdeParkLoop) ||
+       !TDE_Dma(DMA_WRITE, TDE_ParkFlag, &Flag, 1) || !TDE_Dma(DMA_WRITE, 0x0318, Vector, 2) ||
+       !TDE_Dma(DMA_WRITE, 0xfffa, Vector, 2))   // RAM's own vector, for a KERNAL banked out
+      return false;
+   if (!CloseDMA())
+   {
+      TDE_Fail("could not let the C64 go");
+      return false;
+   }
+   tdeHeld = false;
+   SetNMIAssert;                     // on the running CPU: an edge seen while held may be lost
+   delayMicroseconds(20);
+   SetNMIDeassert;
+   // The 6510 takes the NMI within an instruction; until it reaches the loop, an immediate hold
+   // could land on a write, so the first look waits well past that.
+   delayMicroseconds(200);
+   tdeParked = true;
+   for (uint32_t Began = millis(); !Flag && millis() - Began < 100; delayMicroseconds(500))
+      if (!TDE_Dma(DMA_READ, TDE_ParkFlag, &Flag, 1)) return false;
+   if (Flag) return true;
+   tdeParked = false;
+   Serial.println("TDrive BASIC Emu: the C64 did not reach the park loop; holding it");
+   if (HoldC64())
+   {
+      tdeHeld = true;
+      return true;
+   }
+   TDE_Fail("could not hold the C64");
+   return false;
 }
 
 // The C64 held: its BASIC ROM and the program the menu loaded, then the emulator from reset
@@ -322,8 +390,10 @@ FLASHMEM static void TDE_Start()
    tdeFlushAtuS = micros();
    TDriveEmuReset(&tdeCpu);
    TDriveEmuTrapLine();
+   if (!TDE_Park()) return;
    TDEmuLive = true;
-   Serial.printf("TDrive BASIC Emu: running, %u bytes of program\n", tdeProgram ? tdeProgramLen : 0);
+   Serial.printf("TDrive BASIC Emu: running, %u bytes of program, the C64 %s\n", tdeProgram ? tdeProgramLen : 0,
+                 tdeParked ? "parked" : "held");
 }
 
 FLASHMEM static void TDE_ProfBegin()
@@ -376,6 +446,8 @@ FLASHMEM static void TDE_ProfEnd()
                  Irq.IrqPercent, Irq.IrqHundredths, Irq.IrqNs);
    Serial.printf(PSTR("  DMA: %lu reads, %lu writes, %lu batches of %lu bytes; IRQs %lu, %lu of them late\n"),
                  tdeProf.Reads, tdeProf.Writes, tdeProf.Batches, tdeProf.BatchBytes, tdeProf.Irqs, tdeProf.IrqsLate);
+   const uint32_t Holds = tdeProf.Reads + tdeProf.Writes + tdeProf.Batches;
+   if (tdeParked) Serial.printf(PSTR("  the C64 parked: %lu holds, %lu a second\n"), Holds, (uint32_t)((uint64_t)Holds * 1000000 / WalluS));
    for (int i = 0; i < BasicEmuHook_Count; i++)
    {
       uint32_t Calls = BasicEmu.HookCalls[i];
