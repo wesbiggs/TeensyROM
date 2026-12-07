@@ -238,8 +238,8 @@ enum FTRegs
    FTReg_Command = 0xf0, // W: command, R: status
    FTReg_Routine = 0xf1, // W/R: the routine FTCmd_Routine runs, FTRoutines index
    FTReg_A       = 0xf2, // R: the result's A, X, Y, P and Set (lo, hi)
-   FTReg_FloatmS = 0xf2, // W: FTHoldCycled's floating phase, mS
-   FTReg_DrivemS = 0xf3, // W: FTHoldCycled's driven phase, mS
+   FTReg_FloatLo = 0xf2, // W: FTHoldCycled's floating phase, uS (lo, hi)
+   FTReg_DriveLo = 0xf4, // W: FTHoldCycled's driven phase, uS (lo, hi)
    FTReg_LatencyLo = 0xf8, // R: nS from the command write to thread mode taking it up
    FTReg_ComputeLo = 0xfa, // R: nS in the port
    FTReg_WorkLo    = 0xfc, // R: nS from taking it up to letting the C64 go
@@ -257,7 +257,7 @@ enum FTCommands
 
 enum FTStatuses
 {
-   FTSt_Idle, FTSt_Busy, FTSt_Done, FTSt_Native, FTSt_DMAFailed, FTSt_NoDMA, FTSt_BadCommand,
+   FTSt_Idle, FTSt_Busy, FTSt_Done, FTSt_Native, FTSt_DMAFailed, FTSt_NoDMA, FTSt_BadCommand, FTSt_HoldCapped,
 };
 
 static CbmFloatResult (* const FTRoutines[])(CbmCpu *) PROGMEM = { CbmFAddT, CbmFSubT, CbmFMultT, CbmFDivT, CbmQint, CbmAyint };
@@ -313,11 +313,14 @@ static FLASHMEM bool FTTransfer(DMA_Trans_RnW RnW, uint16_t First, uint8_t *Buff
 // bits doing so, on a C64 and a C128; a bare hold of 2 s does it too. FTHoldFixed + N holds as
 // long reading one address all the while, so the bus never floats; FTHoldSweep + N reads through
 // 4 KB, which also refreshes every DRAM row. N is 1 to 63.
-// FTHoldCycle + N (N 1 to 47) holds for N seconds in turns: $DEF2 mS with nothing on the bus,
-// then $DEF3 mS reading one address. If the damage scales with the time floating, short floats
-// buy nothing; if floats under some length never do it, that length is the margin.
+// FTHoldCycle + N (N 1 to 47) holds in turns of $DEF2/3 uS with nothing on the bus, then
+// $DEF4/5 uS reading one address, until it has floated N seconds in all (or FTHoldCapuS has
+// passed: FTSt_HoldCapped). On a breadbin C64, floats of 1 mS did no harm where 10 mS ones did,
+// so damage needs some length of float, and the driven turns reset it. Each driven turn is at
+// least one DMA transfer, whose set-up and release leave a few cycles floating too.
 #define FTHoldRoutine   16
 #define FTHoldCycle     80
+#define FTHoldCapuS     120000000u
 #define FTHoldFixed     128
 #define FTHoldSweep     192
 #define FTHoldChunk     4096
@@ -344,35 +347,39 @@ static FLASHMEM uint8_t FTHold(uint32_t Seconds, int Reads)  // Reads: 0 none, 1
 }
 static FLASHMEM uint8_t FTHoldCycled(uint32_t Seconds)
 {
-   const uint32_t FloatuS = FTRegs[FTReg_FloatmS - FTReg_First] * 1000u;
-   const uint32_t DriveuS = FTRegs[FTReg_DrivemS - FTReg_First] * 1000u;
+   const uint32_t FloatuS = FTRegs[FTReg_FloatLo - FTReg_First] | FTRegs[FTReg_FloatLo - FTReg_First + 1] << 8;
+   const uint32_t DriveuS = FTRegs[FTReg_DriveLo - FTReg_First] | FTRegs[FTReg_DriveLo - FTReg_First + 1] << 8;
+   if (!FloatuS) return FTSt_BadCommand;
    uint8_t *Buf = (uint8_t *)malloc(FTHoldChunk);
    if (!Buf) return FTSt_BadCommand;
-   Serial.printf("Debug: holding the C64 for %lu s, %lu mS floating then %lu mS driven\n", Seconds, FloatuS / 1000, DriveuS / 1000);
-   const uint32_t Began = micros(), TotaluS = Seconds * 1000000u;
+   Serial.printf("Debug: holding the C64 until it has floated %lu s, in turns of %lu uS floating, %lu uS driven\n", Seconds, FloatuS, DriveuS);
+   const uint32_t Began = micros(), TargetuS = Seconds * 1000000u;
    uint32_t FloatingTotal = 0, Turns = 0, Chunks = 0, Failed = 0;
-   while (micros() - Began < TotaluS)
+   bool Capped = false;
+   while (FloatingTotal < TargetuS && !(Capped = micros() - Began >= FTHoldCapuS))
    {
+      const uint32_t ThisFloat = FloatuS < TargetuS - FloatingTotal ? FloatuS : TargetuS - FloatingTotal;
       const uint32_t FloatBegan = micros();
-      while (micros() - FloatBegan < FloatuS && micros() - Began < TotaluS) {}
+      while (micros() - FloatBegan < ThisFloat) {}
       FloatingTotal += micros() - FloatBegan;
       const uint32_t DriveBegan = micros();
-      for (uint32_t Driven; (Driven = micros() - DriveBegan) < DriveuS && micros() - Began < TotaluS; )
+      uint32_t Driven = 0;
+      do
       {
-         const uint32_t Left = DriveuS - Driven;   // uS, and about one cycle, one byte, each
+         const uint32_t Left = DriveuS > Driven ? DriveuS - Driven : 1;   // uS, and about one cycle, one byte, each
          SetUpDMA(DMA_READ, FTHoldAt, Buf, Left < FTHoldChunk ? Left : FTHoldChunk, DMA_ADDR_FIXED);
          DMA_State = DMA_S_TransferReady;
          if (!FinishDMA()) Failed++;
          Chunks++;
-      }
+      } while ((Driven = micros() - DriveBegan) < DriveuS);
       Turns++;
    }
    free(Buf);
    const uint32_t WalluS = micros() - Began;
-   Serial.printf("Debug: letting the C64 go: %lu turns, floating %lu.%03lu s of %lu.%03lu (%lu%%), %lu reads, %lu failed\n",
-      Turns, FloatingTotal / 1000000, FloatingTotal / 1000 % 1000, WalluS / 1000000, WalluS / 1000 % 1000,
-      (uint32_t)((uint64_t)FloatingTotal * 100 / WalluS), Chunks, Failed);
-   return Failed ? FTSt_DMAFailed : FTSt_Done;
+   Serial.printf("Debug: letting the C64 go%s: %lu turns, floating %lu.%03lu s of %lu.%03lu (%lu%%), %lu reads, %lu failed\n",
+      Capped ? " at the time limit" : "", Turns, FloatingTotal / 1000000, FloatingTotal / 1000 % 1000,
+      WalluS / 1000000, WalluS / 1000 % 1000, (uint32_t)((uint64_t)FloatingTotal * 100 / WalluS), Chunks, Failed);
+   return Failed ? FTSt_DMAFailed : Capped ? FTSt_HoldCapped : FTSt_Done;
 }
 #define FTBenchResults  0xc000
 #define FTBenchMaxNs    60000000000ull
@@ -632,7 +639,7 @@ void IO1Hndlr_Debug(uint8_t Address, bool R_Wn)
          if (Data == FTCmd_PingHalt || Data == FTCmd_Routine) DMA_State = DMA_S_StartImmediate;
 #endif
       }
-      else if (Address >= FTReg_Routine && Address <= FTReg_DrivemS) FTRegs[Address - FTReg_First] = Data;
+      else if (Address >= FTReg_Routine && Address <= FTReg_DriveLo + 1) FTRegs[Address - FTReg_First] = Data;
    }
    #ifndef DbgIOTraceLog
       if (R_Wn) BigBuf[BigBufCount] |= IOTLRead;
