@@ -36,6 +36,8 @@ namespace FTBenchItcm   // IOH_Debug.c's emulator in ITCM, whose bus answers to 
 using namespace FTBenchItcm;
 
 extern uint8_t MeasuredVidStd;  // MachineDetect.h, included after the handlers
+extern uint8_t *XferImage;      // IOH_TeensyROM.c: the file the menu streamed to the C64
+extern uint32_t XferSize;
 
 void InitHndlr_TDriveEmu();
 void PollingHndlr_TDriveEmu();
@@ -329,6 +331,33 @@ FLASHMEM static bool TDE_Park()
    return false;
 }
 
+// The program as the C64's RAM holds it, against the file the menu streamed to it (XferImage), which
+// stays in the Teensy's RAM: menu launches came out corrupted. A few bytes apart, the file's copy
+// is used and the changes go to Serial; many, and the buffer has more likely been reused since.
+#define TDE_CheckMaxFix  64
+FLASHMEM static void TDE_CheckProgram()
+{
+   if (!XferImage || XferSize != tdeProgramLen + 2u || XferImage[0] != 0x01 || XferImage[1] != 0x08)
+   {
+      Serial.println("TDrive BASIC Emu: no copy of the launched file to check the program against");
+      return;
+   }
+   const uint8_t *File = XferImage + 2;
+   uint32_t Changed = 0;
+   for (uint32_t i = 0; i < tdeProgramLen; i++)
+   {
+      if (tdeProgram[i] == File[i]) continue;
+      if (Changed++ < 16) Serial.printf("  $%04lx: file $%02x, C64 $%02x\n", 0x801 + i, File[i], tdeProgram[i]);
+   }
+   if (!Changed) Serial.println("TDrive BASIC Emu: the program matches the launched file");
+   else if (Changed <= TDE_CheckMaxFix)
+   {
+      Serial.printf("TDrive BASIC Emu: %lu of %u program bytes differ from the launched file; using the file's\n", Changed, tdeProgramLen);
+      memcpy(tdeProgram, File, tdeProgramLen);
+   }
+   else Serial.printf("TDrive BASIC Emu: %lu of %u program bytes differ from the launched file; keeping the C64's\n", Changed, tdeProgramLen);
+}
+
 // The C64 held: its BASIC ROM and the program the menu loaded, then the emulator from reset
 FLASHMEM static void TDE_Start()
 {
@@ -367,6 +396,7 @@ FLASHMEM static void TDE_Start()
          tdeProgramLen = End - 0x801;
          tdeProgram = (uint8_t *)malloc(tdeProgramLen);
          Ok = tdeProgram && TDE_Dma(DMA_READ, 0x801, tdeProgram, tdeProgramLen);
+         if (Ok) TDE_CheckProgram();
       }
    }
    if (!Ok)
