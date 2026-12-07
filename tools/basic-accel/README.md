@@ -543,6 +543,52 @@ Not covered: RAM under the BASIC and KERNAL ROMs (DMA reads the ROM there while 
 `$01` maps it in), raster timing, RESTORE and NMIs, the plain TR.
 `loop()` waits for the whole run: USB, TCP and NFC with it.
 
+### On hardware: TDrive BASIC Emu
+
+The "TDrive BASIC Emu" Special IO (`IOH_TDriveEmu.c`, TR+ only, experimental) runs BASIC and
+TDrive's patched KERNAL on the Teensy from boot, so the C64 never runs BASIC itself: the
+emulator's RAM is the Teensy's, and the C64's I/O and the screen the VIC shows are reached by
+DMA. LOAD and SAVE on TDrive's devices are answered in C (`BasicAccel/TDriveEmu.h`), so a program
+loads from the BASIC prompt without leaving the emulator. The emulator runs in 1 ms slices from
+`loop()`, so USB, TCP and the drive keep running.
+
+The Rugg/Feldman benchmarks, loaded with TDrive at the BASIC prompt, in TI jiffies; each line
+ends `PRINT TI:END` in place of the model's store. Native is the same listing on the C64 at the
+stock BASIC prompt; the model's native times above are 2.5% higher on every benchmark.
+
+| | Native | TDrive BASIC Emu | Speedup |
+|---|---|---|---|
+| BM1 | 79 | 2 | about 40× |
+| BM2 | 555 | 10 | 56× |
+| BM3 | 1048 | 20 | 52× |
+| BM4 | 1157 | 19 | 61× |
+| BM5 | 1249 | 22 | 57× |
+| BM6 | 1861 | 36 | 52× |
+| BM7 | 2941 | 60 | 49× |
+| BM8 | 6773 | 43 | 158× |
+
+A one-jiffy timer makes the short runs coarse: BM1 is 2 jiffies give or take one. BM8's
+profile (printed to USB serial for any command of 100 ms or more) puts 63% of its time in
+emulation and 33% in the hooks, at about 81 ARM cycles a 6502 instruction.
+
+Two things the speed depends on:
+
+- **`isrPHI2` is masked during a slice.** It runs every bus cycle, and with nothing for it to
+  answer it took 41% of the Teensy's CPU; masking only PHI2's GPIO interrupt bit roughly halved
+  every benchmark's time. It is unmasked for each transfer and between slices.
+- **The C64 is not held while the emulator runs.** The first version held it by DMA for the
+  whole run. A held C64 still runs a RAM access in every phase 2, on an address bus nobody
+  drives, and on a breadbin C64 and a C128 that rewrote one DRAM row's cells in one chip
+  (one bit at the same low address byte in every page), after seconds on the C64 and within
+  floats of 1 ms on the C128; a hold reading one address throughout came out clean. So once it
+  boots, an NMI sends the 6510 to a `JMP` loop at `$1FF0` (the VIC never sees `$1000-$1FFF`, so
+  the video flush never writes it), and each transfer takes the bus for itself only, on the next
+  cycle. That costs the benchmarks nothing. Each transfer still leaves a few cycles undriven
+  around it: BM8 holds the C64 about 500 times a second, mostly the jiffy IRQ's CIA accesses,
+  and the sine plot about 4,200. Whether scattered cycles like these ever do damage has not
+  been tested over a long run. `Source/C64/DMAHoldTest` and IOH_Debug's cycled hold measure
+  it: floating and driven turns of set lengths, with the Teensy checking RAM before and after.
+
 ## Running it
 
 ```bash
