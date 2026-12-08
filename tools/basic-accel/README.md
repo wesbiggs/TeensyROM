@@ -505,53 +505,6 @@ budget. It now also inlines four existing functions into their callers, among th
 timing is set by `WaitUntil_nS`, not by code length, but rerunning `FloatHandoff` with this
 build checks the DMA paths on the board.
 
-### On hardware: RUN on the Teensy
-
-TeensyCPU makes RUN run the C64's own program on the Teensy, on a TR+. "BASIC with TeensyCPU" in
-the TR menu's Utilities sets the Special IO to TeensyCPU (`IOH_TeensyCPU.c`) and runs
-`Source/C64/TeensyCPU`'s program, which puts a wedge at `$02A7` in BASIC's statement loop (IGONE,
-`$0308`), clears BASIC's program as NEW does, and returns, so the next program can be typed or
-loaded straight in. NEW and LOAD leave the wedge in place; running the program again takes it
-out.
-
-Every statement goes through the wedge, which passes all but RUN to the ROM. At RUN it saves the
-stack pointer and `$01` in its mailbox at `$02FE`, masks IRQs, and writes the run command to
-`$DEF0`. Held, the TR+ reads
-the C64's ROMs and its PAL flag (`$02A6`) by DMA, and runs from GONE's dispatch with RUN in A
-(`EmuBenchResume`). The C64's RAM is fetched by DMA a page at a time, the first time the emulator
-reads it; a page written all through first is never fetched. The keyboard, the VIC, the SID,
-color RAM and CIA2's port A are read from the C64 by DMA, a byte at a time; CIA1's timer and
-interrupt flags are the model's, on the Teensy's clock at the C64's rate. Writes to the VIC, the
-SID, color RAM, the CIA ports, and the screen and bitmap the VIC shows, go to the C64 as they
-happen. A program that reaches machine code through SYS runs it on the Teensy too.
-
-The run ends where the 6510 must take over: at READY (`$A480`), at a JAM or undocumented opcode,
-at an instruction that reads or writes IO1 or IO2 (`$DE00-$DFFF`, whose cartridge devices answer
-only the C64's own cycles), at one that moves CIA2's ATN, CLK or DATA lines (the serial bus, which
-DMA a byte at a time cannot clock), or after a minute. The CPU core takes such an instruction back
-before it has changed anything (`CPU6502_ABORTABLE`), and the 6510 runs it after the hand-back:
-a LOAD or SAVE from a program goes to the drive at full speed, and the rest of the program runs
-on the 6510. The TR+ pushes an RTI frame and A, X and Y below the program's stack, flushes
-every byte the program changed, and lets the C64 go. CIA1's interrupt is pending by then; the wedge's RTI brings back the
-program's own I flag, so it is taken on the program's stack, not over the frame. The wedge restores the 6510 from the frame
-and goes on from wherever the run stopped. If the run could not start (no memory, a failed ROM
-read), the wedge runs RUN on the C64 as usual. After a run, `$DEF2`/`$DEF3` hold its
-milliseconds, `$DEF4`/`$DEF5` the pages it fetched and `$DEF6`/`$DEF7` the DMA transfers that
-failed: `PRINT PEEK(57074)+256*PEEK(57075)` gives the time. A run that never gives the C64 back
-leaves the border green (it reached READY, so the flush stopped), yellow (the time limit) or red (an
-instruction the 6510 runs); the border is the program's own again once the flush is done.
-
-`emu-model.mjs`'s `resume` option (`emu_model --resume`) boots the model to READY with a listing
-loaded, catches it at RUN as the wedge would, and runs `EmuBenchResume` against a second C64 made
-from that state. `emu-model.test.mjs` checks the sine plot's bitmap on that C64 after the
-hand-back, a PRINT loop's output, SYS into machine code and back, a JAM handed to the 6510 with
-its registers, IO1, IO2 and the serial bus handed over on the instruction that reaches them, and
-STOP breaking an endless loop. `teensycpu-run.test.mjs` runs the wedge itself on the real ROMs.
-
-Not covered: RAM under the BASIC and KERNAL ROMs (DMA reads the ROM there while the held 6510's
-`$01` maps it in), raster timing, RESTORE and NMIs, the plain TR.
-`loop()` waits for the whole run: USB, TCP and NFC with it.
-
 ### On hardware: TDrive BASIC Emu
 
 The "TDrive BASIC Emu" Special IO (`IOH_TDriveEmu.c`, TR+ only, experimental) runs BASIC and

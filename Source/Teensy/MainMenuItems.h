@@ -53,7 +53,6 @@
 #include "TRMenuFiles/ROMs/ASIDPlayer.prg.h" 
 #include "TRMenuFiles/ROMs/TRCBC.prg.h"
 #ifdef Fab04_FullDMACapable
-#include "TRMenuFiles/ROMs/TeensyCPU.prg.h"
 #endif
 #include "TRMenuFiles/ROMs/destest_max.rom.h"
 #include "TRMenuFiles/ROMs/empty.prg.h"
@@ -193,9 +192,6 @@ StructMenuItem dirUtilities[] =
 #endif
      rtFilePrg  , IOH_None         , (char*)"Exit to C128 BASIC         +C128" , (uint8_t*)c128basic_prg              , sizeof(c128basic_prg) ,
      rtFilePrg  , IOH_TR_BASIC     , (char*)"BASIC with TeensyROM Commands"    , (uint8_t*)TRCBC_prg                  , sizeof(TRCBC_prg) ,
-#ifdef Fab04_FullDMACapable
-     rtFilePrg  , IOH_TeensyCPU    , (char*)"BASIC with TeensyCPU"             , (uint8_t*)TeensyCPU_prg              , sizeof(TeensyCPU_prg) ,
-#endif
      rtFileCrt  , IOH_None         , (char*)"Super Expander 64"                , (uint8_t*)super_expander_64_crt      , sizeof(super_expander_64_crt) ,
      rtFileCrt  , IOH_None         , (char*)"Epyx Fast Load Cart"              , (uint8_t*)Epyx_Fast_Load_crt         , sizeof(Epyx_Fast_Load_crt) ,
      rtFilePrg  , IOH_None         , (char*)"80 Columns"                       , (uint8_t*)a80columns_prg             , sizeof(a80columns_prg) ,

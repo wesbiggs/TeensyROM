@@ -480,16 +480,6 @@ struct FTBench
 };
 static_assert(sizeof(struct FTBench) == 32, "the C64 reads 32 bytes a run");
 
-// What IOH_TeensyCPU.c's run of the C64's program reports: the emulator below is the one it runs
-#define TCpuMaxNs  60000000000ull
-
-struct TCpuResult
-{
-   uint16_t ElapsedmS;
-   uint16_t Fetched;     // pages of the C64's RAM
-   uint16_t DMAFailed;   // single-byte reads and writes, and page fetches
-};
-
 #define BASIC_EMU_ON_HEAP
 #define BASIC_EMU_HOOK_CLOCK() ARM_DWT_CYCCNT
 
@@ -550,10 +540,8 @@ CPU6502_INLINE void BasicEmuBusWrite(uint16_t Addr, uint8_t Value)
    if (TDEmuLive) TDEmu_BusWrite(Addr, Value);
    else EmuBenchWrite(Addr, Value);
 }
-CPU6502_INLINE bool BasicEmuBusFetch(uint8_t Page, uint8_t Out[256]) { return !TDEmuLive && EmuBenchFetch(Page, Out); }
 CPU6502_INLINE bool Cpu6502IrqLine(void) { return TDEmuLive ? TDEmuIrq : EmuBenchIrqLine(); }
 CPU6502_INLINE bool Cpu6502TakeNmi(void) { return false; }
-CPU6502_INLINE bool Cpu6502Aborted(void) { return !TDEmuLive && EmuBenchAborted(); }
 #endif
 #include "DebugEmuBench.h"
 #define EMU_MICRO_CONST  PROGMEM

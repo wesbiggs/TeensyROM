@@ -13,7 +13,6 @@
 
 static inline uint8_t BasicEmuBusRead(uint16_t Addr) { return (uint8_t)(Addr >> 8); }
 static inline void BasicEmuBusWrite(uint16_t Addr, uint8_t Value) { (void)Addr, (void)Value; }
-static inline bool BasicEmuBusFetch(uint8_t Page, uint8_t Out[256]) { (void)Page, (void)Out; return false; }
 static inline bool Cpu6502IrqLine(void) { return false; }
 static inline bool Cpu6502TakeNmi(void) { return false; }
 

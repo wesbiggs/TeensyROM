@@ -110,9 +110,6 @@ struct stcIOHandlers
 #ifndef MinimumBuild
       #include "IO_Handlers/IOH_MIDI.c"
       #include "IO_Handlers/IOH_Debug.c"
-   #ifdef Fab04_FullDMACapable
-      #include "IO_Handlers/IOH_TeensyCPU.c"   //needs IOH_Debug.c's emulator
-   #endif
       #include "IO_Handlers/RAMBanks.c"
       #include "IO_Handlers/USBMouse.c"
       #include "IO_Handlers/IOH_USBMouse.c"
@@ -199,9 +196,6 @@ stcIOHandlers* IOHandler[] =  //Synch order/qty with enum enumIOHandlers
    #ifdef TDrive_Agent
       &IOHndlr_TDriveAgent,        //IOH_TDriveAgent,
    #endif  
-   #ifdef Fab04_FullDMACapable
-      &IOHndlr_TeensyCPU,          //IOH_TeensyCPU,
-   #endif
    #ifdef Fab04_TDriveEmu
       &IOHndlr_TDriveEmu,          //IOH_TDriveEmu,
    #endif
