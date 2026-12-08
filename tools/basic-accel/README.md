@@ -28,6 +28,7 @@ is a second design built on the same ports.
 | `tools/basic-accel/basic-tokenize.mjs` | a listing to a `.prg`, as the C64 crunches it |
 | `Source/Teensy/BasicAccel/EmuBench.h` | a run of a listing on `BasicEmu.h` against a model of the C64, for the host model and the TR+ |
 | `Source/C64/EmuBench/` | C64 side of the TR+ emulator benchmark |
+| `Source/Teensy/BasicAccel/EmuMicro.h`, `tools/basic-accel/emu_micro.c` | the emulator's time per instruction, split between dispatch and memory |
 
 ## Where the hooks go
 
@@ -439,6 +440,14 @@ to Debug, and launch `EmuBench.prg`. It prints a column per run:
 
 The times include what the interrupts take while they run, the hooks' as much as the emulation's.
 Under the table, a line for each run that did not finish, or whose bitmap differs.
+
+The ITCM, floats-emulated run (routine 8) is followed by `BasicAccel/EmuMicro.h`, which splits
+the emulator's time per instruction and prints it to USB serial. Each case is one instruction 16
+times over in a loop of 65,536 rounds, with the loop alone timed and taken off: a NOP is the opcode
+fetch and the dispatch, and the other cases add their operand fetches and data accesses to that.
+Its last line times `Cpu6502Read` and `Cpu6502Write` alone, in a C loop. `emu_micro.c` runs the
+same cases on the host (`emu-micro.test.mjs` checks their instruction counts); the host's split
+is a guide to the Teensy's, not its speed.
 
 `roms read` sums the ROMs the TR+ read from the C64; on 901226-01 and 901227-03 they are
 `$3D56` and `$C70A`. Other ROMs can draw the same plot, but the check assumes those.
