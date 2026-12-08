@@ -8,6 +8,7 @@
 //   CbmFMultT FMULTT $BA2B FAC = ARG * FAC   `*`, and FMULT ($BA28) after CONUPK
 //   CbmFDivT  FDIVT $BB12  FAC = ARG / FAC   `/`, and FDIV ($BB0F) after CONUPK
 //   CbmFin    FIN   $BCF3  FAC = the number in the text at TXTPTR ($7A/$7B)
+//   CbmFinMemoized  CbmFin, answered from a memo of earlier calls on the same text
 //   CbmFAdd, CbmFSub, CbmFMult, CbmFDiv: FADD $B867, FSUB $B850, FMULT $BA28, FDIV $BB0F,
 //             the same with ARG first unpacked (CONUPK) from the float at A/Y
 //   CbmQint   QINT  $BC9B  $62-$65 = FAC's integer part, signed 32-bit
@@ -36,6 +37,7 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+#include <string.h>
 
 // Where the code and its tables go. Nothing here runs on the PHI2 path, so the firmware
 // defines these as FLASHMEM and PROGMEM before including this file.
@@ -669,6 +671,14 @@ static const uint8_t CBM_FLOAT_DATA CbmChrgetCode[24] = {
    0x0a, 0xc9, 0x20, 0xf0, 0xef, 0x38, 0xe9, 0x30, 0x38, 0xe9, 0xd0, 0x60,
 };
 
+// CHRGET in zero page is the ROM's, TXTPTR aside
+static inline CBM_FLOAT_FN bool CbmStockChrget(const uint8_t *Zp)
+{
+   for (unsigned i = 0; i < sizeof CbmChrgetCode; i++)
+      if (i != 7 && i != 8 && Zp[0x73 + i] != CbmChrgetCode[i]) return false;
+   return true;
+}
+
 static inline CBM_FLOAT_FN uint16_t CbmTxtPtr(const CbmCpu *Cpu) { return Cpu->Zp[0x7a] | Cpu->Zp[0x7b] << 8; }
 
 // The text byte at TXTPTR, or false past the end of what Text holds
@@ -718,8 +728,7 @@ static CBM_FLOAT_FN CbmFloatResult CbmFin(CbmCpu *Cpu, CbmText *Text)
    uint8_t *Zp = Cpu->Zp;
    Cpu->Set = 0;
    Text->Used = 0;
-   for (unsigned i = 0; i < sizeof CbmChrgetCode; i++)
-      if (i != 7 && i != 8 && Zp[0x73 + i] != CbmChrgetCode[i]) return CbmFloat_Native;
+   if (!CbmStockChrget(Zp)) return CbmFloat_Native;
    const uint16_t Start = CbmTxtPtr(Cpu);
 
    // What the caller's CHRGET or CHRGOT left: A, and C clear for a digit
@@ -846,6 +855,87 @@ ExponentDigit:  // $BD91
    }
    Zp[0x5e] = Cpu->A;
    goto ExponentNext;
+}
+
+// ---- FIN, remembered ----
+//
+// BASIC parses a constant again each time a line runs. FIN's result depends only on what it
+// reads: the text, $68 and CHRGET (cbm-float.test.js checks this against the ROM). So a slot
+// keyed by TXTPTR holds the text a run read and what it left, and a later call on the same
+// text replays it. The text is compared on every call, so an edited or reloaded program
+// needs no flush. Which of CbmFinOut a run wrote is found by running it a second time on that
+// zero page with those bytes inverted: a byte that comes out the same both times was written.
+#define CBM_FIN_MEMO_TEXT   24
+#define CBM_FIN_MEMO_SLOTS  64
+
+static const uint8_t CBM_FLOAT_DATA CbmFinOut[] = {
+   0x22, 0x23, 0x26, 0x27, 0x28, 0x29, 0x2a, 0x56, 0x5d, 0x5e, 0x5f, 0x60, 0x61, 0x62,
+   0x63, 0x64, 0x65, 0x66, 0x67, 0x68, 0x69, 0x6a, 0x6b, 0x6c, 0x6d, 0x6e, 0x6f, 0x70,
+};
+#define CBM_FIN_OUTS  (sizeof CbmFinOut)
+
+typedef struct {
+   uint8_t Used;  // text bytes the run read; 0 for an empty slot
+   uint8_t In68, Advance, A, X, Y, P;
+   uint16_t Start, Set;
+   uint32_t Written;  // bit i: the run wrote CbmFinOut[i]
+   uint8_t Out[CBM_FIN_OUTS];
+   uint8_t Text[CBM_FIN_MEMO_TEXT];
+} CbmFinMemoSlot;
+
+typedef struct {
+   CbmFinMemoSlot Slot[CBM_FIN_MEMO_SLOTS];
+   uint32_t Hits;
+} CbmFinMemo;
+
+static CBM_FLOAT_FN CbmFloatResult CbmFinMemoized(CbmCpu *Cpu, CbmText *Text, CbmFinMemo *Memo)
+{
+   uint8_t *Zp = Cpu->Zp;
+   const uint16_t Start = CbmTxtPtr(Cpu);
+   CbmFinMemoSlot *S = &Memo->Slot[(Start ^ Start >> 6) % CBM_FIN_MEMO_SLOTS];
+   if (S->Used && S->Start == Start && S->In68 == Zp[0x68] && S->Used <= Text->Len &&
+       !memcmp(S->Text, Text->Bytes, S->Used) && CbmStockChrget(Zp))
+   {
+      for (unsigned i = 0; i < CBM_FIN_OUTS; i++)
+         if (S->Written & 1u << i) Zp[CbmFinOut[i]] = S->Out[i];
+      const uint16_t End = (uint16_t)(Start + S->Advance);
+      Zp[0x7a] = (uint8_t)End;
+      Zp[0x7b] = (uint8_t)(End >> 8);
+      Cpu->A = S->A;
+      Cpu->X = S->X;
+      Cpu->Y = S->Y;
+      Cpu->P = (uint8_t)((Cpu->P & ~S->Set) | (S->P & S->Set & 0xff));
+      Cpu->Set = S->Set;
+      Text->Used = S->Used;
+      Memo->Hits++;
+      return CbmFloat_Done;
+   }
+
+   CbmCpu Other = *Cpu;
+   const CbmFloatResult Result = CbmFin(Cpu, Text);
+   if (Result != CbmFloat_Done || Text->Used > CBM_FIN_MEMO_TEXT) return Result;
+   for (unsigned i = 0; i < CBM_FIN_OUTS; i++)
+      if (CbmFinOut[i] != 0x68) Other.Zp[CbmFinOut[i]] ^= 0xff;
+   CbmText Again = { Text->Bytes, Text->Len, 0 };
+   if (CbmFin(&Other, &Again) != CbmFloat_Done) return Result;
+
+   S->Used = (uint8_t)Text->Used;
+   S->Start = Start;
+   S->In68 = Other.Zp[0x68];
+   memcpy(S->Text, Text->Bytes, S->Used);
+   S->Written = 0;
+   for (unsigned i = 0; i < CBM_FIN_OUTS; i++)
+   {
+      S->Out[i] = Zp[CbmFinOut[i]];
+      if (Other.Zp[CbmFinOut[i]] == S->Out[i]) S->Written |= 1u << i;
+   }
+   S->Advance = (uint8_t)(CbmTxtPtr(Cpu) - Start);
+   S->A = Cpu->A;
+   S->X = Cpu->X;
+   S->Y = Cpu->Y;
+   S->P = Cpu->P;
+   S->Set = Cpu->Set;
+   return Result;
 }
 
 // ---- the entries that take a float in memory, at A/Y ----

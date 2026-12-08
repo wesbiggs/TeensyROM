@@ -4,8 +4,9 @@
 // BYTES, in hex, is the five bytes at A/Y for fadd, fsub, fmult and fdiv, and the text from
 // TXTPTR on for fin. Runs that routine's port on each and prints "RESULT SET A X Y P ZP USED" in
 // the same format, RESULT being "done", "native" or "more", SET the 4-digit hex mask of what the
-// call determined, and USED how many text bytes fin read. Each result is flushed as it is
-// printed, so a script can drive it a line at a time.
+// call determined, and USED how many text bytes fin read. finmemo is fin through CbmFinMemoized,
+// with one memo kept from line to line; its lines end " 1" when the memo answered, " 0" when FIN
+// ran. Each result is flushed as it is printed, so a script can drive it a line at a time.
 #include <stdio.h>
 #include <string.h>
 
@@ -23,7 +24,7 @@ static const struct {
    { "fmultt", ZeroPage, CbmFMultT, NULL }, { "fdivt", ZeroPage, CbmFDivT, NULL },
    { "fadd", Operand, NULL, CbmFAdd }, { "fsub", Operand, NULL, CbmFSub },
    { "fmult", Operand, NULL, CbmFMult }, { "fdiv", Operand, NULL, CbmFDiv },
-   { "fin", Text, NULL, NULL },
+   { "fin", Text, NULL, NULL }, { "finmemo", Text, NULL, NULL },
    { "qint", ZeroPage, CbmQint, NULL }, { "ayint", ZeroPage, CbmAyint, NULL },
 };
 
@@ -47,6 +48,7 @@ int main(void)
 {
    static char Line[4096];
    static uint8_t Bytes[1024];
+   static CbmFinMemo Memo;
    while (fgets(Line, sizeof Line, stdin))
    {
       int R = -1;
@@ -76,16 +78,20 @@ int main(void)
       }
       CbmText Text = { Bytes, (unsigned)Len, 0 };
       CbmFloatResult Result;
+      const int Memoized = strcmp(Routines[R].Name, "finmemo") == 0;
+      const uint32_t Hits = Memo.Hits;
       switch (Routines[R].Kind)
       {
          case ZeroPage: Result = Routines[R].Run(&Cpu); break;
          case Operand: Result = Routines[R].RunOperand(&Cpu, Bytes); break;
-         default: Result = CbmFin(&Cpu, &Text); break;
+         default: Result = Memoized ? CbmFinMemoized(&Cpu, &Text, &Memo) : CbmFin(&Cpu, &Text); break;
       }
       printf("%s %04x %02x %02x %02x %02x ", Result == CbmFloat_Done ? "done" : Result == CbmFloat_Native ? "native" : "more",
              Cpu.Set, Cpu.A, Cpu.X, Cpu.Y, Cpu.P);
       PrintHex(Cpu.Zp, 256);
-      printf(" %u\n", Text.Used);
+      printf(" %u", Text.Used);
+      if (Memoized) printf(" %d", Memo.Hits != Hits);
+      printf("\n");
       fflush(stdout);
    }
    return 0;

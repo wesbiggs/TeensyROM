@@ -80,9 +80,10 @@ function port(routine, cases, line = caseLine) {
   const ran = spawnSync(harness(), [], { input, encoding: 'utf8', maxBuffer: 1 << 30 });
   assert.equal(ran.status, 0, ran.stderr);
   return ran.stdout.trim().split('\n').map((text) => {
-    const [result, set, a, x, y, p, zp, used] = text.split(' ');
+    const [result, set, a, x, y, p, zp, used, hit] = text.split(' ');
     const [A, X, Y, P] = [a, x, y, p].map((h) => parseInt(h, 16));
-    return { result, set: parseInt(set, 16), a: A, x: X, y: Y, p: P, zp: Buffer.from(zp, 'hex'), used: Number(used) };
+    const r = { result, set: parseInt(set, 16), a: A, x: X, y: Y, p: P, zp: Buffer.from(zp, 'hex'), used: Number(used) };
+    return hit === undefined ? r : { ...r, hit: hit === '1' };
   });
 }
 
@@ -182,4 +183,32 @@ test('fin: a text window shorter than FIN reads asks for more', { skip }, () => 
     if (r.result === 'done' && r.used <= cases[i].text.length) assert.deepEqual(short[i], r, `case ${i}`);
     if (r.result === 'done' && r.used > 1) assert.equal(cut[i].result, 'more', `case ${i}`);
   });
+});
+
+// The memo against FIN itself. The cases share 8 addresses, so slots are reused and often hold
+// other text. Each case runs twice: as made, then with the zero page and registers changed
+// wherever FIN does not read them, which the memo must answer from the first run.
+test('fin: the memo gives what FIN gives, and answers the same text again', { skip }, () => {
+  const keep = new Set(SPEC.fin.reads());
+  const at = (c, i) => {
+    const textAt = 0x0801 + (i % 8) * 0x40;
+    const zp = Uint8Array.from(c.zp);
+    zp[0x7a] = textAt & 0xff;
+    zp[0x7b] = textAt >> 8;
+    return { ...c, zp, textAt };
+  };
+  const changed = (c) => ({
+    ...c, x: c.x ^ 0xff, y: c.y ^ 0xff, p: c.p ^ SPEC.fin.flip.p,
+    zp: c.zp.map((v, a) => (keep.has(a) ? v : v ^ 0x5a)),
+  });
+  const runs = casesFor('fin', 3000, 0x1581).flatMap((c, i) => [at(c, i), changed(at(c, i))]);
+  const plain = port('fin', runs);
+  const memo = port('finmemo', runs);
+  let hits = 0;
+  memo.forEach(({ hit, ...r }, i) => {
+    assert.deepEqual(r, plain[i], `run ${i}${hit ? ', from the memo' : ''}`);
+    hits += hit;
+    if (i % 2 && plain[i].result === 'done' && plain[i].used <= 24) assert.ok(hit, `run ${i} was not remembered`);
+  });
+  assert.ok(hits > 1000, `${hits} answered from the memo`);
 });
