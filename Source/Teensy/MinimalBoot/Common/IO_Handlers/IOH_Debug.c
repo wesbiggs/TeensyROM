@@ -558,6 +558,33 @@ CPU6502_INLINE bool Cpu6502Aborted(void) { return !TDEmuLive && EmuBenchAborted(
 #include "DebugEmuBench.h"
 }
 
+// isrPHI2 masked at its pin, for work that needs neither DMA nor the bus: only PHI2's mask bit,
+// since the button and reset detect share the vector
+static bool FTPhi2Off = false;
+
+FLASHMEM static void FTPhi2(bool On)
+{
+   volatile uint32_t *Gpio = portOutputRegister(PHI2_PIN);
+   const uint32_t Mask = digitalPinToBitMask(PHI2_PIN);
+   if (!On)
+   {
+      Gpio[5] &= ~Mask;  // IMR, as the core's interrupt.c indexes it
+      FTPhi2Off = true;
+      return;
+   }
+   if (!FTPhi2Off) return;
+   Gpio[6] = Mask;      // ISR: an edge from while it was masked would enter mid-cycle
+   Gpio[5] |= Mask;
+   FTPhi2Off = false;
+   // The first entry finds LastCycCnt stale, takes itself for late and moves its timing to the
+   // past (ISRs.c, nS_MaxAdj): no transfer starts until a second has seen a normal gap.
+   for (int i = 0; i < 2; i++)
+   {
+      const uint32_t Seen = LastCycCnt, Began = ARM_DWT_CYCCNT;
+      while (LastCycCnt == Seen && ARM_DWT_CYCCNT - Began < F_CPU_ACTUAL / 100000) {}  // 10 uS: PHI2 stopped
+   }
+}
+
 // Thread mode's cycles that interrupts took, over 10 mS with the C64 held: a gap between two
 // reads of the cycle counter longer than FTIrqGap is an interrupt. The loop's own iteration is
 // far shorter, and an interrupt's entry and exit alone take about that long.
@@ -614,9 +641,17 @@ static FLASHMEM uint8_t FTEmuBench(uint8_t Run)
       FTBenchIrq(&Out);
       bool Hooks = Run & 1 || Run == 4;
       FTLiveFailed = 0;
+      // IRQ, % above is what isrPHI2 takes while it runs. The runs that send nothing to the
+      // C64 mask it, as TDrive BASIC Emu's slices do, so they time the emulator alone; the live
+      // run's writes need it for their DMA.
       if (Run == 4) FTBenchItcm::FTBenchRun(Roms, Hooks, FTLiveWrite, &Out);
-      else if (Run >= 2) FTBenchItcm::FTBenchRun(Roms, Hooks, NULL, &Out);
-      else FTBenchFlash::FTBenchRun(Roms, Hooks, NULL, &Out);
+      else
+      {
+         FTPhi2(false);
+         if (Run >= 2) FTBenchItcm::FTBenchRun(Roms, Hooks, NULL, &Out);
+         else FTBenchFlash::FTBenchRun(Roms, Hooks, NULL, &Out);
+         FTPhi2(true);
+      }
       Out.LiveFailed = FTLiveFailed;
    }
    free(Roms);
