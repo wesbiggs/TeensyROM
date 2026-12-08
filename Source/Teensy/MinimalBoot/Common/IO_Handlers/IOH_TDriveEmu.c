@@ -464,8 +464,10 @@ FLASHMEM static void TDE_ProfEnd()
    FTBenchIrq(&Irq);
    if (Masked) TDE_Phi2(false);
    uint32_t FlushuS = TDE_ProfuS(tdeProf.Flush), DmaSliceuS = TDE_ProfuS(tdeProf.Dma[TDE_InSlice]);
-   Serial.printf(PSTR("TDrive BASIC Emu profile: %lu ms, %lu 6502 cycles, %lu instructions: %lu.%01lux a C64\n"),
-                 WalluS / 1000, (uint32_t)Cycles, (uint32_t)(tdeCpu.Instructions - tdeProf.Instructions), Speed10 / 10, Speed10 % 10);
+   // in millions: a half-hour run passes 2^32 of both
+   Serial.printf(PSTR("TDrive BASIC Emu profile: %lu ms, %lu million 6502 cycles, %lu million instructions: %lu.%01lux a C64\n"),
+                 WalluS / 1000, (uint32_t)(Cycles / 1000000), (uint32_t)((tdeCpu.Instructions - tdeProf.Instructions) / 1000000),
+                 Speed10 / 10, Speed10 % 10);
    TDE_ProfLine(PSTR("the main loop, outside the emulator"), WalluS > SliceuS ? WalluS - SliceuS : 0, WalluS);
    TDE_ProfLine(PSTR("6502 emulation"), RunuS - HookuS - DmaRunuS, WalluS);
    TDE_ProfLine(PSTR("hooks"), HookuS, WalluS);
