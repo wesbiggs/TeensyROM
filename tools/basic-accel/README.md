@@ -433,7 +433,7 @@ to Debug, and launch `EmuBench.prg`. It prints a column per run:
 | hook calls | the float routines answered in C |
 | ns a hook | the time in the hooks, by the cycle counter around `BasicEmuHook`, per call |
 | in hooks, ms | the same, all told |
-| irq, % | the share of thread mode's time the interrupts took while the C64 was held, sampled before the run |
+| irq, % | the share of thread mode's time the interrupts took while the C64 was held, sampled before the run. The runs themselves mask `isrPHI2`, as TDrive BASIC Emu's slices do, so their speeds leave it out; the live run (routine 10) needs it for its DMA and keeps it |
 | ns an irq | the same, per interrupt: a gap of more than 40 cycles between two reads of the cycle counter |
 | bitmap | the plot's checksum, against the model's on BASIC 901226-01 and KERNAL 901227-03 |
 
