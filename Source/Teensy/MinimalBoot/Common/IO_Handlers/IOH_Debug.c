@@ -556,6 +556,8 @@ CPU6502_INLINE bool Cpu6502TakeNmi(void) { return false; }
 CPU6502_INLINE bool Cpu6502Aborted(void) { return !TDEmuLive && EmuBenchAborted(); }
 #endif
 #include "DebugEmuBench.h"
+#define EMU_MICRO_CONST  PROGMEM
+#include "../../../BasicAccel/EmuMicro.h"
 }
 
 // isrPHI2 masked at its pin, for work that needs neither DMA nor the bus: only PHI2's mask bit,
@@ -617,6 +619,38 @@ static FLASHMEM uint16_t FTBenchSum(const uint8_t *Data, uint32_t Len)
    return Sum;
 }
 
+// EmuMicro.h's split of the ITCM emulator's time per instruction, to USB serial
+static FLASHMEM void FTMicro(const uint8_t *Roms)
+{
+   using namespace FTBenchItcm;
+   BasicEmuHeap = (BasicEmuState *)malloc(sizeof(BasicEmuState));
+   EmuBenchHeap = (EmuBenchState *)malloc(sizeof(EmuBenchState));
+   if (BasicEmuHeap && EmuBenchHeap)
+   {
+      BasicEmuInit(NULL, Roms, Roms + 0x2000, NULL, 0);
+      memset(&EmuBenchC64, 0, sizeof EmuBenchC64);
+      EmuMicroResult R;
+      const bool Ok = EmuMicroRun(&R);
+      const uint32_t Mhz = F_CPU_ACTUAL / 1000000;
+      Serial.printf(PSTR("EmuMicro, ns and %lu MHz cycles a body instruction, the loop taken off%s\n"), Mhz,
+                    Ok ? "" : PSTR(" (a case stopped early)"));
+      Serial.printf(PSTR("  %-9s %7.2f ns a loop instruction\n"), EmuMicroCases[0].Name,
+                    (double)R.Ns[0] / (double)R.Instructions[0]);
+      for (unsigned c = 1; c < EMU_MICRO_CASES; c++)
+      {
+         const uint64_t C = EmuMicroBodyCentiNs(&R, c);
+         Serial.printf(PSTR("  %-9s %7.2f ns %6.1f cycles\n"), EmuMicroCases[c].Name, C / 100.0, C * Mhz / 100000.0);
+      }
+      const double N = EMU_MICRO_ROUNDS * EMU_MICRO_BODY;
+      Serial.printf(PSTR("  Cpu6502Read  %5.2f ns, Cpu6502Write %5.2f ns, each with its loop\n"), R.ReadNs / N, R.WriteNs / N);
+   }
+   else Serial.println(PSTR("EmuMicro: no memory"));
+   free(BasicEmuHeap);
+   free(EmuBenchHeap);
+   BasicEmuHeap = NULL;
+   EmuBenchHeap = NULL;
+}
+
 static uint16_t FTLiveFailed;
 
 static FLASHMEM void FTLiveWrite(uint16_t Addr, uint8_t Value)
@@ -649,6 +683,7 @@ static FLASHMEM uint8_t FTEmuBench(uint8_t Run)
       {
          FTPhi2(false);
          if (Run >= 2) FTBenchItcm::FTBenchRun(Roms, Hooks, NULL, &Out);
+         if (Run == 2) FTMicro(Roms);
          else FTBenchFlash::FTBenchRun(Roms, Hooks, NULL, &Out);
          FTPhi2(true);
       }
