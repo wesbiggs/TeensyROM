@@ -7,13 +7,10 @@
 #include "../BasicAccel/BasicEmu.h"
 
 static struct {
-   unsigned Reads, Writes, Fetches;
+   unsigned Reads, Writes;
    uint16_t Addr[64];
    uint8_t Value[64];
-   bool FetchFails;
 } Bus;
-
-static uint8_t C64[0x10000];  // what a lazy fetch reads
 
 static inline uint8_t BasicEmuBusRead(uint16_t Addr)
 {
@@ -30,14 +27,6 @@ static inline void BasicEmuBusWrite(uint16_t Addr, uint8_t Value)
       Bus.Value[Bus.Writes] = Value;
    }
    Bus.Writes++;
-}
-
-static inline bool BasicEmuBusFetch(uint8_t Page, uint8_t Out[256])
-{
-   Bus.Fetches++;
-   if (Bus.FetchFails) return false;
-   memcpy(Out, &C64[Page << 8], 256);
-   return true;
 }
 
 static inline bool Cpu6502IrqLine(void) { return false; }
@@ -226,54 +215,11 @@ static void Flush(void)
          "a RAM byte under I/O went to the bus");
 }
 
-static void Lazy(void)
-{
-   for (unsigned i = 0; i < sizeof C64; i++) C64[i] = (uint8_t)(i * 7 + (i >> 8));
-   Setup(0);
-   BasicEmuSetLazy();
-   uint8_t First = Cpu6502Read(0x4000), Second = Cpu6502Read(0x40ff);
-   Check("a page is fetched on its first read, once", First == C64[0x4000] && Second == C64[0x40ff] && Bus.Fetches == 1 &&
-            BasicEmu.Fetched == 1, "wrong bytes or fetches");
-
-   Cpu6502Write(0x5005, 0x77);
-   Check("a write fetches nothing", Bus.Fetches == 1, "fetched on a write");
-   uint8_t Kept = Cpu6502Read(0x5005), Other = Cpu6502Read(0x5006);
-   Check("a byte written before the fetch keeps its value", Kept == 0x77 && Other == C64[0x5006] && Bus.Fetches == 2,
-         "the fetch overwrote the write");
-
-   for (unsigned i = 0; i < 256; i++) Cpu6502Write((uint16_t)(0x6000 + i), (uint8_t)i);
-   Check("a page written all through is not fetched", Cpu6502Read(0x6080) == 0x80 && Bus.Fetches == 2, "fetched it");
-
-   uint8_t Port = BasicEmu.Ram[1];
-   Check("zero page fetches, and $00/$01 stay the port's",
-         Cpu6502Read(0x0002) == C64[2] && BasicEmu.Ram[0] == 0x2f && BasicEmu.Ram[1] == Port && Bus.Fetches == 3,
-         "the port was overwritten");
-
-   uint8_t Value = 0;
-   Check("a hook's operand peek fetches", BasicEmuPeek(0x7010, &Value) && Value == C64[0x7010] && Bus.Fetches == 4,
-         "no fetch");
-
-   Check("ROMs and I/O are not fetched", Cpu6502Read(0xa000) == 0x22 && Cpu6502Read(0xd020) == 0xb5 && Bus.Reads == 1 &&
-            Bus.Fetches == 4, "fetched a ROM or I/O page");
-
-   Cpu6502Write(1, 0x34);  // all RAM: $A000 and $D000 too
-   Check("RAM under BASIC fetches once the port maps it", Cpu6502Read(0xa001) == C64[0xa001] && Bus.Fetches == 5,
-         "not fetched");
-   Check("RAM at $D000 is never fetched: DMA would read I/O", Cpu6502Read(0xd000) == 0x66 && Bus.Fetches == 5,
-         "fetched it");
-
-   Bus.FetchFails = true;
-   uint8_t Failed = Cpu6502Read(0x8000);
-   Check("a failed fetch is counted, and the page reads as the copy", Failed == 0 && BasicEmu.FetchFailed == 1 &&
-            Cpu6502Read(0x8001) == 0 && Bus.Fetches == 6, "wrong after a failed fetch");
-}
-
 int main(void)
 {
    Banking();
    ModifyOnIo();
    Hooks();
    Flush();
-   Lazy();
    return Failed;
 }

@@ -14,12 +14,6 @@
 //
 //     The includer also defines Cpu6502IrqLine and Cpu6502TakeNmi (see Cpu6502.h): with the
 //     6510 held, nothing else answers the CIAs' and VIC's interrupts.
-//   - After BasicEmuSetLazy, a RAM page is read from the C64 on its first read, through a third:
-//
-//       static inline bool BasicEmuBusFetch(uint8_t Page, uint8_t Out[256]);
-//
-//     DMA sees what the held 6510's port maps, so RAM under a ROM fetches as the ROM, and RAM
-//     at $D000-$DFFF is never fetched: it keeps what the copy holds.
 //   - The 6510's own port, $00/$01, is inside the CPU, where DMA cannot reach it, so it is
 //     modeled here and decides the banking.
 //   - BasicEmuInit patches a JAM over the first byte of each float routine CbmFloat.h ports, in
@@ -58,7 +52,6 @@
 
 CPU6502_INLINE uint8_t BasicEmuBusRead(uint16_t Addr);
 CPU6502_INLINE void BasicEmuBusWrite(uint16_t Addr, uint8_t Value);
-CPU6502_INLINE bool BasicEmuBusFetch(uint8_t Page, uint8_t Out[256]);
 
 typedef enum {
    BasicEmuHook_FAddT, BasicEmuHook_FSubT, BasicEmuHook_FMultT, BasicEmuHook_FDivT,
@@ -96,8 +89,6 @@ typedef struct {
    uint8_t Ram[0x10000];         // $00 and $01 hold what the port reads, for ReadMap
    uint8_t Basic[0x2000], Kernal[0x2000], Chargen[0x1000];
    uint8_t Dirty[0x10000 / 8];
-   uint8_t Loaded[256 / 8];  // RAM pages the copy holds; all of them unless BasicEmuSetLazy
-   uint32_t Fetched, FetchFailed;  // pages, and of those, ones BasicEmuBusFetch could not read
    uint8_t IoLast[0x1000];  // the last value the 6502 wrote to each I/O address
    uint8_t Ddr, Port;       // the 6510's $00 and $01
    uint8_t Original[BasicEmuHook_Count];  // the ROM byte each JAM replaced
@@ -121,8 +112,6 @@ CPU6502_INLINE bool BasicEmuIoVisible(uint8_t L) { return (L & 3) && (L & 4); }
 
 CPU6502_INLINE void BasicEmuMarkDirty(uint16_t Addr) { BasicEmu.Dirty[Addr >> 3] |= (uint8_t)(1 << (Addr & 7)); }
 
-CPU6502_INLINE bool BasicEmuLoaded(unsigned Page) { return BasicEmu.Loaded[Page >> 3] & (1 << (Page & 7)); }
-
 // A page as the port's lines L map it for a read: RAM, a ROM, or NULL for I/O
 static BASIC_EMU_FN const uint8_t *BasicEmuPageMap(unsigned Page, uint8_t L)
 {
@@ -132,56 +121,29 @@ static BASIC_EMU_FN const uint8_t *BasicEmuPageMap(unsigned Page, uint8_t L)
    return &BasicEmu.Ram[Page << 8];
 }
 
-// ReadMap and $00/$01 from the port, after a write to either. A RAM page not loaded yet maps to
-// NULL, as I/O does, so its first read takes the slow path.
+// ReadMap and $00/$01 from the port, after a write to either
 static BASIC_EMU_FN void BasicEmuRemap(void)
 {
    uint8_t L = BasicEmuLines();
    for (unsigned Page = 0; Page < 256; Page++)
    {
-      const uint8_t *At = BasicEmuPageMap(Page, L);
-      if (At == &BasicEmu.Ram[Page << 8] && !BasicEmuLoaded(Page)) At = NULL;
-      BasicEmu.ReadMap[Page] = At;
+      BasicEmu.ReadMap[Page] = BasicEmuPageMap(Page, L);
    }
    BasicEmu.Ram[0] = BasicEmu.Ddr;
    BasicEmu.Ram[1] = (uint8_t)((BasicEmu.Port & BasicEmu.Ddr) | (~BasicEmu.Ddr & 0x17));
-}
-
-// Loads Page from the C64 if it is RAM the copy does not hold yet; false if it is I/O. A byte
-// written before the fetch keeps its value, and a page written all through is not fetched.
-static BASIC_EMU_FN __attribute__((noinline)) bool BasicEmuFetch(unsigned Page)
-{
-   uint8_t *Ram = &BasicEmu.Ram[Page << 8];
-   if (BasicEmuLoaded(Page) || BasicEmuPageMap(Page, BasicEmuLines()) != Ram) return false;
-   const uint8_t *D = &BasicEmu.Dirty[Page << 5];
-   bool AllDirty = true;
-   for (int i = 0; i < 32; i++) AllDirty &= D[i] == 0xff;
-   if (!AllDirty && (Page < 0xd0 || Page >= 0xe0))
-   {
-      uint8_t In[256];
-      BasicEmu.Fetched++;
-      if (!BasicEmuBusFetch((uint8_t)Page, In)) BasicEmu.FetchFailed++;
-      else
-         for (unsigned i = Page ? 0 : 2; i < 256; i++)  // $00/$01 are the port's
-            if (!(D[i >> 3] & (1 << (i & 7)))) Ram[i] = In[i];
-   }
-   BasicEmu.Loaded[Page >> 3] |= (uint8_t)(1 << (Page & 7));
-   BasicEmu.ReadMap[Page] = Ram;
-   return true;
 }
 
 // A read without side effects, for the hooks' operands: false where it would reach I/O
 CPU6502_INLINE bool BasicEmuPeek(uint16_t Addr, uint8_t *Value)
 {
    const uint8_t *Page = BasicEmu.ReadMap[Addr >> 8];
-   if (!Page && !BasicEmuFetch(Addr >> 8)) return false;
-   *Value = BasicEmu.ReadMap[Addr >> 8][Addr & 0xff];
+   if (!Page) return false;
+   *Value = Page[Addr & 0xff];
    return true;
 }
 
 static BASIC_EMU_FN __attribute__((noinline)) uint8_t BasicEmuReadSlow(uint16_t Addr)
 {
-   if (BasicEmuFetch(Addr >> 8)) return BasicEmu.ReadMap[Addr >> 8][Addr & 0xff];
    return BasicEmuBusRead(Addr);
 }
 
@@ -241,8 +203,6 @@ static BASIC_EMU_FN __attribute__((unused)) void BasicEmuInit(const uint8_t Ram[
    if (Chargen) memcpy(BasicEmu.Chargen, Chargen, sizeof BasicEmu.Chargen);
    else memset(BasicEmu.Chargen, 0, sizeof BasicEmu.Chargen);
    memset(BasicEmu.Dirty, 0, sizeof BasicEmu.Dirty);
-   memset(BasicEmu.Loaded, 0xff, sizeof BasicEmu.Loaded);
-   BasicEmu.Fetched = BasicEmu.FetchFailed = 0;
    memset(BasicEmu.IoLast, 0, sizeof BasicEmu.IoLast);
    memset(BasicEmu.HookCalls, 0, sizeof BasicEmu.HookCalls);
    memset(BasicEmu.HookNative, 0, sizeof BasicEmu.HookNative);
@@ -263,25 +223,10 @@ static BASIC_EMU_FN __attribute__((unused)) void BasicEmuInit(const uint8_t Ram[
       for (unsigned i = 0; i < BASIC_EMU_CHRGET_SITES; i++) BasicEmu.Basic[BasicEmuChrgetSites[i] - 0xa000] = 0x02;
 }
 
-// From here every RAM page is fetched from the C64 on its first read, rather than taken from the
-// RAM BasicEmuInit was given
-static BASIC_EMU_FN __attribute__((unused)) void BasicEmuSetLazy(void)
-{
-   memset(BasicEmu.Loaded, 0, sizeof BasicEmu.Loaded);
-   BasicEmuRemap();
-}
-
-// The zero page, fetched first if this is its first read
-CPU6502_INLINE const uint8_t *BasicEmuZp(void)
-{
-   if (!BasicEmu.ReadMap[0]) BasicEmuFetch(0);
-   return BasicEmu.Ram;
-}
-
 // The hooks' registers and zero page in and out
 static BASIC_EMU_FN void BasicEmuToCbm(const Cpu6502 *Cpu, CbmCpu *C)
 {
-   memcpy(C->Zp, BasicEmuZp(), 256);
+   memcpy(C->Zp, BasicEmu.Ram, 256);
    C->A = Cpu->A;
    C->X = Cpu->X;
    C->Y = Cpu->Y;
@@ -342,7 +287,7 @@ CPU6502_INLINE uint8_t BasicEmuAdcV(uint8_t A, uint8_t M, uint8_t R) { return (~
 static BASIC_EMU_FN bool BasicEmuVarSearch(Cpu6502 *Cpu)
 {
    if (Cpu->P & CPU6502_D) return false;
-   const uint8_t *Zp = BasicEmuZp();
+   const uint8_t *Zp = BasicEmu.Ram;
    uint8_t Lo = Zp[0x2d], Hi = Zp[0x2e], V = Cpu->P & CPU6502_V;
    uint32_t Cy = 2 + 3 + 3 + 3 + 3;
    bool Found;
@@ -405,7 +350,7 @@ static BASIC_EMU_FN bool BasicEmuVarSearch(Cpu6502 *Cpu)
 static BASIC_EMU_FN bool BasicEmuAryScan(Cpu6502 *Cpu)
 {
    if (Cpu->P & CPU6502_D) return false;
-   const uint8_t *Zp = BasicEmuZp();
+   const uint8_t *Zp = BasicEmu.Ram;
    uint8_t Lo = Zp[0x2f], Hi = Zp[0x30], Y = Cpu->Y, V = Cpu->P & CPU6502_V;
    uint32_t Cy = 3 + 3;
    bool Found;
@@ -463,7 +408,7 @@ static BASIC_EMU_FN bool BasicEmuAryScan(Cpu6502 *Cpu)
 static BASIC_EMU_FN bool BasicEmuUmult(Cpu6502 *Cpu)
 {
    if (Cpu->P & CPU6502_D) return false;
-   const uint8_t *Zp = BasicEmuZp();
+   const uint8_t *Zp = BasicEmu.Ram;
    uint16_t By = (uint16_t)(Zp[0x28] | Cpu->A << 8), Of = (uint16_t)(Zp[0x71] | Zp[0x72] << 8), Product = 0;
    uint8_t V = Cpu->P & CPU6502_V;
    uint32_t Cy = 3 + 2 + 3 + 2 + 2;
@@ -501,7 +446,7 @@ static BASIC_EMU_FN bool BasicEmuUmult(Cpu6502 *Cpu)
 // changed, or TXTPTR reaching a byte the bus would read.
 static BASIC_EMU_FN bool BasicEmuChrget(Cpu6502 *Cpu, bool Jmp)
 {
-   const uint8_t *Zp = BasicEmuZp();
+   const uint8_t *Zp = BasicEmu.Ram;
    for (int i = 0; i < 24; i++)
       if (i != 7 && i != 8 && Zp[0x73 + i] != BasicEmuChrgetCode[i]) return false;
    bool Get = BasicEmu.Basic[Cpu->PC + 1 - 0xa000] == 0x73;

@@ -210,15 +210,6 @@
       "headers": []
     },
     {
-      "name": "TeensyCPU",
-      "description": "BASIC with TeensyCPU, from the TR menu: a wedge that hands RUN to the TR+, which runs the C64's program, and the machine code it reaches by SYS, on the Teensy (IOH_TeensyCPU). TR+ only.",
-      "dir": "Source/C64/TeensyCPU",
-      "steps": [
-        { "assembler": "acme", "source": "source/TeensyCPU.asm", "output": "TeensyCPU.prg", "format": "cbm", "labels": "TeensyCPU.labels" }
-      ],
-      "headers": [{ "input": "build/TeensyCPU.prg", "dest": "TeensyCPU.prg.h", "progmem": true }]
-    },
-    {
       "name": "FloatHandoff",
       "description": "Times, on hardware, the TR+ answering BASIC float routines through IOH_Debug's float hand-off test, and checks its results against the ROM. Run with the Special IO set to Debug. Not embedded in the firmware, so it has no header.",
       "dir": "Source/C64/FloatHandoff",

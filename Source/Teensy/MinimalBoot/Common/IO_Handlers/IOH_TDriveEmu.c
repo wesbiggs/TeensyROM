@@ -250,7 +250,7 @@ FLASHMEM bool TDriveEmu_RemoteMem(bool Write, uint16_t Addr, uint8_t *Buf, uint3
    for (uint32_t i = 0; i < Len && *Ok; i++)
    {
       uint16_t At = (uint16_t)(Addr + i);
-      if (!BasicEmu.ReadMap[At >> 8] && !BasicEmuFetch(At >> 8))   // I/O
+      if (!BasicEmu.ReadMap[At >> 8])   // I/O
       {
          TDE_RunOut();
          *Ok = TDE_Dma(Write ? DMA_WRITE : DMA_READ, At, &Buf[i], 1);

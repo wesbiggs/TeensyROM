@@ -18,25 +18,18 @@
 // The C64's side is what the KERNAL and BASIC need: CIA1's timer A and its IRQ (the jiffy clock),
 // the VIC's raster counter and raster latch, and every other register holding what was written.
 // Nothing reaches a real C64; the RAM is the result. A live run (EmuBenchOptions.Live) also passes
-// the writes a real C64 needs to show the program to the includer: see EmuBenchLiveAddr. With
-// LiveRead too, the reads EmuBenchLiveReadAddr names come from the real chips.
-//
-// EmuBenchResume runs instead from a C64 caught at RUN (its registers, its RAM fetched page by
-// page), on the includer's clock, to wherever the real 6510 must take over: BASIC's main loop, or
-// an instruction this core does not run, or one that needs the real bus (EmuBenchAbortAddr).
+// the writes a real C64 needs to show the program to the includer: see EmuBenchLiveAddr.
 //
 // The includer defines, besides what BasicEmu.h asks for:
 //
 //   CPU6502_INLINE uint64_t EmuBenchNowNs(void);   // a clock for the time limit and RunNs
 //
 // With EMU_BENCH_OWN_BUS defined, the includer also defines BasicEmuBusRead, BasicEmuBusWrite,
-// BasicEmuBusFetch, Cpu6502IrqLine, Cpu6502TakeNmi and Cpu6502Aborted, and passes to EmuBenchRead,
-// EmuBenchWrite, EmuBenchFetch, EmuBenchIrqLine and EmuBenchAborted
-// what the model should answer.
+// Cpu6502IrqLine and Cpu6502TakeNmi, and passes to EmuBenchRead, EmuBenchWrite
+// and EmuBenchIrqLine what the model should answer.
 #ifndef EMU_BENCH_H
 #define EMU_BENCH_H
 
-#define CPU6502_ABORTABLE
 #include "BasicEmu.h"
 
 #ifndef EMU_BENCH_FN
@@ -57,21 +50,15 @@ typedef struct {
    double MaxC64Cycles;  // give up after this much of the model's time
    uint64_t MaxNs;       // or this much of EmuBenchNowNs's
    void (*Live)(uint16_t Addr, uint8_t Value);  // NULL, or each write EmuBenchLiveAddr passes
-   uint8_t (*LiveRead)(uint16_t Addr);          // NULL, or each read EmuBenchLiveReadAddr names
-   double RealHz;        // EmuBenchResume: the C64's clock, which the model's time follows
-   bool (*Fetch)(uint8_t Page, uint8_t Out[256]);  // EmuBenchResume: a page of the C64's RAM
 } EmuBenchOptions;
 
 typedef enum {
    EmuBench_Done,
    EmuBench_TimeLimit,
-   EmuBench_Stopped,  // at StopPc: a JAM, ANE or LXA, or an access the 6510 makes itself
+   EmuBench_Stopped,  // at StopPc: a JAM, ANE or LXA
 } EmuBenchStatus;
 
 #define EMU_BENCH_MAIN 0xa480  // BASIC's main loop, JMP ($0302), where it waits for a line
-#define EMU_BENCH_GONE 0xa7e7  // GONE, past its CHRGET: the statement in A is dispatched
-#define EMU_BENCH_MB_SP 0x2fe  // Source/C64/TeensyCPU/source/TeensyCPU.asm's mailbox
-#define EMU_BENCH_MB_PORT 0x2ff
 
 typedef struct {
    EmuBenchStatus Status;
@@ -100,10 +87,6 @@ typedef struct {
    uint64_t ClockTicks;  // for the includer's EmuBenchNowNs, if it keeps state
    uint32_t ClockLast;
    void (*Live)(uint16_t Addr, uint8_t Value);
-   uint8_t (*LiveRead)(uint16_t Addr);
-   bool (*Fetch)(uint8_t Page, uint8_t Out[256]);
-   bool AbortIo;         // EmuBenchResume: EmuBenchAbortAddr's accesses stop the run
-   bool Aborted;
 } EmuBenchState;
 
 #ifdef BASIC_EMU_ON_HEAP
@@ -167,40 +150,11 @@ CPU6502_INLINE bool Cpu6502IrqLine(void) { return EmuBenchIrqLine(); }
 CPU6502_INLINE bool Cpu6502TakeNmi(void) { return false; }
 #endif
 
-// The reads a C64 resumed on the Teensy needs from its own chips: the VIC (its raster, what the
-// program set before RUN) but for $D019, whose flags are the model's IRQ; the SID; color RAM;
-// CIA1's ports (the keyboard, the joysticks, STOP); CIA2's port A (the VIC's bank). CIA1's
-// interrupt flags clear when read, and the real KERNAL needs them once the 6510 runs again.
-CPU6502_INLINE bool EmuBenchLiveReadAddr(uint16_t Addr)
-{
-   if (Addr < 0xd400) return (Addr & 0x3f) != 0x19;
-   return Addr < 0xdc02 || (Addr >= 0xdd00 && Addr < 0xdd02);
-}
-
-CPU6502_INLINE bool EmuBenchAborted(void) { return EmuBenchC64.Aborted; }
-#ifndef EMU_BENCH_OWN_BUS
-CPU6502_INLINE bool Cpu6502Aborted(void) { return EmuBenchAborted(); }
-#endif
-
-// What a resumed run leaves to the 6510, which runs the instruction itself after the hand-back:
-// the cartridge port's IO1 and IO2, whose devices answer only the C64's own cycles (TeensyCPU's
-// registers, TDrive's mailbox), and CIA2 moving ATN, CLK or DATA, which DMA a byte at a time is
-// far too slow to clock a serial bus with. Bank switching through $DD00's low bits stays here.
-CPU6502_INLINE bool EmuBenchAbortAddr(uint16_t Addr, bool Write, uint8_t Value)
-{
-   if (!EmuBenchC64.AbortIo) return false;
-   if (Addr >= 0xde00) return EmuBenchC64.Aborted = true;
-   if (Write && (Addr & 0xff0f) == 0xdd00 && ((Value ^ EmuBenchC64.Io[0xd00]) & 0x38)) return EmuBenchC64.Aborted = true;
-   return false;
-}
-
 static EMU_BENCH_FN uint8_t EmuBenchRead(uint16_t Addr)
 {
-   if (EmuBenchAbortAddr(Addr, false, 0)) return 0xff;
    EmuBenchC64.Reads++;
    EmuBenchC64.ReadsBy[(Addr >> 8) & 15]++;
    EmuBenchAdvance(EmuBenchC64.ReadCost);
-   if (EmuBenchC64.LiveRead && EmuBenchLiveReadAddr(Addr)) return EmuBenchC64.LiveRead(Addr);
    uint16_t R = Addr & 0xfff;
    if (R < 0x400)
    {
@@ -239,7 +193,6 @@ CPU6502_INLINE bool EmuBenchLiveAddr(uint16_t Addr)
 
 static EMU_BENCH_FN void EmuBenchWrite(uint16_t Addr, uint8_t Value)
 {
-   if (Addr >= 0xd000 && Addr < 0xe000 && EmuBenchAbortAddr(Addr, true, Value)) return;
    EmuBenchC64.Writes++;
    if (EmuBenchC64.Live && EmuBenchLiveAddr(Addr)) EmuBenchC64.Live(Addr, Value);
    if (Addr >= 0xd000 && Addr < 0xe000) EmuBenchC64.WritesBy[(Addr >> 8) & 15]++;
@@ -273,15 +226,9 @@ static EMU_BENCH_FN void EmuBenchWrite(uint16_t Addr, uint8_t Value)
    EmuBenchC64.Io[R] = Value;
 }
 
-CPU6502_INLINE bool EmuBenchFetch(uint8_t Page, uint8_t Out[256])
-{
-   return EmuBenchC64.Fetch && EmuBenchC64.Fetch(Page, Out);
-}
-
 #ifndef EMU_BENCH_OWN_BUS
 CPU6502_INLINE uint8_t BasicEmuBusRead(uint16_t Addr) { return EmuBenchRead(Addr); }
 CPU6502_INLINE void BasicEmuBusWrite(uint16_t Addr, uint8_t Value) { EmuBenchWrite(Addr, Value); }
-CPU6502_INLINE bool BasicEmuBusFetch(uint8_t Page, uint8_t Out[256]) { return EmuBenchFetch(Page, Out); }
 #endif
 
 CPU6502_INLINE uint32_t EmuBenchHookCalls(const uint32_t *Calls)
@@ -399,96 +346,6 @@ static EMU_BENCH_FN __attribute__((unused)) EmuBenchStatus EmuBenchRun(const uin
    R->Bitmap = EmuBenchChecksum(0x2000, 0x3f3f);
    R->Screen = EmuBenchChecksum(0x0400, 0x07e7);
    BasicEmu.Basic[Main - 0xa000] = MainByte;
-   return R->Status;
-}
-
-// The 6502 as TeensyCPU's wedge leaves it at RUN: RUN's token in A, with the flags CHRGET leaves
-// for it, at GONE's dispatch; the stack pointer and $01 from its mailbox. Nothing reads X or Y
-// before setting them.
-static EMU_BENCH_FN void EmuBenchCaught(Cpu6502 *Cpu)
-{
-   Cpu->A = 0x8a;
-   Cpu->X = Cpu->Y = 0;
-   Cpu->P = CPU6502_U | CPU6502_C;
-   Cpu->S = Cpu6502Read(EMU_BENCH_MB_SP);
-   Cpu6502Write(1, Cpu6502Read(EMU_BENCH_MB_PORT));
-   Cpu->PC = EMU_BENCH_GONE;
-}
-
-// What the wedge restores before the 6510 goes on from Cpu: the PC and P for its RTI, A, X and Y,
-// pushed below the program's stack; the stack pointer it starts from, and $01
-static EMU_BENCH_FN __attribute__((unused)) void EmuBenchHandBack(const Cpu6502 *Cpu)
-{
-   const uint8_t Frame[6] = { (uint8_t)(Cpu->PC >> 8), (uint8_t)Cpu->PC, Cpu->P, Cpu->A, Cpu->X, Cpu->Y };
-   for (unsigned i = 0; i < sizeof Frame; i++) Cpu6502Write((uint16_t)(0x100 | (uint8_t)(Cpu->S - i)), Frame[i]);
-   Cpu6502Write(EMU_BENCH_MB_SP, (uint8_t)(Cpu->S - sizeof Frame));
-   Cpu6502Write(EMU_BENCH_MB_PORT, BasicEmu.Port);
-}
-
-// Runs a C64 caught at RUN by TeensyCPU's wedge, with its RAM still on it (BasicEmuSetLazy), until the real
-// 6510 must take over: Done at BASIC's main loop, or Stopped at a JAM or undocumented opcode,
-// which the 6510 runs itself, or TimeLimit, where it goes on from. Cpu is then what to hand it
-// (EmuBenchHandBack, then BasicEmuFlushAll). Live from the
-// start, on the includer's clock at RealHz. The model's VIC begins as the real one is; CIA1's
-// timer as the KERNAL sets it for the C64's standard ($02A6), its interrupt on.
-static EMU_BENCH_FN __attribute__((unused)) EmuBenchStatus EmuBenchResume(Cpu6502 *Cpu, const EmuBenchOptions *Opt, EmuBenchResult *R)
-{
-   memset(&EmuBenchC64, 0, sizeof EmuBenchC64);
-   memset(R, 0, sizeof *R);
-   EmuBenchC64.Live = Opt->Live;
-   EmuBenchC64.LiveRead = Opt->LiveRead;
-   EmuBenchC64.Fetch = Opt->Fetch;
-   EmuBenchCaught(Cpu);
-   if (Opt->LiveRead)
-   {
-      for (unsigned i = 0; i < 0x2f; i++)
-         if (i != 0x19 && i != 0x1e && i != 0x1f)  // collisions clear when read
-            EmuBenchC64.Io[i] = BasicEmu.IoLast[i] = Opt->LiveRead((uint16_t)(0xd000 + i));
-      EmuBenchC64.Io[0xd00] = BasicEmu.IoLast[0xd00] = Opt->LiveRead(0xdd00);
-   }
-   EmuBenchC64.AbortIo = true;
-   EmuBenchC64.LatchA = Cpu6502Read(0x2a6) ? 0x4025 : 0x4295;
-   EmuBenchC64.TimerA = EmuBenchC64.LatchA;
-   EmuBenchC64.Io[0xc0e] = 0x11;  // timer A running, continuous
-   EmuBenchC64.IcrMask = 0x01;
-
-   uint8_t MainByte = BasicEmu.Basic[EMU_BENCH_MAIN - 0xa000];
-   BasicEmu.Basic[EMU_BENCH_MAIN - 0xa000] = 0x02;
-   uint64_t Cycles0 = Cpu->Cycles, Instr0 = Cpu->Instructions;
-   double NextFrame = EMU_BENCH_PAL_FRAME;
-   const uint64_t Began = EmuBenchNowNs();
-   for (;;)
-   {
-      Cpu6502Stop Stop = BasicEmuRun(Cpu, Cpu->Cycles + 64);
-      uint64_t Ns = EmuBenchNowNs() - Began;
-      double Now = (double)(uint32_t)(Ns / 1000) * Opt->RealHz * 1e-6;
-      if (Now > EmuBenchC64.Time) EmuBenchAdvance(Now - EmuBenchC64.Time);
-      if (Stop != Cpu6502_Budget)
-      {
-         R->Status = Stop == Cpu6502_Jam && Cpu->PC == EMU_BENCH_MAIN ? EmuBench_Done : EmuBench_Stopped;
-         R->StopPc = Cpu->PC;
-         break;
-      }
-      if (EmuBenchC64.Time >= NextFrame)
-      {
-         NextFrame += EMU_BENCH_PAL_FRAME;
-         EmuBenchC64.Frames++;
-         EmuBenchC64.Flushed += BasicEmuFlushVideo();
-      }
-      if (Ns > Opt->MaxNs)
-      {
-         R->Status = EmuBench_TimeLimit;
-         R->StopPc = Cpu->PC;
-         break;
-      }
-   }
-   BasicEmu.Basic[EMU_BENCH_MAIN - 0xa000] = MainByte;
-   R->RunNs = EmuBenchNowNs() - Began;
-   R->RunCycles = EmuBenchC64.Time;
-   R->Instructions = Cpu->Instructions - Instr0;
-   R->CpuCycles = Cpu->Cycles - Cycles0;
-   R->HookCalls = EmuBenchHookCalls(BasicEmu.HookCalls);
-   R->HookNative = EmuBenchHookCalls(BasicEmu.HookNative);
    return R->Status;
 }
 

@@ -466,9 +466,6 @@ enum enumIOHandlers //Synch order/qty with IOHandler[] (IOHandlers.h)
    #ifdef TDrive_Agent
       IOH_TDriveAgent,
    #endif  
-   #ifdef Fab04_FullDMACapable
-      IOH_TeensyCPU,
-   #endif
    #ifdef Fab04_TDriveEmu
       IOH_TDriveEmu,
    #endif
@@ -509,10 +506,6 @@ enum enumIOHandlers //Synch order/qty with IOHandler[] (IOHandlers.h)
 #ifdef TDrive_Agent
    #undef LastSelectableIOH
    #define LastSelectableIOH  IOH_TDriveAgent   //the TDrive entries follow upstream's; the agent is last on both boards
-#endif
-#ifdef Fab04_FullDMACapable
-   #undef LastSelectableIOH
-   #define LastSelectableIOH  IOH_TeensyCPU   //after the TDrive entries, so their stored numbers keep their meaning
 #endif
 #ifdef Fab04_TDriveEmu
    #undef LastSelectableIOH

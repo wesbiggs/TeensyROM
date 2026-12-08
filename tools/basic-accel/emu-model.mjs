@@ -46,8 +46,6 @@ export function prepare(roms, listing) {
     const args = [...files, prg];
     if (options.native) args.push('--native');
     if (options.live) args.push('--live');
-    if (options.resume) args.push('--resume');
-    if (options.stop) args.push('--stop');
     for (const key of ['speed', 'read', 'write', 'hook', 'hooks']) if (options[key] !== undefined) args.push(`--${key}`, String(options[key]));
     const ran = spawnSync(exe, args, { encoding: 'utf8' });
     if (ran.status !== 0) throw new Error(`emu_model ${args.slice(4).join(' ')}: ${ran.stderr}`);
