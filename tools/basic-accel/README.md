@@ -552,6 +552,14 @@ DMA. LOAD and SAVE on TDrive's devices are answered in C (`BasicAccel/TDriveEmu.
 loads from the BASIC prompt without leaving the emulator. The emulator runs in 1 ms slices from
 `loop()`, so USB, TCP and the drive keep running.
 
+While it runs, the remote protocol's WriteC64Mem, WriteC64Spans and ReadC64Mem
+([ControlComms.md](../../docs/ControlComms.md)) reach the emulator's RAM, not the C64's: DMA to
+the C64 would land under the emulator's copy, which the next flush writes back over it. So a host
+that types into the keyboard buffer (`$0277` and `$C6`) is read by the emulated KERNAL. Reads see
+ROM and RAM as the emulated `$01` maps them, as DMA sees the C64's; `$D000-$DFFF`, where that maps
+I/O in, still reaches the C64's chips. WriteC64Spans's LockToStore is refused: the store it waits
+for is the emulated 6502's, which no bus snoop sees.
+
 The Rugg/Feldman benchmarks on an NTSC breadbin C64, loaded with TDrive at the BASIC prompt, in
 TI jiffies; each listing's last line is `PRINT TI:END` in place of the model's store. Native is
 the same listing on the same C64 at the stock BASIC prompt. The model's native times above are

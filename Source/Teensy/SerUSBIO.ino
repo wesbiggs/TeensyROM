@@ -1394,6 +1394,17 @@ struct DMAStage
    ~DMAStage() { free(Buf); }
 };
 
+// WriteC64Mem's and ReadC64Mem's transfer: the emulator's copy of the C64 while TDrive BASIC Emu
+// runs, so that what lands there is what the emulated 6502 reads; else DMA
+FLASHMEM static bool C64MemTransfer(DMA_Trans_RnW RnW, uint32_t Addr, uint8_t *Buf, uint32_t Len)
+{
+#ifdef Fab04_TDriveEmu
+   bool Ok;
+   if (TDriveEmu_RemoteMem(RnW == DMA_WRITE, (uint16_t)Addr, Buf, Len, &Ok)) return Ok;
+#endif
+   return PerformDMA(RnW, Addr, Buf, Len, DMA_ADDR_INCREMENT) && CloseDMA();
+}
+
 // Command: 
 // Write sequential C64 memory segment with supplied data
 // 
@@ -1456,7 +1467,7 @@ FLASHMEM void WriteC64MemCommand()
    // DMAControl.c.  C64IsClockingPHI2 is deliberately not called on this path -- the bound
    // lives where the wait is -- so a new remote command is covered by checking this return
    // and by nothing else.
-   if (!PerformDMA(DMA_WRITE, DMAAddr, DMABuf, DMALength, DMA_ADDR_INCREMENT) || !CloseDMA())
+   if (!C64MemTransfer(DMA_WRITE, DMAAddr, DMABuf, DMALength))
    {
       SendU16(FailToken);
       CmdChannel->println("No transfer: C64 bus not clocking, or DMA timed out");
@@ -1553,12 +1564,36 @@ FLASHMEM void WriteC64SpansCommand()
    // WriteC64Mem's reach.
    const C64SpansCheck Check = CheckC64Spans(Spans + First, Count - First, Head[1], 0x10000, &Total);
    if (Check != C64SpansCheck::OK) return RefuseSpans(Why[(int)Check], 0, Began);
+#ifdef Fab04_TDriveEmu
+   // its stores are the emulated 6502's, which no bus snoop sees
+   if (Locked && TDriveEmu_Running()) return RefuseSpans("Not while BASIC runs in the emulator", 0, Began);
+#endif
    if (Locked && !SampleWatchStart(Spans[0].Addr)) return RefuseSpans("Bus snoop in use", 0, Began);
    DMAStage Stage(Total);
    if (!Stage.Buf) return RefuseSpans("No memory to stage the payload", 0, Began);
    SendU16(AckToken);
    if (!ReceiveSpanBytes(Stage.Buf, Total, 0, Began, sizeof List + Total)) return;
 
+#ifdef Fab04_TDriveEmu
+   if (TDriveEmu_Running())
+   {
+      bool Ok = true;
+      Landed = 0;
+      for (uint32_t Num = First; Num < Count; Num++)
+         for (uint32_t i = 0; i < Spans[Num].Len; i++, Landed++)
+         {
+            TDriveEmu_RemoteMem(true, (uint16_t)(Spans[Num].Addr + i), Stage.Buf + Landed, 1, &Ok);
+            if (!Ok)
+            {
+               SendU16(FailToken);
+               CmdChannel->printf("Stopped at %lu of %lu bytes: an I/O write failed\n", Landed, Total);
+               return;
+            }
+         }
+      SendU16(AckToken);
+      return;
+   }
+#endif
    if (!WriteC64Spans(Spans + First, Count - First, Stage.Buf, Head[1], Head[2], &Landed, Locked))
    {
       SendU16(FailToken);
@@ -1729,7 +1764,7 @@ FLASHMEM void ReadC64MemCommand()
    // Same reach as the write above.  Checked here for the second reason too: DMABuf holds
    // whatever the heap last had there, so acking a transfer that did not happen would send
    // that back as the contents of C64 memory.
-   if (!PerformDMA(DMA_READ, DMAAddr, DMABuf, DMALength, DMA_ADDR_INCREMENT) || !CloseDMA())
+   if (!C64MemTransfer(DMA_READ, DMAAddr, DMABuf, DMALength))
    {
       SendU16(FailToken);
       CmdChannel->println("No transfer: C64 bus not clocking, or DMA timed out");
