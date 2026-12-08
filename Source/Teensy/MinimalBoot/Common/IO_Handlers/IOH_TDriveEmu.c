@@ -433,6 +433,7 @@ FLASHMEM static void TDE_ProfBegin()
    memset(BasicEmu.HookNative, 0, sizeof BasicEmu.HookNative);
    memset(BasicEmu.HookTicksBy, 0, sizeof BasicEmu.HookTicksBy);
    BasicEmu.HookTicks = 0;
+   BasicEmu.FinMemo.Hits = 0;
    tdeProf.On = true;
    tdeProf.StartuS = micros();
    tdeProf.Cycles = tdeCpu.Cycles;
@@ -487,6 +488,8 @@ FLASHMEM static void TDE_ProfEnd()
       Serial.printf(PSTR("  hook %-9s %7lu calls %6lu declined %6lu.%01lu ms %6lu ns a call\n"),
                     tdeHookNames[i], Calls, BasicEmu.HookNative[i], uS / 1000, uS / 100 % 10, Ns);
    }
+   if (BasicEmu.HookCalls[BasicEmuHook_Fin])
+      Serial.printf(PSTR("  FIN remembered: %lu of %lu calls\n"), BasicEmu.FinMemo.Hits, BasicEmu.HookCalls[BasicEmuHook_Fin]);
 }
 
 FLASHMEM static void TDE_Slice()

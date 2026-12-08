@@ -105,6 +105,7 @@ typedef struct {
    uint64_t HookTicks;  // BASIC_EMU_HOOK_CLOCK's ticks in the hooks
    uint64_t HookTicksBy[BasicEmuHook_Count];
    CbmCpu Cbm;  // a hook's registers and zero page
+   CbmFinMemo FinMemo;
 } BasicEmuState;
 
 #ifdef BASIC_EMU_ON_HEAP
@@ -247,6 +248,7 @@ static BASIC_EMU_FN __attribute__((unused)) void BasicEmuInit(const uint8_t Ram[
    memset(BasicEmu.HookNative, 0, sizeof BasicEmu.HookNative);
    BasicEmu.HookTicks = 0;
    memset(BasicEmu.HookTicksBy, 0, sizeof BasicEmu.HookTicksBy);
+   memset(&BasicEmu.FinMemo, 0, sizeof BasicEmu.FinMemo);
    BasicEmu.Ddr = 0x2f;
    BasicEmu.Port = 0x37;
    BasicEmuRemap();
@@ -310,13 +312,17 @@ static BASIC_EMU_FN void BasicEmuFromCbm(Cpu6502 *Cpu, const CbmCpu *C)
    Cpu->P = (uint8_t)((Cpu->P & ~Flags) | (C->P & Flags));
 }
 
-// FIN's text: from TXTPTR up to whatever stops a side-effect-free read, at most 255 bytes
-static BASIC_EMU_FN unsigned BasicEmuText(uint16_t From, uint8_t Text[255])
+// FIN's text: from TXTPTR up to whatever stops a side-effect-free read, at most Max bytes
+static BASIC_EMU_FN unsigned BasicEmuText(uint16_t From, uint8_t *Text, unsigned Max)
 {
    unsigned Len = 0;
-   while (Len < 255 && BasicEmuPeek((uint16_t)(From + Len), &Text[Len])) Len++;
+   while (Len < Max && BasicEmuPeek((uint16_t)(From + Len), &Text[Len])) Len++;
    return Len;
 }
+
+// A number and the spaces in it are nearly always shorter than BASIC_EMU_FIN_WINDOW; a longer
+// one asks for more (CbmFloat_MoreText) and runs again on up to 255 bytes.
+#define BASIC_EMU_FIN_WINDOW  32
 
 CPU6502_INLINE uint8_t BasicEmuSetNZC(uint8_t P, uint8_t Reg, uint8_t M)
 {
@@ -619,8 +625,16 @@ static BASIC_EMU_FN bool BasicEmuHook(Cpu6502 *Cpu)
       case BasicEmuHook_Fin:
       {
          uint8_t Bytes[255];
-         CbmText Text = { Bytes, BasicEmuText((uint16_t)(BasicEmu.Ram[0x7a] | BasicEmu.Ram[0x7b] << 8), Bytes), 0 };
-         Result = CbmFin(C, &Text);
+         const uint16_t From = (uint16_t)(BasicEmu.Ram[0x7a] | BasicEmu.Ram[0x7b] << 8);
+         CbmText Text = { Bytes, BasicEmuText(From, Bytes, BASIC_EMU_FIN_WINDOW), 0 };
+         Result = CbmFinMemoized(C, &Text, &BasicEmu.FinMemo);
+         if (Result == CbmFloat_MoreText && Text.Len == BASIC_EMU_FIN_WINDOW)
+         {
+            BasicEmuToCbm(Cpu, C);
+            Text.Len = BasicEmuText(From, Bytes, sizeof Bytes);
+            Text.Used = 0;
+            Result = CbmFinMemoized(C, &Text, &BasicEmu.FinMemo);
+         }
          break;
       }
       case BasicEmuHook_Qint: Result = CbmQint(C); break;
