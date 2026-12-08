@@ -71,7 +71,6 @@ typedef enum {
    Cpu6502_Budget,     // Cycles reached the limit
    Cpu6502_Jam,        // PC is on a JAM opcode ($02, $12, ... $F2)
    Cpu6502_Undefined,  // PC is on ANE or LXA, whose result differs between chips
-   Cpu6502_Aborted,    // PC is on an instruction the includer's bus refused (CPU6502_ABORTABLE)
 } Cpu6502Stop;
 
 CPU6502_INLINE uint8_t Cpu6502Read(uint16_t Addr);
@@ -79,13 +78,6 @@ CPU6502_INLINE void Cpu6502Write(uint16_t Addr, uint8_t Value);
 CPU6502_INLINE void Cpu6502Modify(uint16_t Addr, uint8_t Old, uint8_t New);
 CPU6502_INLINE bool Cpu6502IrqLine(void);
 CPU6502_INLINE bool Cpu6502TakeNmi(void);
-
-// An includer that defines CPU6502_ABORTABLE also defines Cpu6502Aborted: true once its bus has
-// refused an access of the instruction running. Run then puts the registers back as they were
-// before that instruction and stops on its opcode, for something else to run it.
-#ifdef CPU6502_ABORTABLE
-CPU6502_INLINE bool Cpu6502Aborted(void);
-#endif
 
 #define CPU6502_VECTOR_NMI   0xfffa
 #define CPU6502_VECTOR_RESET 0xfffc
@@ -520,31 +512,8 @@ static CPU6502_FN __attribute__((unused, noinline)) Cpu6502Stop Cpu6502Run(Cpu65
       {
          if (Cpu6502TakeNmi()) { Cpu6502Interrupt(&R, CPU6502_VECTOR_NMI, 0); Cy += 7; }
          else if (!(R.P & CPU6502_I) && Cpu6502IrqLine()) { Cpu6502Interrupt(&R, CPU6502_VECTOR_IRQ, 0); Cy += 7; }
-#ifdef CPU6502_ABORTABLE
-         // Packed into two words, not a copy of R, which would put R on the stack. An
-         // instruction adds fewer than 256 cycles and at most one to the count, so their low
-         // bytes say how far to wind back.
-         const uint32_t PcPS = R.PC | (uint32_t)R.P << 16 | (uint32_t)R.S << 24;
-         const uint32_t AXYC = R.A | (uint32_t)R.X << 8 | (uint32_t)R.Y << 16 | (Cy & 0xff) << 24;
-         const uint8_t InLo = (uint8_t)In;
-#endif
          uint8_t Op = Cpu6502Read(R.PC++);
          Stop = Cpu6502Op(&R, Op, &Cy, &In);
-#ifdef CPU6502_ABORTABLE
-         if (Cpu6502Aborted())
-         {
-            R.PC = (uint16_t)PcPS;
-            R.P = (uint8_t)(PcPS >> 16);
-            R.S = (uint8_t)(PcPS >> 24);
-            R.A = (uint8_t)AXYC;
-            R.X = (uint8_t)(AXYC >> 8);
-            R.Y = (uint8_t)(AXYC >> 16);
-            Cy -= (uint8_t)((uint8_t)Cy - (uint8_t)(AXYC >> 24));
-            In -= (uint8_t)((uint8_t)In - InLo);
-            Stop = Cpu6502_Aborted;
-            break;
-         }
-#endif
          if (Stop != Cpu6502_Budget)
          {
             R.PC--;
