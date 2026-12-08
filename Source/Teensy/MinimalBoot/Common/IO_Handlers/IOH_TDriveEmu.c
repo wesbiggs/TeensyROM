@@ -237,6 +237,35 @@ FLASHMEM void TDEmu_BusWrite(uint16_t Addr, uint8_t Value)
    TDEmuIrq = tdeIcr & tdeIcrMask & 1;
 }
 
+FLASHMEM bool TDriveEmu_Running() { return TDEmuLive && tdeState == TDE_Running; }
+
+// The remote protocol's memory commands, while the emulated 6502 runs BASIC: the C64's RAM is the
+// emulator's copy, which flushes what is written here to the C64 and would overwrite what DMA put
+// there. RAM and ROM read as the emulated port maps them, and I/O, where it maps it in, is the C64's
+// chips. False when the mode is not running, for the caller's own DMA; else *Ok says how it went.
+FLASHMEM bool TDriveEmu_RemoteMem(bool Write, uint16_t Addr, uint8_t *Buf, uint32_t Len, bool *Ok)
+{
+   if (!TDriveEmu_Running()) return false;
+   *Ok = true;
+   for (uint32_t i = 0; i < Len && *Ok; i++)
+   {
+      uint16_t At = (uint16_t)(Addr + i);
+      if (!BasicEmu.ReadMap[At >> 8] && !BasicEmuFetch(At >> 8))   // I/O
+      {
+         TDE_RunOut();
+         *Ok = TDE_Dma(Write ? DMA_WRITE : DMA_READ, At, &Buf[i], 1);
+         if (Write) BasicEmu.IoLast[At - 0xd000] = Buf[i];
+      }
+      else if (!Write) Buf[i] = BasicEmu.ReadMap[At >> 8][At & 0xff];
+      else if (At >= 2)  // $00/$01 are the port's in the copy; DMA would reach the RAM under it
+      {
+         BasicEmu.Ram[At] = Buf[i];
+         BasicEmuMarkDirty(At);
+      }
+   }
+   return true;
+}
+
 FLASHMEM void TDriveEmu_Stop()
 {
    TDE_Phi2(true);
