@@ -115,6 +115,7 @@ CPU6502_INLINE uint8_t Cpu6502Pull(Cpu6502 *R)
    return Cpu6502Read(0x100 | R->S);
 }
 
+// Its 7 cycles are the caller's to count, in its own counter
 CPU6502_INLINE void Cpu6502Interrupt(Cpu6502 *R, uint16_t Vector, uint8_t Break)
 {
    Cpu6502Push(R, R->PC >> 8);
@@ -122,14 +123,18 @@ CPU6502_INLINE void Cpu6502Interrupt(Cpu6502 *R, uint16_t Vector, uint8_t Break)
    Cpu6502Push(R, (R->P & ~CPU6502_B) | CPU6502_U | Break);
    R->P |= CPU6502_I;
    R->PC = Cpu6502Read16(Vector);
-   R->Cycles += 7;
+}
+
+CPU6502_INLINE void Cpu6502PullPc(Cpu6502 *R)
+{
+   uint16_t Lo = Cpu6502Pull(R);
+   R->PC = (uint16_t)((Lo | Cpu6502Pull(R) << 8) + 1);
 }
 
 // RTS, for a caller that answered a routine itself: return to whoever called it
 CPU6502_INLINE void Cpu6502Rts(Cpu6502 *R)
 {
-   uint16_t Lo = Cpu6502Pull(R);
-   R->PC = (uint16_t)((Lo | Cpu6502Pull(R) << 8) + 1);
+   Cpu6502PullPc(R);
    R->Cycles += 6;
 }
 
@@ -142,18 +147,19 @@ CPU6502_INLINE uint8_t Cpu6502NZ(Cpu6502 *R, uint8_t V)
 CPU6502_INLINE void Cpu6502Adc(Cpu6502 *R, uint8_t V);
 CPU6502_INLINE void Cpu6502Sbc(Cpu6502 *R, uint8_t V);
 
-static CPU6502_UNDOC_FN __attribute__((unused, noinline)) Cpu6502Stop Cpu6502Undoc(Cpu6502 *R, uint8_t Op);
+static CPU6502_UNDOC_FN __attribute__((unused, noinline)) Cpu6502Stop Cpu6502Undoc(Cpu6502 *R, uint8_t Op, uint32_t *Cy, uint32_t *In);
 
 // One instruction, with PC already past the opcode. Inlined into its two callers so that R, a
 // local copy, stays in registers: the bus writes through uint8_t, which may alias anything.
-CPU6502_INLINE Cpu6502Stop Cpu6502Op(Cpu6502 *R, uint8_t Op)
+// Its cycles and its count go to *Cy and *In, 32-bit counters the caller adds to R's.
+CPU6502_INLINE Cpu6502Stop Cpu6502Op(Cpu6502 *R, uint8_t Op, uint32_t *Cy, uint32_t *In)
 {
    uint16_t Ea = 0;
    uint8_t V, T;
    unsigned Sum;
 
 #define FETCH()    Cpu6502Read(R->PC++)
-#define CY(n)      (R->Cycles += (n))
+#define CY(n)      (*Cy += (n))
 #define SETF(f, on) (R->P = (on) ? (R->P | (f)) : (R->P & ~(f)))
 #define NZ(v)      Cpu6502NZ(R, (uint8_t)(v))
 #define CROSS(base, ea) ((((base) ^ (ea)) & 0xff00) != 0)
@@ -286,10 +292,10 @@ CPU6502_INLINE Cpu6502Stop Cpu6502Op(Cpu6502 *R, uint8_t Op)
       case 0x6c: CY(5); A_ABS();  // the NMOS part does not carry into the pointer's high byte
          R->PC = Cpu6502Read(Ea) | Cpu6502Read((Ea & 0xff00) | (uint8_t)(Ea + 1)) << 8; break;
       case 0x20: CY(6); A_ABS(); R->PC--; Cpu6502Push(R, R->PC >> 8); Cpu6502Push(R, (uint8_t)R->PC); R->PC = Ea; break;
-      case 0x60: Cpu6502Rts(R); break;
+      case 0x60: CY(6); Cpu6502PullPc(R); break;
       case 0x40: CY(6); R->P = Cpu6502Pull(R) | CPU6502_U; R->P &= ~CPU6502_B;
          Ea = Cpu6502Pull(R); R->PC = Ea | Cpu6502Pull(R) << 8; break;
-      case 0x00: R->PC++; Cpu6502Interrupt(R, CPU6502_VECTOR_IRQ, CPU6502_B); break;
+      case 0x00: CY(7); R->PC++; Cpu6502Interrupt(R, CPU6502_VECTOR_IRQ, CPU6502_B); break;
 
       case 0x48: CY(3); Cpu6502Push(R, R->A); break;
       case 0x08: CY(3); Cpu6502Push(R, R->P | CPU6502_B | CPU6502_U); break;
@@ -321,18 +327,21 @@ CPU6502_INLINE Cpu6502Stop Cpu6502Op(Cpu6502 *R, uint8_t Op)
          return Cpu6502_Jam;
       default:   // out of line: inlined, the undocumented opcodes add 11 KB to Cpu6502Run
       {
-         Cpu6502 U = *R;   // a copy, so R's address never escapes Run and R stays in registers
-         Cpu6502Stop Stop = Cpu6502Undoc(&U, Op);
+         Cpu6502 U = *R;   // copies, so no address of Run's escapes and its state stays in registers
+         uint32_t UCy = 0, UIn = 0;
+         Cpu6502Stop Stop = Cpu6502Undoc(&U, Op, &UCy, &UIn);
          *R = U;
+         *Cy += UCy;
+         *In += UIn;
          return Stop;
       }
    }
-   R->Instructions++;
+   (*In)++;
    return Cpu6502_Budget;
 }
 
 // The undocumented opcodes but the JAMs, ANE and LXA: Cpu6502Op's switch, continued
-static CPU6502_UNDOC_FN __attribute__((unused, noinline)) Cpu6502Stop Cpu6502Undoc(Cpu6502 *R, uint8_t Op)
+static CPU6502_UNDOC_FN __attribute__((unused, noinline)) Cpu6502Stop Cpu6502Undoc(Cpu6502 *R, uint8_t Op, uint32_t *Cy, uint32_t *In)
 {
    uint16_t Ea = 0;
    uint8_t V, T;
@@ -389,7 +398,7 @@ static CPU6502_UNDOC_FN __attribute__((unused, noinline)) Cpu6502Stop Cpu6502Und
       default:
          return Cpu6502_Undefined;
    }
-   R->Instructions++;
+   (*In)++;
    return Cpu6502_Budget;
 
    // ARR: AND, then ROR A, with the flags from neither (VICE's arr(), the NMOS part's)
@@ -400,7 +409,7 @@ Arr:
       R->A = NZ(T);
       SETF(CPU6502_C, T & 0x40);
       SETF(CPU6502_V, (T ^ T << 1) & 0x40);
-      R->Instructions++;
+      (*In)++;
       return Cpu6502_Budget;
    }
    SETF(CPU6502_N, R->P & CPU6502_C);
@@ -410,7 +419,7 @@ Arr:
    SETF(CPU6502_C, (V & 0xf0) + (V & 0x10) > 0x50);
    if (R->P & CPU6502_C) T = (uint8_t)((T & 0x0f) | ((T + 0x60) & 0xf0));
    R->A = T;
-   R->Instructions++;
+   (*In)++;
    return Cpu6502_Budget;
 
 #undef FETCH
@@ -500,28 +509,50 @@ static CPU6502_FN __attribute__((unused, noinline)) Cpu6502Stop Cpu6502Run(Cpu65
 {
    Cpu6502 R = *Cpu;
    Cpu6502Stop Stop = Cpu6502_Budget;
-   while (R.Cycles < Until)
+   while (Stop == Cpu6502_Budget && R.Cycles < Until)
    {
-      if (Cpu6502TakeNmi()) Cpu6502Interrupt(&R, CPU6502_VECTOR_NMI, 0);
-      else if (!(R.P & CPU6502_I) && Cpu6502IrqLine()) Cpu6502Interrupt(&R, CPU6502_VECTOR_IRQ, 0);
-#ifdef CPU6502_ABORTABLE
-      const Cpu6502 Before = R;
-#endif
-      uint8_t Op = Cpu6502Read(R.PC++);
-      Stop = Cpu6502Op(&R, Op);
-#ifdef CPU6502_ABORTABLE
-      if (Cpu6502Aborted())
+      // The loop counts in 32 bits: R's 64-bit counters, and Until, took six of the M7's
+      // registers and pushed A, P and S out to the stack on every instruction.
+      const uint64_t Left = Until - R.Cycles;
+      const uint32_t Budget = Left > 0x40000000u ? 0x40000000u : (uint32_t)Left;
+      uint32_t Cy = 0, In = 0;
+      while (Cy < Budget)
       {
-         R = Before;
-         Stop = Cpu6502_Aborted;
-         break;
-      }
+         if (Cpu6502TakeNmi()) { Cpu6502Interrupt(&R, CPU6502_VECTOR_NMI, 0); Cy += 7; }
+         else if (!(R.P & CPU6502_I) && Cpu6502IrqLine()) { Cpu6502Interrupt(&R, CPU6502_VECTOR_IRQ, 0); Cy += 7; }
+#ifdef CPU6502_ABORTABLE
+         // Packed into two words, not a copy of R, which would put R on the stack. An
+         // instruction adds fewer than 256 cycles and at most one to the count, so their low
+         // bytes say how far to wind back.
+         const uint32_t PcPS = R.PC | (uint32_t)R.P << 16 | (uint32_t)R.S << 24;
+         const uint32_t AXYC = R.A | (uint32_t)R.X << 8 | (uint32_t)R.Y << 16 | (Cy & 0xff) << 24;
+         const uint8_t InLo = (uint8_t)In;
 #endif
-      if (Stop != Cpu6502_Budget)
-      {
-         R.PC--;
-         break;
+         uint8_t Op = Cpu6502Read(R.PC++);
+         Stop = Cpu6502Op(&R, Op, &Cy, &In);
+#ifdef CPU6502_ABORTABLE
+         if (Cpu6502Aborted())
+         {
+            R.PC = (uint16_t)PcPS;
+            R.P = (uint8_t)(PcPS >> 16);
+            R.S = (uint8_t)(PcPS >> 24);
+            R.A = (uint8_t)AXYC;
+            R.X = (uint8_t)(AXYC >> 8);
+            R.Y = (uint8_t)(AXYC >> 16);
+            Cy -= (uint8_t)((uint8_t)Cy - (uint8_t)(AXYC >> 24));
+            In -= (uint8_t)((uint8_t)In - InLo);
+            Stop = Cpu6502_Aborted;
+            break;
+         }
+#endif
+         if (Stop != Cpu6502_Budget)
+         {
+            R.PC--;
+            break;
+         }
       }
+      R.Cycles += Cy;
+      R.Instructions += In;
    }
    *Cpu = R;
    return Stop;
@@ -533,8 +564,11 @@ static CPU6502_EXEC_FN __attribute__((unused, noinline)) Cpu6502Stop Cpu6502Exec
 {
    Cpu6502 R = *Cpu;
    R.PC++;
-   Cpu6502Stop Stop = Cpu6502Op(&R, Op);
+   uint32_t Cy = 0, In = 0;
+   Cpu6502Stop Stop = Cpu6502Op(&R, Op, &Cy, &In);
    if (Stop != Cpu6502_Budget) R.PC--;
+   R.Cycles += Cy;
+   R.Instructions += In;
    *Cpu = R;
    return Stop;
 }
