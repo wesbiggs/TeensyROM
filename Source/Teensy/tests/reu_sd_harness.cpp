@@ -209,7 +209,6 @@ int main()
          if (DMAAsserted != (DMA_State == DMA_S_ActiveReady)) { fprintf(stderr, "/DMA and DMA_State disagree\n"); return 2; }
          PrintStatus();
       }
-      else if (Command == "tick") { Args >> A; MockNowmS += A; }
       else if (Command == "file")
       {
          Args >> A;

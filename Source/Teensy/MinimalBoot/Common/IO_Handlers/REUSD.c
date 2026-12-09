@@ -16,7 +16,6 @@
 #define REU_MinSize          0x00020000   // a 1700
 #define REU_MaxSize          0x01000000   // the 8726's 24 address bits
 #define REUSD_NoPage         0xffff
-#define REUSD_FlushPeriodmS  250
 // A 64K transfer that starts part way into a page spans 9, and every page of a transfer must be
 //  cached at once: the slot beyond that is so the 10th page in never evicts one it still needs.
 #define REUSD_MinSlots       10
@@ -34,7 +33,6 @@ static uint8_t REUSD_Slots, REUSD_NextSlot;
 static FsFile REUSD_File;
 static char *REUSD_Path;           // in REUSD_SlotPage's allocation
 static struct { uint32_t FirstSector, CardSerial; } REUSD_Opened;
-static uint32_t REUSD_LastFlushmS;
 static bool REUSD_Unsynced, REUSD_FailureLogged;
 
 //______________________________________________________________________________________________
@@ -52,9 +50,12 @@ FLASHMEM static bool REUCfgSize(const char *Value, uint32_t *Size)
       if (Num > REU_MaxSize) return false;
       Num = Num * 10 + (*Value++ - '0');
    }
+   // "512K", "512 kb", "16 MiB" and the like: the line arrives trimmed at its end
+   while (*Value == ' ' || *Value == '\t') Value++;
    uint32_t Unit = 1;
    if (*Value == 'k' || *Value == 'K') Unit = 1024, Value++;
    else if (*Value == 'm' || *Value == 'M') Unit = 1024 * 1024, Value++;
+   if (Unit > 1 && (*Value == 'i' || *Value == 'I')) Value++;
    if (Unit > 1 && (*Value == 'b' || *Value == 'B')) Value++;
    if (*Value || Num > REU_MaxSize / Unit) return false;
    Num *= Unit;
@@ -287,23 +288,6 @@ FLASHMEM static bool REUSDFlush()
    return Flushed;
 }
 
-// One dirty page at a time, while the C64 runs: a transfer that writes it meanwhile marks it dirty again.
-FLASHMEM static void REUSDFlushOne()
-{
-   if (millis() - REUSD_LastFlushmS < REUSD_FlushPeriodmS) return;
-   REUSD_LastFlushmS = millis();
-   for (uint8_t Slot = 1; Slot <= REUSD_Slots; Slot++)
-   {
-      const uint16_t Page = REUSD_SlotPage[Slot];
-      if (Page != REUSD_NoPage && (REUSD_Dirty[Page >> 5] & (1u << (Page & 31))))
-      {
-         REUSDWriteBack(Page, REU_Bank[Slot]);
-         return;
-      }
-   }
-   if (REUSD_Unsynced && REUSD_File.isOpen() && REUSD_File.sync()) REUSD_Unsynced = false;
-}
-
 // Close and reopen around an SD.begin, as SDFullInit does: it drops the volume's cached sectors under any open file.
 FLASHMEM void REUSDClose()
 {
@@ -395,7 +379,6 @@ FLASHMEM static bool REUSDStart(uint32_t Size, uint8_t NumBanks, void *State)
 
    // the bottom of the REU, where most software keeps what it uses most, cached from the start
    for (uint32_t Page = 0; Page < REUSD_Slots && REUSDPageIn(Page, Page, 1); Page++);
-   REUSD_LastFlushmS = millis();
    return true;
 }
 
@@ -433,11 +416,7 @@ static MASKEDRUN void REUSDRunHeld()
 
 FLASHMEM static void REUSDPoll()
 {
-   if (!REUSD_MissPending)
-   {
-      REUSDFlushOne();
-      return;
-   }
+   if (!REUSD_MissPending) return;
    if (DMA_State != DMA_S_ActiveReady)
    {  // a host DMA job took the hold over and released it: the C64 has gone on without the transfer
       REUSD_MissPending = false;

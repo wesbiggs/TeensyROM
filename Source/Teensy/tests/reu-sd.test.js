@@ -46,13 +46,18 @@ const sdReu = (size = '1M', banks = 0x1c) => [`cfg size=${size}`, `ram ${hex(ban
 test('/reu.cfg: sizes are powers of 2 from 128K to 16M, in bytes or with a K or M suffix', { skip }, () => {
   assert.deepEqual(run([
     'parse size=16M', 'parse size=128k', 'parse SIZE = 2MB', 'parse size=131072', 'parse size=16777216',
-  ]), ['ok 1000000 -', 'ok 20000 -', 'ok 200000 -', 'ok 20000 -', 'ok 1000000 -']);
+    'parse size=512 K', 'parse size=512k', 'parse size=512Kb', 'parse size=16mb', 'parse size=16 MB',
+    'parse size=512\tKiB', 'parse size=1 mib', 'parse size = 256 kB  # comment',
+  ]), ['ok 1000000 -', 'ok 20000 -', 'ok 200000 -', 'ok 20000 -', 'ok 1000000 -',
+    'ok 80000 -', 'ok 80000 -', 'ok 80000 -', 'ok 1000000 -', 'ok 1000000 -',
+    'ok 80000 -', 'ok 100000 -', 'ok 40000 -']);
 });
 
 test('/reu.cfg: a size that is not a power of 2, out of range or not a number is reported, not guessed at', { skip }, () => {
   const why = 'error size is not a power of 2 from 128K to 16M';
   assert.deepEqual(run(['parse size=100K', 'parse size=64K', 'parse size=32M', 'parse size=1G', 'parse size=',
-    'parse size=lots', 'parse size=99999999999999', 'parse size=1MX']), Array(8).fill(why));
+    'parse size=lots', 'parse size=99999999999999', 'parse size=1MX', 'parse size=512 B', 'parse size=512 i',
+    'parse size=1MBB', 'parse size=1 M B', 'parse size= K']), Array(13).fill(why));
 });
 
 test('/reu.cfg: comments, blank lines, CRLF and spaces around = are allowed; file names where it is kept', { skip }, () => {
@@ -190,11 +195,10 @@ test('a cached transfer runs at once, in the ISR, without the main loop', { skip
   assert.deepEqual(out, [COMPLETE, before]);
 });
 
-test('dirty pages are written back one at a time while the C64 runs, and saved all at once by the button', { skip }, () => {
+test('dirty pages stay in the cache while the C64 runs, until evicted or saved by the button', { skip }, () => {
   const out = run([...sdReu(), 'poke 0 11', xfer(STASH, 0, 0, 1), 'poke 0 22', xfer(STASH, 0, 0x2000, 1),
-    'tick fa', 'poll', 'file 0', 'file 2000', 'tick fa', 'poll', 'file 2000',
-    'poke 0 33', xfer(STASH, 0, 0x4000, 1), 'save', 'file 4000']);
-  assert.deepEqual(out, [COMPLETE, COMPLETE, COMPLETE, '11', '00', COMPLETE, '22', COMPLETE, '33']);
+    'poll', 'poll', 'file 0', 'file 2000', 'save', 'file 0', 'file 2000']);
+  assert.deepEqual(out, [COMPLETE, COMPLETE, COMPLETE, COMPLETE, '00', '00', '11', '22']);
 });
 
 test('tearing the handler down writes the cache back and lets a held C64 go', { skip }, () => {
@@ -208,8 +212,8 @@ test('a host write lands in the page it names, read in if it is not cached', { s
 });
 
 test('a page whose write-back fails stays dirty, and is written once the card takes it', { skip }, () => {
-  assert.deepEqual(run([...sdReu(), 'poke 0 55', xfer(STASH, 0, 0, 1), 'card fail-writes', 'tick fa', 'poll', 'card ok', 'tick fa', 'poll', 'file 0']),
-    [COMPLETE, COMPLETE, COMPLETE, '55']);
+  assert.deepEqual(run([...sdReu(), 'poke 0 55', xfer(STASH, 0, 0, 1), 'card fail-writes', 'save', 'card ok', 'file 0', 'save', 'file 0']),
+    [COMPLETE, '00', '55']);
 });
 
 test('around an SD.begin the file is reopened, but not when it is another card\'s', { skip }, () => {

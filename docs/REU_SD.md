@@ -14,7 +14,7 @@ file=/reu16m.reu
 
 | Setting | Value |
 |---|---|
-| `size` | Required. A power of 2 from 128K to 16M: `128K`, `256K`, `512K`, `1M`, `2M`, `4M`, `8M` or `16M`, or the same in bytes. |
+| `size` | Required. A power of 2 from 128K to 16M: `128K`, `256K`, `512K`, `1M`, `2M`, `4M`, `8M` or `16M`, or the same in bytes. Case and a space before the unit do not matter, and `KB`, `KiB`, `MB` and `MiB` mean the same as `K` and `M`: `512k`, `512 KB` and `16mb` all work. |
 | `file` | Optional. The REU's file on the SD card, such as `/reu16m.reu`. |
 
 The file is read each time the REU starts. One that cannot be used (an unknown setting, a size that is not a power of 2) is reported on the USB serial console and ignored, and the REU is then what it is without one.
@@ -28,7 +28,7 @@ The REU is that size, in RAM, as without `reu.cfg`. A smaller size than the defa
 The REU is kept in its file on the SD card (`/reu.reu` if `file` is not set), and RAM holds as much of it as fits, in 8K pages: about 500K with the REU alone, less beside a freezer cartridge.
 
 * **Making the file.** If the file is missing or smaller than the REU, it is made or extended to that size with zeros when the REU starts, which takes a few seconds for 16M. A file that is already larger is used as it is, and not cut. If the card has no room for it, the file is left as it was (or not made at all), and the REU is the size that fits in RAM.
-* **The contents are kept.** What the C64 stores in the REU is written back to the file while it runs, one page every quarter second, and all of it when the REU is saved with the Alt button (press and release it with the REU alone, hold it 700 ms beside a freezer cartridge), or when the TR menu or another program takes over. Turning the C64 off without that can lose the last few seconds of writes.
+* **The contents are kept.** A page the C64 has changed is written to the file when RAM needs its room for another page, and every changed page is written when the REU is saved with the Alt button (press and release it with the REU alone, hold it 700 ms beside a freezer cartridge), or when the TR menu or another program takes over. Until then the C64 sees its writes, but the file may not have them: turning the C64 off without saving can lose anything written since the last save, up to all of RAM's pages.
 * **Speed.** A transfer whose pages are all in RAM runs at full speed, cycle for cycle as a real REU's does. One that needs a page not in RAM holds the C64 while the TR+ reads it from the card: about a millisecond a page, during which the C64's CPU does not run. Software that keeps its working set within what fits in RAM runs as on a real REU. Software that streams from all of a large REU every frame, such as video players and demos, runs, but slower, with music and raster effects stalling at each wait.
 * **Errors.** If a page cannot be read from or written to the card, the transfer that needed it does not happen, and the REU's status register shows Fault (bit 5) instead of End of Block (bit 6). When the TR+ re-initializes the card, as a remote launch does, the REU's file is checked to be the same file on the same card before the REU uses it again; if it is not, every transfer that needs a page from the card faults.
 

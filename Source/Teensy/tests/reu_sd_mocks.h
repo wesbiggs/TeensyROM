@@ -19,8 +19,6 @@
 static inline void __disable_irq() {}
 static inline void __enable_irq() {}
 
-static uint32_t MockNowmS;
-static uint32_t millis() { return MockNowmS; }
 
 enum DMA_States { DMA_S_DisableReady, DMA_S_ActiveReady, DMA_S_StartDisable = 6, DMA_S_StartImmediate = 10 };
 static volatile uint8_t DMA_State = DMA_S_DisableReady;
