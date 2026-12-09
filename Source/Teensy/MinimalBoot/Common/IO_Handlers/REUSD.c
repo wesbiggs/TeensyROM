@@ -20,6 +20,7 @@
 // A 64K transfer that starts part way into a page spans 9, and every page of a transfer must be
 //  cached at once: the slot beyond that is so the 10th page in never evicts one it still needs.
 #define REUSD_MinSlots       10
+static_assert(MIN_REU_BANKS >= REUSD_MinSlots + 1, "the fewest banks the REU starts with must hold the page table and REUSD_MinSlots");
 
 // Page -> its RAM, NULL while not cached: REU_Bank itself when the whole REU is in RAM, else a table in REU_Bank[0].
 uint8_t **REU_PageTbl = REU_Bank;
@@ -320,21 +321,24 @@ FLASHMEM void REUSDReopen()
    Serial.printf(PSTR("REU: %s on the card is not the REU's file; left closed\n"), REUSD_Path);
 }
 
-// Extends the file to Size with zeros. Zero is one of the banks, not yet in use.
-FLASHMEM static bool REUSDSizeFile(uint32_t Size, uint8_t *Zero)
+// Extends the file to Size with zeros. Zero is one of the banks, not yet in use. On failure the file is put
+//  back as it was, or removed if Existed is false, so a card too full for the REU is not left fuller.
+FLASHMEM static bool REUSDSizeFile(uint32_t Size, uint8_t *Zero, bool Existed)
 {
-   uint64_t Have = REUSD_File.fileSize();
-   if (Have >= Size) return true;
+   const uint64_t Had = REUSD_File.fileSize();
+   if (Had >= Size) return true;
    Serial.printf(PSTR("REU: extending %s to %luK\n"), REUSD_Path, Size / 1024);
    memset(Zero, 0, RAM_Bank_Size);
-   if (!REUSD_File.seekSet(Have)) return false;
-   while (Have < Size)
+   bool Extended = REUSD_File.seekSet(Had);
+   for (uint64_t Have = Had; Extended && Have < Size; Have += RAM_Bank_Size)
    {
       const uint32_t Run = Size - Have < RAM_Bank_Size ? Size - Have : RAM_Bank_Size;
-      if (REUSD_File.write(Zero, Run) != Run) return false;
-      Have += Run;
+      Extended = REUSD_File.write(Zero, Run) == Run;
    }
-   return REUSD_File.sync();
+   if (Extended && REUSD_File.sync()) return true;
+   if (Existed) REUSD_File.truncate(Had);
+   else REUSD_File.remove();
+   return false;
 }
 
 // The state, in one allocation: the page each slot holds, the dirty bits, then the file's path.
@@ -358,14 +362,15 @@ FLASHMEM static void *REUSDAllocState(uint32_t Size, const char *Path)
 FLASHMEM static bool REUSDStart(uint32_t Size, uint8_t NumBanks, void *State)
 {
    const uint32_t Pages = Size >> REU_PageShift;
-   if (!State || NumBanks < REUSD_MinSlots + 1)
+   if (!State)
    {
       Serial.printf(PSTR("REU: not enough RAM to cache a %luK REU\n"), Size / 1024);
       free(State);
       return false;
    }
    REUSD_Path = REUSD_StatePath(State, Pages);
-   if (!REUSD_File.open(&SD.sdfs, REUSD_Path, O_RDWR | O_CREAT) || !REUSDSizeFile(Size, REU_Bank[1]))
+   const bool Existed = SD.sdfs.exists(REUSD_Path);
+   if (!REUSD_File.open(&SD.sdfs, REUSD_Path, O_RDWR | O_CREAT) || !REUSDSizeFile(Size, REU_Bank[1], Existed))
    {
       Serial.printf(PSTR("REU: can't make %s %luK on the SD card\n"), REUSD_Path, Size / 1024);
       REUSD_File.close();

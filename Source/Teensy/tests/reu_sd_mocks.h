@@ -31,6 +31,7 @@ struct MockCard
 {
    std::map<std::string, std::vector<uint8_t>> Files;
    bool Present = true, FailReads = false, FailWrites = false;
+   uint64_t Free = UINT64_MAX;   // bytes the card has room for
    uint32_t Serial = 1;
    int Reads = 0, Writes = 0, Syncs = 0;
 };
@@ -62,6 +63,15 @@ public:
    }
    bool isOpen() const { return Open; }
    bool close() { Open = false; return true; }
+   bool remove() { if (!Open) return false; Card.Files.erase(Path); Open = false; return true; }
+   bool truncate(uint64_t Len)
+   {
+      if (!Open || Len > Data().size()) return false;
+      Card.Free += Data().size() - Len;
+      Data().resize(Len);
+      Pos = Len;
+      return true;
+   }
    uint64_t fileSize() { return Data().size(); }
    uint32_t firstSector() { return (uint32_t)std::hash<std::string>()(Path); }
    bool seekSet(uint64_t To) { if (!Open || To > Data().size()) return false; Pos = To; return true; }
@@ -77,7 +87,13 @@ public:
    {
       if (!Open || Card.FailWrites) return 0;
       Card.Writes++;
-      if (Data().size() < Pos + Len) Data().resize(Pos + Len);
+      if (Data().size() < Pos + Len)
+      {
+         const uint64_t Grow = Pos + Len - Data().size();
+         if (Grow > Card.Free) return 0;
+         Card.Free -= Grow;
+         Data().resize(Pos + Len);
+      }
       memcpy(Data().data() + Pos, Buf, Len);
       Pos += Len;
       return Len;

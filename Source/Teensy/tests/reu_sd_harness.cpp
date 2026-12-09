@@ -16,12 +16,14 @@
 //   tick MS             time passes
 //   file OFF            prints the byte at OFF in the REU's file on the card
 //   size                prints the size of the REU's file
-//   card WHAT           "fail-reads", "fail-writes", "ok", "gone" (removed), "back"
+//   card WHAT           "fail-reads", "fail-writes", "ok", "gone" (removed), "back", "free N" (N bytes of room left)
+//   exists PATH         prints "yes" or "no" for a file on the card
 //   host OFF VALUE      a host WriteREU puts VALUE at OFF; prints "refused" if it could not
 //   save                the special button saves the REU
 //   free                the handler is torn down
 //   counts              prints the card's reads and writes so far
 //   dma S               DMA_State is S (a host job holds /DMA); prints nothing
+//   release             a host DMA job takes the C64's hold over and lets it go, as CloseDMA does
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -215,6 +217,7 @@ int main()
          if (A < F.size()) printf("%02x\n", F[A]);
          else printf("past end\n");
       }
+      else if (Command == "exists") printf("%s\n", Card.Files.count(Rest) ? "yes" : "no");
       else if (Command == "size") printf("%x\n", (unsigned)Card.Files[REUSD_Path ? REUSD_Path : "/reu.reu"].size());
       else if (Command == "card")
       {
@@ -223,6 +226,7 @@ int main()
          else if (Rest == "ok") Card.FailReads = Card.FailWrites = false;
          else if (Rest == "gone") Card.Present = false;
          else if (Rest == "back") Card.Present = true;
+         else if (Rest.rfind("free ", 0) == 0) Card.Free = strtoull(Rest.c_str() + 5, NULL, 16);
          else return 1;
       }
       else if (Command == "host")
@@ -239,6 +243,7 @@ int main()
       else if (Command == "counts") printf("%x %x\n", Card.Reads, Card.Writes);
       else if (Command == "closes") printf("%x\n", MockCloseDMACalls);
       else if (Command == "dma") { Args >> A; DMA_State = A; }
+      else if (Command == "release") { DMA_State = DMA_S_DisableReady; DMAAsserted = false; }
       else if (Command == "sdinit") { REUSDClose(); REUSDReopen(); }
       else if (Command == "serial") { Args >> A; Card.Serial = A; }
       else return 1;

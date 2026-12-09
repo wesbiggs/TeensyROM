@@ -586,7 +586,7 @@ To an REU kept on the SD card, the data goes into the pages REU emulation holds 
 
 If the data stops arriving part way, the board answers `FailToken` and a line of text, never `AckToken`, and goes on discarding what the sender still owes until a second passes with nothing arriving. The bytes that arrived before the stop are already in REU memory. Wait for that second of quiet before sending the next command, or the board may discard it too.
 
-The C64 can start an REU transfer at any time, including part way through a write: its transfer runs at once and sees some of the old bytes and some of the new. A sender whose C64 program fetches from the range being written must keep the program off that range until the final `AckToken`.
+The C64 can start an REU transfer at any time, including part way through a write: its transfer runs at once and sees some of the old bytes and some of the new. To an REU kept on the SD card, a transfer that needs a page not in RAM instead holds the C64 until the write has ended, and then runs. A sender whose C64 program fetches from the range being written must keep the program off that range until the final `AckToken`.
 
 Firmware that predates this command answers the token with `Unk cmd: 0x64fa`, or with `FailToken` and `Busy!`, rather than an `AckToken`. So does the minimal image, and a TeensyROM without the REU (Fab 0.2/0.3) answers `FailToken` and `No REU on this board`. A sender that waits for the first `AckToken` stops there.
 

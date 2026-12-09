@@ -95,10 +95,18 @@ test('more than RAM holds puts the REU in its file on the card, made that size, 
   assert.deepEqual(run([...sdReu('16M'), 'state', 'size']), ['sd 1000000 1b /reu.reu', '1000000']);
 });
 
-test('an SD-backed REU with too little RAM to cache it is as much RAM as there is', { skip }, () => {
-  // 10 banks are the fewest the REU starts with at all (16), so this is the freezer's case: what RAM is left
+test('fewer banks than the smallest REU is no REU; the fewest it starts with cache an SD-backed one', { skip }, () => {
   assert.deepEqual(run(['cfg size=1M', 'ram a', 'init', 'state']), ['off']);
-  assert.deepEqual(run(['cfg size=4M', 'ram 1b', 'init', 'state']), ['sd 400000 1a /reu.reu']);
+  assert.deepEqual(run(['cfg size=4M', 'ram 10', 'init', 'state']), ['sd 400000 f /reu.reu']);
+});
+
+test('a card without room for the file leaves it as it was, and the REU is as much RAM as there is', { skip }, () => {
+  // made here: removed, not left filling the card
+  assert.deepEqual(run(['cfg size=16M', 'ram 1c', 'card free 100000', 'init', 'state', 'exists /reu.reu']),
+    ['ram 20000 SD:/eeprom.reu', 'no']);
+  // already there: cut back to the size it had
+  assert.deepEqual(run([...sdReu('1M'), 'free', 'card free 80000', 'cfg size=2M', 'init', 'state', 'size']),
+    ['ram 20000 SD:/eeprom.reu', '100000']);
 });
 
 test('a stash beyond the cache holds the C64 until the main loop has read its pages in, then completes', { skip }, () => {
@@ -163,6 +171,18 @@ test('a page that cannot be read lets the C64 go with Fault, not Complete, and n
 
 test('while a host job is mid-handshake on /DMA, a miss faults at once rather than taking /DMA from it', { skip }, () => {
   assert.deepEqual(run([...sdReu(), 'dma a', xfer(FETCH, 0, 0xf0000, 0x100)]), [FAULT]);
+});
+
+test('a host DMA job that takes a held C64 over and lets it go leaves the transfer undone, with Fault', { skip }, () => {
+  assert.deepEqual(run([...sdReu(), 'poke 0 77', xfer(FETCH, 0, 0xf0000, 0x100), 'release', 'poll', 'peek 0']),
+    ['10 held', FAULT, '77']);
+});
+
+test('a dirty page whose write-back fails is not evicted: the transfer that needed its slot faults, and it stays cached', { skip }, () => {
+  // 16 banks: pages 0-e cached from the start, page 0 in the slot the next miss reuses
+  assert.deepEqual(run([...sdReu('1M', 0x10), 'poke 0 5c', xfer(STASH, 0, 0, 1), 'card fail-writes',
+    xfer(FETCH, 0, 0xf0000, 1), 'poll', 'card ok', 'poke 0 0', xfer(FETCH, 0, 0, 1), 'peek 0', 'free', 'file 0']),
+  [COMPLETE, '10 held', FAULT, COMPLETE, '5c', '5c']);
 });
 
 test('a cached transfer runs at once, in the ISR, without the main loop', { skip }, () => {
