@@ -13,7 +13,6 @@
 //                       bits (0 stash, 1 fetch, 2 swap, 3 verify), executed at once; prints the status
 //                       register and "held" while the C64 is held for a cache miss
 //   poll                the main loop calls the handler's polling handler; prints the status register
-//   tick MS             time passes
 //   file OFF            prints the byte at OFF in the REU's file on the card
 //   size                prints the size of the REU's file
 //   card WHAT           "fail-reads", "fail-writes", "ok", "gone" (removed), "back", "free N" (N bytes of room left)
