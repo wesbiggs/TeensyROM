@@ -1,0 +1,203 @@
+// SPDX-License-Identifier: MIT
+// The REU sized by /reu.cfg, and kept on the SD card when that is more than RAM holds (REUSD.c).
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+
+import { commandExists } from '../../../tools/lib/toolchain.mjs';
+
+const HARNESS_SOURCE = path.join(import.meta.dirname, 'reu_sd_harness.cpp');
+
+const NOT_CI = ['', '0', 'false'];
+const inCi = !NOT_CI.includes(process.env.CI ?? '');
+const skip = !commandExists('c++') && !inCi && 'c++ is not on PATH';
+
+let harnessPath;
+function harness() {
+  if (harnessPath) return harnessPath;
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'reu-sd-'));
+  harnessPath = path.join(dir, 'harness');
+  // the REU's DMA loops spin on an empty body, which the firmware's own build allows
+  const built = spawnSync('c++', ['-std=gnu++17', '-Wall', '-Wextra', '-Werror', '-Wno-empty-body', '-o', harnessPath,
+    HARNESS_SOURCE], { encoding: 'utf8' });
+  assert.equal(built.status, 0, built.stderr);
+  return harnessPath;
+}
+
+function run(lines) {
+  const ran = spawnSync(harness(), { input: lines.join('\n') + '\n', encoding: 'utf8' });
+  assert.equal(ran.status, 0, ran.stderr);
+  return ran.stdout.split(/\r?\n/).filter(Boolean);
+}
+
+const hex = (n) => n.toString(16);
+const COMPLETE = '50';            // Complete, and the 1764/1750 chip bit
+const FAULT = '30';               // Fault, and the chip bit
+const STASH = 0, FETCH = 1, SWAP = 2, VERIFY = 3;
+// the byte the harness's fill puts N bytes past its start
+const filled = (seed, n) => hex(256 + ((seed + n * 7 + (n >> 8)) & 0xff)).slice(1);
+const xfer = (type, c64, reu, len, ctl = 0) => `xfer ${type} ${hex(c64)} ${hex(reu)} ${hex(len)} ${hex(ctl)}`;
+// 28 banks: the page table and 27 pages of cache
+const sdReu = (size = '1M', banks = 0x1c) => [`cfg size=${size}`, `ram ${hex(banks)}`, 'init'];
+
+test('/reu.cfg: sizes are powers of 2 from 128K to 16M, in bytes or with a K or M suffix', { skip }, () => {
+  assert.deepEqual(run([
+    'parse size=16M', 'parse size=128k', 'parse SIZE = 2MB', 'parse size=131072', 'parse size=16777216',
+  ]), ['ok 1000000 -', 'ok 20000 -', 'ok 200000 -', 'ok 20000 -', 'ok 1000000 -']);
+});
+
+test('/reu.cfg: a size that is not a power of 2, out of range or not a number is reported, not guessed at', { skip }, () => {
+  const why = 'error size is not a power of 2 from 128K to 16M';
+  assert.deepEqual(run(['parse size=100K', 'parse size=64K', 'parse size=32M', 'parse size=1G', 'parse size=',
+    'parse size=lots', 'parse size=99999999999999', 'parse size=1MX']), Array(8).fill(why));
+});
+
+test('/reu.cfg: comments, blank lines, CRLF and spaces around = are allowed; file names where it is kept', { skip }, () => {
+  assert.deepEqual(run([
+    'parse # my REU\\r\\n\\r\\n  size = 4M   # big\\r\\nfile = /games/big.reu\\r\\n',
+    'parse file=SD:/x.reu\\nsize=256K',
+  ]), ['ok 400000 /games/big.reu', 'ok 40000 /x.reu']);
+});
+
+test('/reu.cfg: an unknown setting, a line with no =, a missing size or a bad file is an error', { skip }, () => {
+  assert.deepEqual(run([
+    'parse size=1M\\nsise=2M', 'parse size=1M\\nbig', 'parse file=/a.reu', 'parse size=1M\\nfile=a.reu',
+    'parse size=1M\\nfile=USB:/a.reu', 'parse size=1M\\nfile=/',
+  ]), [
+    'error unknown setting (size and file are known)', 'error a line has no \'=\'', 'error no size given',
+    'error file is not a path on the SD card, such as /reu.reu', 'error file is not a path on the SD card, such as /reu.reu',
+    'error file is not a path on the SD card, such as /reu.reu',
+  ]);
+});
+
+test('with no /reu.cfg, the REU is as much RAM as there is, loaded from the TR setting\'s file', { skip }, () => {
+  assert.deepEqual(run(['ram 2c', 'init', 'state']), ['ram 40000 SD:/eeprom.reu']);
+});
+
+test('a /reu.cfg that cannot be used leaves the REU as it is without one', { skip }, () => {
+  assert.deepEqual(run(['cfg size=3M', 'ram 40', 'init', 'state']), ['ram 80000 SD:/eeprom.reu']);
+});
+
+test('a size RAM holds is a RAM REU of that size, loaded from the cfg\'s file', { skip }, () => {
+  assert.deepEqual(run(['cfg size=256K\\nfile=/small.reu', 'ram 40', 'init', 'state', 'save', 'saved']),
+    ['ram 40000 SD:/small.reu', 'SD:/small.reu']);
+});
+
+test('a size RAM holds, with no file named, keeps the image chosen in the TR menu', { skip }, () => {
+  assert.deepEqual(run(['cfg size=128K', 'ram 40', 'init', 'state', 'save', 'saved']),
+    ['ram 20000 SD:/eeprom.reu', 'SD:/eeprom.reu']);
+});
+
+test('more than RAM holds puts the REU in its file on the card, made that size, with RAM caching it', { skip }, () => {
+  assert.deepEqual(run([...sdReu('16M'), 'state', 'size']), ['sd 1000000 1b /reu.reu', '1000000']);
+});
+
+test('an SD-backed REU with too little RAM to cache it is as much RAM as there is', { skip }, () => {
+  // 10 banks are the fewest the REU starts with at all (16), so this is the freezer's case: what RAM is left
+  assert.deepEqual(run(['cfg size=1M', 'ram a', 'init', 'state']), ['off']);
+  assert.deepEqual(run(['cfg size=4M', 'ram 1b', 'init', 'state']), ['sd 400000 1a /reu.reu']);
+});
+
+test('a stash beyond the cache holds the C64 until the main loop has read its pages in, then completes', { skip }, () => {
+  const out = run([...sdReu(), 'fill 1000 8000 5', 'sum 1000 8000', xfer(STASH, 0x1000, 0xf0000, 0x8000), 'poll',
+    'fill 1000 8000 0', xfer(FETCH, 0x1000, 0xf0000, 0x8000), 'sum 1000 8000']);
+  // the fetch finds the pages the stash brought in still cached
+  assert.deepEqual(out.slice(1), ['10 held', COMPLETE, COMPLETE, out[0]]);
+});
+
+test('what the C64 stashes survives being evicted, and reaches the file', { skip }, () => {
+  // 64K at a time through 27 pages of cache: each stash evicts what the one before left
+  const lines = [...sdReu()];
+  for (let block = 0; block < 8; block++) lines.push(`fill 0 10000 ${hex(block * 3 + 1)}`, xfer(STASH, 0, block * 0x10000, 0x10000), 'poll');
+  for (let block = 0; block < 8; block++) lines.push(`fill 0 10000 ${hex(block * 3 + 1)}`, 'sum 0 10000', 'fill 0 10000 0', xfer(FETCH, 0, block * 0x10000, 0x10000), 'poll', 'sum 0 10000');
+  lines.push('free', 'file 0', 'file 70000', 'file 7ffff');
+  const out = run(lines).slice(16);
+  for (let block = 0; block < 8; block++) {
+    const [want, , , got] = out.slice(block * 4, block * 4 + 4);
+    assert.equal(got, want, `block ${block}`);
+  }
+  assert.deepEqual(out.slice(32), [filled(1, 0), filled(22, 0), filled(22, 0xffff)]);
+});
+
+test('a transfer that runs off the end of the REU wraps to its start, as the 8726\'s address counter does', { skip }, () => {
+  const out = run([...sdReu(), 'fill 0 4000 9', 'sum 0 4000', xfer(STASH, 0, 0xfe000, 0x4000), 'poll',
+    'fill 0 4000 0', xfer(FETCH, 0, 0xfe000, 0x4000), 'poll', 'sum 0 4000', 'free', 'file fe000', 'file 0']);
+  assert.equal(out[5], out[0]);
+  assert.deepEqual(out.slice(6), [filled(9, 0), filled(9, 0x2000)]);
+});
+
+test('swap and verify through the cache', { skip }, () => {
+  const out = run([...sdReu(), 'fill 0 2000 3', xfer(STASH, 0, 0x80000, 0x2000), 'poll',
+    'fill 0 2000 3', xfer(VERIFY, 0, 0x80000, 0x2000), 'poll',
+    'poke 10 ff', xfer(VERIFY, 0, 0x80000, 0x2000), 'poll',
+    'fill 0 2000 40', 'sum 0 2000', xfer(SWAP, 0, 0x80000, 0x2000), 'poll', 'peek 0',
+    xfer(FETCH, 0, 0x80000, 0x2000), 'poll', 'sum 0 2000']);
+  // cached after the stash: the verify that matches completes, the one that does not faults; the swap
+  // leaves the stash's bytes in the C64 and the C64's in the REU
+  assert.deepEqual(out, ['10 held', COMPLETE, COMPLETE, COMPLETE, '70', '70', out[6], COMPLETE, COMPLETE,
+    filled(3, 0), COMPLETE, COMPLETE, out[6]]);
+});
+
+test('reading in a transfer\'s pages never evicts another page that transfer needs', { skip }, () => {
+  // 16 banks: 15 pages of cache, filled in turn. Page 40 goes in first and page 50-5d after it, so
+  // page 40's slot is the next to be reused when a 64K fetch from page 40 needs it and pages 41-48.
+  const fill = [0x40, ...Array.from({ length: 14 }, (_, n) => 0x50 + n)].flatMap((page) => [xfer(FETCH, 0x8000, page * 0x2000, 1), 'poll']);
+  const out = run([...sdReu('1M', 0x10), ...fill, xfer(FETCH, 0, 0x80000, 0x10000), 'poll']);
+  assert.deepEqual(out.slice(-2), ['10 held', COMPLETE]);
+});
+
+test('a fixed REU address needs only its one page', { skip }, () => {
+  // every C64 byte goes to the one REU address, so the last is what it holds
+  const [before, ...out] = run([...sdReu(), 'counts', 'poke ff 5a', xfer(STASH, 0, 0xc1234, 0x100, 0x40), 'poll', 'counts', 'free', 'file c1234']);
+  const [reads, writes] = before.split(' ').map((n) => parseInt(n, 16));
+  assert.deepEqual(out, ['10 held', COMPLETE, `${hex(reads + 1)} ${hex(writes)}`, '5a']);
+});
+
+test('a page that cannot be read lets the C64 go with Fault, not Complete, and nothing transferred', { skip }, () => {
+  assert.deepEqual(run([...sdReu(), 'poke 0 77', 'card fail-reads', xfer(FETCH, 0, 0xf0000, 0x100), 'poll', 'peek 0']),
+    ['10 held', FAULT, '77']);
+});
+
+test('while a host job is mid-handshake on /DMA, a miss faults at once rather than taking /DMA from it', { skip }, () => {
+  assert.deepEqual(run([...sdReu(), 'dma a', xfer(FETCH, 0, 0xf0000, 0x100)]), [FAULT]);
+});
+
+test('a cached transfer runs at once, in the ISR, without the main loop', { skip }, () => {
+  const [before, ...out] = run([...sdReu(), 'counts', 'fill 0 100 1', xfer(STASH, 0, 0x1000, 0x100), 'counts']);
+  assert.deepEqual(out, [COMPLETE, before]);
+});
+
+test('dirty pages are written back one at a time while the C64 runs, and saved all at once by the button', { skip }, () => {
+  const out = run([...sdReu(), 'poke 0 11', xfer(STASH, 0, 0, 1), 'poke 0 22', xfer(STASH, 0, 0x2000, 1),
+    'tick fa', 'poll', 'file 0', 'file 2000', 'tick fa', 'poll', 'file 2000',
+    'poke 0 33', xfer(STASH, 0, 0x4000, 1), 'save', 'file 4000']);
+  assert.deepEqual(out, [COMPLETE, COMPLETE, COMPLETE, '11', '00', COMPLETE, '22', COMPLETE, '33']);
+});
+
+test('tearing the handler down writes the cache back and lets a held C64 go', { skip }, () => {
+  assert.deepEqual(run([...sdReu(), 'poke 0 44', xfer(STASH, 0, 0x6000, 1), xfer(FETCH, 0, 0xf0000, 1), 'free', 'closes', 'file 6000', 'state']),
+    [COMPLETE, '10 held', '1', '44', 'off']);
+});
+
+test('a host write lands in the page it names, read in if it is not cached', { skip }, () => {
+  assert.deepEqual(run([...sdReu(), 'host 0 66', 'host f8001 67', 'free', 'file 0', 'file f8001']), ['66', '67']);
+  assert.deepEqual(run([...sdReu(), 'card fail-reads', 'host f8001 67']), ['refused']);
+});
+
+test('a page whose write-back fails stays dirty, and is written once the card takes it', { skip }, () => {
+  assert.deepEqual(run([...sdReu(), 'poke 0 55', xfer(STASH, 0, 0, 1), 'card fail-writes', 'tick fa', 'poll', 'card ok', 'tick fa', 'poll', 'file 0']),
+    [COMPLETE, COMPLETE, COMPLETE, '55']);
+});
+
+test('around an SD.begin the file is reopened, but not when it is another card\'s', { skip }, () => {
+  assert.deepEqual(run([...sdReu(), 'sdinit', xfer(FETCH, 0, 0xf0000, 1), 'poll']), ['10 held', COMPLETE]);
+  assert.deepEqual(run([...sdReu(), 'serial 2', 'sdinit', xfer(FETCH, 0, 0xf0000, 1), 'poll']), ['10 held', FAULT]);
+});
+
+test('a smaller file already there keeps its bytes and is extended; a larger one is not cut', { skip }, () => {
+  assert.deepEqual(run([...sdReu('1M'), 'free', 'cfg size=2M', 'init', 'size', 'free', 'cfg size=256K', 'ram 0c', 'init', 'state']),
+    ['200000', 'off']);
+});
