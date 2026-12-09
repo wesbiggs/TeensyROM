@@ -135,6 +135,15 @@ test('what the C64 stashes survives being evicted, and reaches the file', { skip
   assert.deepEqual(out.slice(32), [filled(1, 0), filled(22, 0), filled(22, 0xffff)]);
 });
 
+test('all 16M holds what the C64 stashes, as an REU checker writes and verifies it, 64K at a time', { skip }, () => {
+  const lines = [...sdReu('16M', 0x40)];
+  for (let bank = 0; bank < 256; bank++) lines.push(`fill 0 10000 ${hex(bank)}`, xfer(STASH, 0, bank * 0x10000, 0x10000), 'poll');
+  for (let bank = 0; bank < 256; bank++) lines.push(`fill 0 10000 ${hex(bank)}`, xfer(VERIFY, 0, bank * 0x10000, 0x10000), 'poll');
+  const out = run(lines);
+  assert.equal(out.length, 1024);
+  out.forEach((status, at) => { if (at % 2) assert.equal(status, COMPLETE, `bank ${hex(at >> 1 & 0xff)}`); });
+});
+
 test('a transfer that runs off the end of the REU wraps to its start, as the 8726\'s address counter does', { skip }, () => {
   const out = run([...sdReu(), 'fill 0 4000 9', 'sum 0 4000', xfer(STASH, 0, 0xfe000, 0x4000), 'poll',
     'fill 0 4000 0', xfer(FETCH, 0, 0xfe000, 0x4000), 'poll', 'sum 0 4000', 'free', 'file fe000', 'file 0']);

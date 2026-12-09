@@ -87,7 +87,8 @@ bool DMAByte(uint8_t *Data)
 }
 
 static unsigned HeapBanks, Allocated;
-static uint8_t BankRAM[64][RAM_Bank_Size];
+// the page table fills bank 0 with 2048 pointers at 16M: 8K on the Teensy, twice that with a host's 8-byte pointers
+static uint8_t BankRAM[64][RAM_Bank_Size * sizeof(void *) / 4];
 static uint8_t AllocRAMBanks(uint8_t **Bank, uint8_t Max, uint8_t Min, bool PowerOf2)
 {
    unsigned Num = HeapBanks < Max ? HeapBanks : Max;
