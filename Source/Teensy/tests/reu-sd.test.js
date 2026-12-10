@@ -256,3 +256,9 @@ test('SwiftLink+SD-REU: a held C64\'s pages are read in before SwiftLink is poll
   assert.deepEqual(run(['cfg size=16M', 'ram 2c', 'swift init', 'swift calls', xfer(FETCH, 0x1000, 0xf00000, 0x100),
     'swift poll', 'swift calls']), ['swift-init reu-alloc', '10 held', 'swift-poll']);
 });
+
+test('SwiftLink+SD-REU: a C64 held for a miss is let go while SwiftLink waits on it', { skip }, () => {
+  // SwiftLink's poll waits for the C64 to read each byte it sends; a C64 held on /DMA would never read it
+  assert.deepEqual(run(['cfg size=16M', 'ram 2c', 'swift init', xfer(FETCH, 0x1000, 0xf00000, 0x100), 'swift wait']),
+    ['10 held', 'released']);
+});

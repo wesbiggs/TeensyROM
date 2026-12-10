@@ -28,6 +28,8 @@
 //   swift init|poll     the SwiftLink+SD-REU handler starts, or is polled; "swift calls" prints, in order,
 //                       the SwiftLink and REU steps they took ("swift-init reu-alloc", ...) and forgets them;
 //                       SwiftLink's poll is "swift-poll-while-held" if the C64 was still held for a miss
+//   swift wait          SwiftLink waits on the C64 as it does to send it a byte; prints "released" if the
+//                       REU's poll ran during the wait and let a held C64 go, else "still held"
 //   swift wiring        prints which handler answers IO1, IO2 and each cycle
 #include <cstdint>
 #include <cstdio>
@@ -128,7 +130,8 @@ static uint8_t DataPortWaitRead() { return WriteData; }
 
 #include "../MinimalBoot/Common/IO_Handlers/IOH_REU.c"
 
-static void InitHndlr_SwiftLink() { Call("swift-init"); }
+static void (*fSwiftWaitPoll)() = NULL;
+static void InitHndlr_SwiftLink() { fSwiftWaitPoll = NULL; Call("swift-init"); }
 static void IO1Hndlr_SwiftLink(uint8_t, bool) {}
 static void PollingHndlr_SwiftLink() { Call(REUSD_MissPending ? "swift-poll-while-held" : "swift-poll"); }
 static void CycleHndlr_SwiftLink(bool) {}
@@ -225,6 +228,12 @@ int main()
          if (Rest == "init") H.InitHndlr();
          else if (Rest == "poll") H.PollingHndlr();
          else if (Rest == "calls") { printf("%s\n", Calls.c_str()); Calls.clear(); }
+         else if (Rest == "wait")
+         {  // SwiftLink waiting for the C64 to read a byte (CheckRxNMITimeout's loop), which a held C64 never does
+            int Polls = 0;
+            while (REUSD_MissPending && Polls < 100) { if (fSwiftWaitPoll) fSwiftWaitPoll(); Polls++; }
+            printf("%s\n", REUSD_MissPending ? "still held" : "released");
+         }
          else if (Rest == "wiring")
             printf("io1 %s io2 %s cycle %s\n", H.IO1Hndlr == &IO1Hndlr_SwiftLink ? "swiftlink" : "?",
                H.IO2Hndlr == &IO2Hndlr_REU ? "reu" : "?", H.CycleHndlr == &CycleHndlr_SwiftLink ? "swiftlink" : "?");
