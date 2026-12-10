@@ -660,7 +660,8 @@ FLASHMEM void DoSearch(const char *Term)
 
 FLASHMEM bool InitCheckSD()
 {
-   if (!SD.begin(BUILTIN_SDCARD))  // refresh, takes 3 seconds for fail/unpopulated, 20-200mS populated
+   // not SD.begin: SDFullInit writes back and reopens the files TR block and an SD-backed REU keep open on the card
+   if (!SDFullInit())
    {
       SendASCIIErrorStrImmediate("No SD card");  
       return false;      

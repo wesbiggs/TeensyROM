@@ -160,6 +160,7 @@ extern void EEPwriteStr(uint16_t addr, const char* buf);
 extern void EEPreadStr(uint16_t addr, char* buf);
 extern void FreeDriveDirMenu();
 extern void SetRandomSeed();
+extern bool SDFullInit();
 #ifdef Fab04_GlobalKernalReplace
 extern volatile bool FnetLoopPoll; //Teensy.ino
 #endif
