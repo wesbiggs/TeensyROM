@@ -237,3 +237,22 @@ test('a smaller file already there keeps its bytes and is extended; a larger one
   assert.deepEqual(run([...sdReu('1M'), 'free', 'cfg size=2M', 'init', 'size', 'free', 'cfg size=256K', 'ram 0c', 'init', 'state']),
     ['200000', 'off']);
 });
+
+// SwiftLink+SD-REU (IOH_Swiftlink_REU.c): SwiftLink in IO1 and this REU in IO2
+test('SwiftLink+SD-REU answers IO1 as SwiftLink, IO2 as the REU, and runs SwiftLink\'s cycle count', { skip }, () => {
+  assert.deepEqual(run(['swift wiring']), ['io1 swiftlink io2 reu cycle swiftlink']);
+});
+
+test('SwiftLink+SD-REU: SwiftLink takes its RAM first, and the REU only the 128K the smallest REU needs', { skip }, () => {
+  // 0x2c banks free: the REU alone would take all 44
+  assert.deepEqual(run(['ram 2c', 'swift init', 'swift calls', 'state']), ['swift-init reu-alloc', 'ram 20000 SD:/reu.reu']);
+  // what /reu.cfg asks beyond 128K goes on the card, cached in those 16 banks
+  assert.deepEqual(run(['cfg size=512K', 'ram 2c', 'swift init', 'state']), ['sd 80000 f /reu.reu']);
+  assert.deepEqual(run(['cfg size=16M', 'ram 2c', 'swift init', 'state']), ['sd 1000000 f /reu.reu']);
+  assert.deepEqual(run(['cfg size=128K', 'ram 2c', 'swift init', 'state']), ['ram 20000 SD:/reu.reu']);
+});
+
+test('SwiftLink+SD-REU: a held C64\'s pages are read in before SwiftLink is polled', { skip }, () => {
+  assert.deepEqual(run(['cfg size=16M', 'ram 2c', 'swift init', 'swift calls', xfer(FETCH, 0x1000, 0xf00000, 0x100),
+    'swift poll', 'swift calls']), ['swift-init reu-alloc', '10 held', 'swift-poll']);
+});

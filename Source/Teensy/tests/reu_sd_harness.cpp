@@ -25,6 +25,10 @@
 //   begins              prints how many times the card has been begun (SDFullInit)
 //   dma S               DMA_State is S (a host job holds /DMA); prints nothing
 //   release             a host DMA job takes the C64's hold over and lets it go, as CloseDMA does
+//   swift init|poll     the SwiftLink+SD-REU handler starts, or is polled; "swift calls" prints, in order,
+//                       the SwiftLink and REU steps they took ("swift-init reu-alloc", ...) and forgets them;
+//                       SwiftLink's poll is "swift-poll-while-held" if the C64 was still held for a miss
+//   swift wiring        prints which handler answers IO1, IO2 and each cycle
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -58,10 +62,10 @@ struct stcIOHandlers
    void (*InitHndlr)();
    void (*IO1Hndlr)(uint8_t Address, bool R_Wn);
    void (*IO2Hndlr)(uint8_t Address, bool R_Wn);
-   void (*ROMLHndlr)(uint32_t Address);
-   void (*ROMHHndlr)(uint32_t Address);
+   void (*ROMLHndlr)(uint32_t Address, bool R_Wn);
+   void (*ROMHHndlr)(uint32_t Address, bool R_Wn);
    void (*PollingHndlr)();
-   void (*CycleHndlr)();
+   void (*CycleHndlr)(bool R_Wn);
 };
 static struct { template <typename... Args> void printf(const char *, Args...) {} } Serial;
 
@@ -89,6 +93,8 @@ bool DMAByte(uint8_t *Data)
    return true;
 }
 
+static std::string Calls;
+static void Call(const char *What) { Calls += Calls.empty() ? What : std::string(" ") + What; }
 static unsigned HeapBanks, Allocated;
 // the page table fills bank 0 with 2048 pointers at 16M: 8K on the Teensy, twice that with a host's 8-byte pointers
 static uint8_t BankRAM[64][RAM_Bank_Size * sizeof(void *) / 4];
@@ -96,6 +102,7 @@ static uint8_t AllocRAMBanks(uint8_t **Bank, uint8_t Max, uint8_t Min, bool Powe
 {
    unsigned Num = HeapBanks < Max ? HeapBanks : Max;
    if (PowerOf2) while (Num & (Num - 1)) Num &= Num - 1;
+   Call("reu-alloc");
    if (Num < Min) return 0;
    for (unsigned At = 0; At < Num; At++) Bank[At] = BankRAM[At];
    Allocated = Num;
@@ -120,6 +127,12 @@ static uint8_t WriteData;
 static uint8_t DataPortWaitRead() { return WriteData; }
 
 #include "../MinimalBoot/Common/IO_Handlers/IOH_REU.c"
+
+static void InitHndlr_SwiftLink() { Call("swift-init"); }
+static void IO1Hndlr_SwiftLink(uint8_t, bool) {}
+static void PollingHndlr_SwiftLink() { Call(REUSD_MissPending ? "swift-poll-while-held" : "swift-poll"); }
+static void CycleHndlr_SwiftLink(bool) {}
+#include "../MinimalBoot/Common/IO_Handlers/IOH_Swiftlink_REU.c"
 
 static std::string Unescape(const std::string &In)
 {
@@ -205,6 +218,17 @@ int main()
          WriteReg(REUReg_Command, REUReg_Command_Execute | REUReg_Command_FF00 | (A & 3));
          if (DMAAsserted != (DMA_State == DMA_S_ActiveReady)) { fprintf(stderr, "/DMA and DMA_State disagree\n"); return 2; }
          PrintStatus();
+      }
+      else if (Command == "swift")
+      {
+         const stcIOHandlers &H = IOHndlr_SwiftLink_REU;
+         if (Rest == "init") H.InitHndlr();
+         else if (Rest == "poll") H.PollingHndlr();
+         else if (Rest == "calls") { printf("%s\n", Calls.c_str()); Calls.clear(); }
+         else if (Rest == "wiring")
+            printf("io1 %s io2 %s cycle %s\n", H.IO1Hndlr == &IO1Hndlr_SwiftLink ? "swiftlink" : "?",
+               H.IO2Hndlr == &IO2Hndlr_REU ? "reu" : "?", H.CycleHndlr == &CycleHndlr_SwiftLink ? "swiftlink" : "?");
+         else return 1;
       }
       else if (Command == "poll")
       {
