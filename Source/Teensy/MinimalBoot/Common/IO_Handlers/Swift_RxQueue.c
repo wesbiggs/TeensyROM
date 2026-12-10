@@ -44,6 +44,10 @@ bool ReadyToSendRx()
 
 bool CheckRxNMITimeout()
 {
+   // every wait on the C64 comes through here: a handler beside SwiftLink that holds the C64, as an SD-backed
+   //  REU does on a cache miss, has to go on running or the C64 never reads what SwiftLink is waiting to send
+   if (fSwiftWaitPoll) fSwiftWaitPoll();
+
    //Check for Rx NMI timeout: Doesn't happen unless a lot of serial printing enabled (ie DbgMsgs_SW) causing missed reg reads
 #ifdef DbgMsgs_SW
    if ((SwiftRegStatus & SwiftStatusIRQ)  && (micros() - NMIassertMicros > NMITimeoutuS))

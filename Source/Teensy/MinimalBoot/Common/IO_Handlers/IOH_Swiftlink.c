@@ -182,6 +182,7 @@ volatile uint8_t SwiftTxBuf, SwiftRxBuf;
 volatile uint8_t SwiftRegStatus, SwiftRegCommand, SwiftRegControl, TurboRegEnhancedSpeed;
 uint8_t PlusCount;
 uint32_t C64CycBetweenRx, LastTxMillis = millis();
+void (*fSwiftWaitPoll)() = NULL; //polled while SwiftLink waits on the C64, for a handler beside it that can hold the C64 (IOH_Swiftlink_REU.c)
 
 //Tx bytes from the C64 are collected here and sent with one client.write() per burst (one TCP segment per byte before), and only as
 //  much at a time as the stack has room for: client.write() busy-waits for send buffer space, which stalls the main loop until the
@@ -410,6 +411,7 @@ void ResetSwiftLink()
 
 void InitHndlr_SwiftLink()
 {
+   fSwiftWaitPoll = NULL;
    ResetSwiftLink();
    
    if(client.connected()) ClearClientStop();  //clear receive buffer and drop any current client connection   

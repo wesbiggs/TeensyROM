@@ -716,6 +716,7 @@ FLASHMEM void DownloadFile(stcURLParse *DestURL)
       SendASCIIStrImmediate("File exists, overwrite?(y/n) ");
       while(SwiftRegStatus & SwiftStatusTxEmpty) 
       {
+         if (fSwiftWaitPoll) fSwiftWaitPoll(); //the C64 can't answer while a handler beside SwiftLink holds it
          if (BtnPressed || Serial.available()) 
          {  //watch for button press or serial during this blocking loop 
             SendASCIIErrorStrImmediate("btn/ser int"); 

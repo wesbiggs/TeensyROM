@@ -20,15 +20,19 @@ stcIOHandlers IOHndlr_SwiftLink_REU =
 
 FLASHMEM void InitHndlr_SwiftLink_REU()
 {
-   // SwiftLink's queues come first, out of RAM2. The REU stays in RAM1's banks, so RAM2 keeps the room
-   //  SwiftLink has alone, which Ethernet.begin needs when ATC starts the stack after this.
+   // SwiftLink's queues come first, out of RAM2. The REU keeps to its 128K minimum, which RAM1's RAM_Image holds
+   //  (all but 24K of it in a DbgMsgs_IO build), so RAM2 keeps the room SwiftLink has alone, which Ethernet.begin
+   //  needs when ATC starts the stack after this.
    InitHndlr_SwiftLink();
    InitREU(MIN_REU_BANKS);
+   fSwiftWaitPoll = &PollingHndlr_REU;
 }
 
 FLASHMEM void PollingHndlr_SwiftLink_REU()
 {
-   // A cache miss holds the C64 on /DMA until the REU's poll; SwiftLink's can block for seconds on a connect.
+   // A cache miss holds the C64 on /DMA until the REU's poll. SwiftLink's poll runs it too while it waits on the C64
+   //  (fSwiftWaitPoll), but not while it waits on the network or the SD card: a miss then holds the C64 until a
+   //  connect, a DHCP request or a download write returns.
    PollingHndlr_REU();
    PollingHndlr_SwiftLink();
 }
