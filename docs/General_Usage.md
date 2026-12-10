@@ -273,6 +273,7 @@
       * Loads the REU pre-load/save image at launch (choose it with `<Shift-R>` in the file browser). Press and release the Alt button to save it there.
     * **REU+USB Mouse/Disk** **(TR+ only)**: the same REU at `$DF00`, with the USB mouse and block device registers moved to `$DE00`. The REU's unused registers read `$FF`, as a 1764's do.
       * Made for GEOS: with it selected, GEOS 64 and GEOS 128 run with the REU, which GEOS's own CONFIGURE finds. With any other setting they run with GeoRAM. See [GEOS 64](GEOS64_Usage.md#ram-expansion-georam-or-reu) and [GEOS 128](GEOS128_Usage.md#ram-expansion-georam-or-reu).
+    * **SwiftLink+SD-REU** **(TR+ only)**: the Swift-Turbo/Modem at `$DE00` and the REU at `$DF00` together, for software that uses both, such as a terminal program that keeps its buffer in an REU. The REU is 128K in RAM here, as the SwiftLink's buffers take the rest; a `/reu.cfg` size above 128K keeps it on the SD card with 120K of it in RAM (see [REU size, and REUs larger than RAM](REU_SD.md)). The Alt button saves it, as with the 512KB REU.
   * Mouse:
     * **USB Mouse**: the TeensyROM's USB mouse registers alone, at `$DE00`, for software with a TeensyROM USB mouse driver, such as a copy of Minesweeper loaded from a disk or card. GeoRAM and REU+USB Mouse/Disk carry the same registers beside their RAM. See [TeensyROM USB mouse registers](TR_USB_Mouse.md).
 
@@ -289,6 +290,7 @@
 | GeoRAM | Whole range | Whole range: USB mouse and block device `$DF00`-`$DF7F`, registers `$DF80`-`$DFFF` |
 | 512KB REU **(TR+ only)** | - | Whole range (the registers repeat every 32 bytes) |
 | REU+USB Mouse/Disk **(TR+ only)** | `$DE00`-`$DE7F` | Whole range |
+| SwiftLink+SD-REU **(TR+ only)** | `$DE00`-`$DE03`, `$DE07` | Whole range (the registers repeat every 32 bytes) |
 | USB Mouse | `$DE00`-`$DE05` | - |
 | None, Kernal Replace | - | - |
 

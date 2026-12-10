@@ -1,6 +1,6 @@
 # REU size, and REUs larger than RAM (TR+ only)
 
-The TR+ REU (Special IO **512KB REU**, **REU+USB Mouse/Disk**, and the REU beside Retro Replay, Super Snapshot V5 and Final Cartridge III 101%) is normally as large as the free RAM allows: 128K to 512K. A file named `reu.cfg` in the root of the SD card sets its size instead, up to the 16M the REU's 24 address bits reach, as on the 16M REUs of the Ultimate and other recent devices.
+The TR+ REU (Special IO **512KB REU**, **REU+USB Mouse/Disk**, **SwiftLink+SD-REU**, and the REU beside Retro Replay, Super Snapshot V5 and Final Cartridge III 101%) is normally as large as the free RAM allows: 128K to 512K, and 128K beside SwiftLink. A file named `reu.cfg` in the root of the SD card sets its size instead, up to the 16M the REU's 24 address bits reach, as on the 16M REUs of the Ultimate and other recent devices.
 
 ## /reu.cfg
 
@@ -23,7 +23,7 @@ The REU is that size, in RAM, as without `reu.cfg`. A smaller size than the defa
 
 ## A size larger than RAM
 
-The REU is kept in a file on the SD card: the pre-load/save image chosen with `<Shift-R>` in the file browser if that is on the SD card, else `/reu.reu`. The file is the REU, not a copy loaded from it: what the C64 stores goes back into it, and it grows to the REU's size. RAM holds as much of it as fits, in 8K pages: about 500K with the REU alone, less beside a freezer cartridge.
+The REU is kept in a file on the SD card: the pre-load/save image chosen with `<Shift-R>` in the file browser if that is on the SD card, else `/reu.reu`. The file is the REU, not a copy loaded from it: what the C64 stores goes back into it, and it grows to the REU's size. RAM holds as much of it as fits, in 8K pages: about 500K with the REU alone, less beside a freezer cartridge, and 120K beside SwiftLink.
 
 * **Making the file.** If the file is missing or smaller than the REU, it is made or extended to that size with zeros when the REU starts, which takes a few seconds for 16M. A file that is already larger is used as it is, and not cut. If the card has no room for it, the file is left as it was (or not made at all), and the REU is the size that fits in RAM.
 * **The contents are kept.** A page the C64 has changed is written to the file when RAM needs its room for another page, and every changed page is written when the REU is saved with the Alt button (press and release it with the REU alone, hold it 700 ms beside a freezer cartridge), or when the TR menu or another program takes over. Until then the C64 sees its writes, but the file may not have them: turning the C64 off without saving can lose anything written since the last save, up to all of RAM's pages.
