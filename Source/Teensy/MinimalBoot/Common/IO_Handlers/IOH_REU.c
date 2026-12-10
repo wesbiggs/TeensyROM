@@ -495,7 +495,9 @@ FLASHMEM void SpecialBtn_REU(bool Up_nDn)
 
 //______________________________________________________________________________________________
 
-FLASHMEM void InitHndlr_REU()
+// MaxBanks caps the RAM the REU takes, for a handler that leaves the rest to the device beside it;
+//  an REU /reu.cfg makes larger than that goes on the SD card as it would beyond MAX_REU_BANKS.
+FLASHMEM void InitREU(uint8_t MaxBanks)
 {
    FreeREU(); // free reu memory
    PendingfBusSnoop = NULL; //not fBusSnoop directly -- may race a pending PRG-load handshake, see HandshakeSnoop
@@ -513,11 +515,11 @@ FLASHMEM void InitHndlr_REU()
    // /reu.cfg sets the size; more than RAM holds puts the REU on the SD card (REUSD.c)
    uint32_t CfgSize = 0;
    const bool Cfg = ReadREUConfig(&CfgSize);
-   const uint32_t MaxRAM = MAX_REU_BANKS * RAM_Bank_Size;
+   const uint32_t MaxRAM = (uint32_t)MaxBanks * RAM_Bank_Size;
    char Filename[MaxPathLength];  //the pre-load/save image chosen in the TR menu
    EEPreadStr(eepAdREUFilename, Filename);
    void *SDState = Cfg && CfgSize > MIN_REU_BANKS * RAM_Bank_Size ? REUSDAllocState(CfgSize, Filename) : NULL;
-   uint8_t Count = AllocRAMBanks(REU_Bank, Cfg && CfgSize < MaxRAM ? CfgSize / RAM_Bank_Size : MAX_REU_BANKS, MIN_REU_BANKS, false);
+   uint8_t Count = AllocRAMBanks(REU_Bank, Cfg && CfgSize < MaxRAM ? CfgSize / RAM_Bank_Size : MaxBanks, MIN_REU_BANKS, false);
    if (Count == 0)
    {
       free(SDState);
@@ -580,7 +582,12 @@ FLASHMEM void InitHndlr_REU()
 
 #endif
 
-}  //InitHndlr_REU
+}  //InitREU
+
+FLASHMEM void InitHndlr_REU()
+{
+   InitREU(MAX_REU_BANKS);
+}
 
 
 void IO2Hndlr_REU(uint8_t Address, bool R_Wn)

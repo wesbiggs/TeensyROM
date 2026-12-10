@@ -130,6 +130,9 @@ struct stcIOHandlers
    #endif
       #include "IO_Handlers/IOH_TR_BASIC.c" 
       #include "IO_Handlers/IOH_Swiftlink.c"
+   #ifdef Fab04_REU
+      #include "IO_Handlers/IOH_Swiftlink_REU.c"
+   #endif
       #include "IO_Handlers/IOH_ASID.c"
 #endif
    #include "IO_Handlers/IOH_None.c"
@@ -169,6 +172,9 @@ stcIOHandlers* IOHandler[] =  //Synch order/qty with enum enumIOHandlers
    #endif
       &IOHndlr_GeoRAM,             //IOH_GeoRAM,
       &IOHndlr_USBMouse,           //IOH_USBMouse,
+   #ifdef Fab04_REU
+      &IOHndlr_SwiftLink_REU,      //IOH_Swiftlink_REU,
+   #endif
       
    //*not* manually selectable, see LastSelectableIOH
                                    
