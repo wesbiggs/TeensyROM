@@ -127,6 +127,7 @@ struct stcIOHandlers
    #ifdef TDrive_Agent
       #include "IO_Handlers/IOH_TDriveAgent.c"   //needs IOH_TDrive.c
    #endif    
+      #include "IO_Handlers/IOServices.h"     //which handler holds which set of TDrive / SwiftLink / REU, and their IO map
       #include "IO_Handlers/IOH_TeensyROM.c" 
    #ifdef Fab04_Freezers
       #include "IO_Handlers/IOH_SuperSnapshotV5.c"
@@ -136,6 +137,9 @@ struct stcIOHandlers
    #endif
       #include "IO_Handlers/IOH_TR_BASIC.c" 
       #include "IO_Handlers/IOH_Swiftlink.c"
+   #ifdef Fab04_REU
+      #include "IO_Handlers/IOH_Swiftlink_REU.c"   //needs IOH_Swiftlink.c and IOH_REU.c above
+   #endif
    #ifdef Fab04_TDrive
       #include "IO_Handlers/IOH_TDriveSwift.c"   //needs IOH_TDrive.c and IOH_Swiftlink.c above
    #ifdef Fab04_REU
@@ -193,6 +197,9 @@ stcIOHandlers* IOHandler[] =  //Synch order/qty with enum enumIOHandlers
    #ifdef TDrive_Agent
       &IOHndlr_TDriveAgent,        //IOH_TDriveAgent,
    #endif  
+   #ifdef Fab04_REU
+      &IOHndlr_Swiftlink_REU,      //IOH_Swiftlink_REU,
+   #endif
       
    //*not* manually selectable, see LastSelectableIOH
                                    
