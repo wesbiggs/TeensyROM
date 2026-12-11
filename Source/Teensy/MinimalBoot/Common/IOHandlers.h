@@ -121,13 +121,13 @@ struct stcIOHandlers
    #ifdef Fab04_KernalReplace
       #include "IO_Handlers/IOH_KernalReplace.c"
    #endif    
+      #include "IO_Handlers/IOServices.h"     //Multi IO: the IO map of its services and the running set (MultiIOMask); before IOH_TDrive.c
    #ifdef TDrive_Any
       #include "IO_Handlers/IOH_TDrive.c"
    #endif    
    #ifdef TDrive_Agent
       #include "IO_Handlers/IOH_TDriveAgent.c"   //needs IOH_TDrive.c
    #endif    
-      #include "IO_Handlers/IOServices.h"     //which handler holds which set of TDrive / SwiftLink / REU, and their IO map
       #include "IO_Handlers/IOH_TeensyROM.c" 
    #ifdef Fab04_Freezers
       #include "IO_Handlers/IOH_SuperSnapshotV5.c"
@@ -137,9 +137,6 @@ struct stcIOHandlers
    #endif
       #include "IO_Handlers/IOH_TR_BASIC.c" 
       #include "IO_Handlers/IOH_Swiftlink.c"
-   #ifdef Fab04_REU
-      #include "IO_Handlers/IOH_Swiftlink_REU.c"   //needs IOH_Swiftlink.c and IOH_REU.c above
-   #endif
    #ifdef Fab04_TDrive
       #include "IO_Handlers/IOH_TDriveSwift.c"   //needs IOH_TDrive.c and IOH_Swiftlink.c above
    #ifdef Fab04_REU
@@ -147,6 +144,7 @@ struct stcIOHandlers
       #include "IO_Handlers/IOH_TDriveSwiftREU.c"   //needs IOH_TDriveSwift.c and IOH_TDriveREU.c above
    #endif
    #endif
+      #include "IO_Handlers/IOH_MultiIO.c"   //needs every service's handler above
       #include "IO_Handlers/IOH_ASID.c"
 #endif
    #include "IO_Handlers/IOH_None.c"
@@ -197,9 +195,7 @@ stcIOHandlers* IOHandler[] =  //Synch order/qty with enum enumIOHandlers
    #ifdef TDrive_Agent
       &IOHndlr_TDriveAgent,        //IOH_TDriveAgent,
    #endif  
-   #ifdef Fab04_REU
-      &IOHndlr_Swiftlink_REU,      //IOH_Swiftlink_REU,
-   #endif
+      &IOHndlr_MultiIO,            //IOH_MultiIO,
       
    //*not* manually selectable, see LastSelectableIOH
                                    

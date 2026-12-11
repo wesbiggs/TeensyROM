@@ -28,16 +28,24 @@ TRSettings:
 
 ;print kernal file name:
    lda #rCtlMakeKernalStrWAIT
-   ldx #8 ;row
+   ldx #11 ;row
    ldy #2 ;col
    jsr PrintFileName
    
 ;print REU file name:
    lda #rCtlMakeREUStrWAIT
-   ldx #11 ;row
+   ldx #13 ;row
    ldy #2 ;col
    jsr PrintFileName
 
+
+!macro MultiIOField .row, .col {   ;print the next field of the selected serial string at row/col
+   ldx #.row
+   ldy #.col
+   clc
+   jsr SetCursor
+   jsr PrintSerialStringLoaded
+}
 
 ShowTRSettings:
    lda TblEscC+EscNameColor
@@ -50,14 +58,20 @@ ShowTRSettings:
    lda #rsstNextIOHndlrName
    jsr PrintSerialString
 
-   ldx #6  ;row Special IO services: on/off, or -- where the set can't be had
-   ldy #8  ;col
-   clc
-   jsr SetCursor
-   lda #rsstIOServices
-   jsr PrintSerialString
+   ;rows 6-9: the Multi IO set. rsstMultiIO holds eight fields, each ending in a 0: the state of each service h-n
+   ;(On, Off, or -- where it can't fit) and then the MIDI type (o). Print each field next to its key in turn.
+   lda #rsstMultiIO
+   sta rwRegSerialString+IO1Port   ;selects message and resets to start of string
+   +MultiIOField 6, 15  ;h MIDI
+   +MultiIOField 7, 15  ;i SwiftLink
+   +MultiIOField 8, 15  ;j REU
+   +MultiIOField 9, 15  ;k GeoRAM
+   +MultiIOField 6, 36  ;l USB Mouse
+   +MultiIOField 7, 36  ;m TDrive KERNAL
+   +MultiIOField 8, 36  ;n TDrive Agent
+   +MultiIOField 9, 27  ;o MIDI type
 
-   ldx #14 ;row Host Serial Control
+   ldx #15 ;row Host Serial Control
    ldy #SetValColumn ;col
    clc
    jsr SetCursor
@@ -68,7 +82,7 @@ ShowTRSettings:
    ldy TblMsgHostSerCtl+1,x
    jsr PrintString
 
-   ldx #15 ; Alt button action
+   ldx #16 ; Alt button action
    ldy #SetValColumn ;col
    clc
    jsr SetCursor
@@ -82,7 +96,7 @@ ShowTRSettings:
    ldy TblMsgAltBtnAction+1,x
    jsr PrintString
    
-   ldx #16  ;row Joy 2 Speed
+   ldx #17  ;row Joy 2 Speed
    ldy #SetValColumn ;col
    clc
    jsr SetCursor
@@ -96,7 +110,7 @@ ShowTRSettings:
    lda #' '  ;clear residual digits
    jsr SendChar
 
-   ldx #17 ;row Show Extension
+   ldx #18 ;row Show Extension
    ldy #SetValColumn ;col
    clc
    jsr SetCursor
@@ -104,7 +118,7 @@ ShowTRSettings:
    and #rpudShowExtension  
    jsr PrintOnOff
    
-   ldx #18 ;row Ext Reset Detect
+   ldx #19 ;row Ext Reset Detect
    ldy #SetValColumn ;col
    clc
    jsr SetCursor
@@ -113,7 +127,7 @@ ShowTRSettings:
    eor #rpud3ResetDetectDisable  ;invert to show enabled (not disabled)
    jsr PrintOnOff
 
-   ldx #19 ;row RR/FC3-101% TR+ REU
+   ldx #20 ;row RR/FC3-101% TR+ REU
    ldy #SetValColumn ;col
    clc
    jsr SetCursor
@@ -146,21 +160,25 @@ WaitTRSettingsKey:
    jsr WaitForTRWaitMsg
    jmp ShowTRSettings  
 
-+  cmp #'h'  ;Switch TDrive in the Special IO set
++  cmp #'h'  ;h-n: switch a service of the Multi IO set, bits 0-6 of RegMultiIOBits (MIDI ... TDrive Agent)
+   bcc +
+   cmp #'n'+1
+   bcs +
+   sec
+   sbc #'h'
+   tay
+   lda #1
+-  dey
+   bmi ++
+   asl
+   bne - ;always
+++ sta wRegMultiIOToggle+IO1Port ;TR code refuses a service that can't fit, and selects Multi IO
+   jsr WaitForTRWaitMsg
+   jmp ShowTRSettings  
+
++  cmp #'o'  ;the Multi IO set's MIDI type: the next one that fits
    bne +
-   ldx #riosTDrive
-   bne ToggleIOService ;always
-   
-+  cmp #'i'  ;Switch SwiftLink in the Special IO set
-   bne +
-   ldx #riosSwiftLink
-   bne ToggleIOService ;always
-   
-+  cmp #'j'  ;Switch the REU in the Special IO set
-   bne +
-   ldx #riosREU
-ToggleIOService
-   stx wRegIOServices+IO1Port ;TR code refuses a set that collides or that no handler holds
+   sta wRegMultiIOMIDINext+IO1Port
    jsr WaitForTRWaitMsg
    jmp ShowTRSettings  
 
@@ -278,10 +296,14 @@ MsgTRSettings:
    
    !tx EscC,EscTimeColor,  " Emulation Selections:", ChrReturn
    !tx EscC,EscArgSpaces+2, EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "a/A", ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, "Special IO:", ChrReturn
-   !tx EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "h/i/j", ChrRvsOff, ChrFillLeft, ChrReturn
+   ;rows 6-9: the Multi IO set; states printed at cols 15 and 36 (MIDI type at 27) from rsstMultiIO
+   !tx EscC,EscArgSpaces+1, EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "h", ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, "      MIDI:", EscC,EscArgSpaces+4, EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "l", ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, "    USB Mouse:", ChrReturn
+   !tx EscC,EscArgSpaces+1, EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "i", ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, " SwiftLink:", EscC,EscArgSpaces+4, EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "m", ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, "TDrive KERNAL:", ChrReturn
+   !tx EscC,EscArgSpaces+1, EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "j", ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, "       REU:", EscC,EscArgSpaces+4, EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "n", ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, " TDrive Agent:", ChrReturn
+   !tx EscC,EscArgSpaces+1, EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "k", ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, "    GeoRAM:", EscC,EscArgSpaces+4, EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "o", ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, "MIDI:", ChrReturn
 
-   !tx EscC,EscSourcesColor,  "  Kernal replace file: ('K' to sel)", ChrReturn, ChrReturn, ChrReturn
-   !tx EscC,EscSourcesColor,  "  REU Pre-load/save file: ('R' to sel)", ChrReturn, ChrReturn, ChrReturn
+   !tx EscC,EscSourcesColor,  "  Kernal replace file: ('K' to sel)", ChrReturn, ChrReturn
+   !tx EscC,EscSourcesColor,  "  REU Pre-load/save file: ('R' to sel)", ChrReturn, ChrReturn
    ;                           1234567890123456789012345678901234567890
 
    !tx EscC,EscTimeColor,  " User Interface/other:", ChrReturn

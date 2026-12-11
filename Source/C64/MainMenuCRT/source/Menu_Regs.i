@@ -74,7 +74,8 @@
    wRegIRQNMITest = 50 ; logs receipt of IRQ/DMA, and used for IO2 test via IO2Scratch
    wRegGameExROMCtl = 51 ; Allows Exp Port test app to control Game and ExROM signals
    rwRegPwrUpDefaults3 = 52 ; EEPROM stored: power up default reg#3, see RegPowerUpDefaultMasks3
-   wRegIOServices = 53 ; write a RegIOServiceBits bit: switch that service on/off in rwRegNextIOHndlr if IOServices.h allows it
+   wRegMultiIOToggle = 53 ; write one RegMultiIOBits bit: switch that service in the Multi IO set (eepAdMultiIOMask), if IOServices.h allows it; also selects Multi IO
+   wRegMultiIOMIDINext = 54 ; any write: the Multi IO set's MIDI interface to the next type that fits the set (eepAdMultiIOCfg, RegMultiIOCfgMasks)
 
 ; These are used for the MIDI2SID app, keep in synch or make separate handler
    StartSIDRegs = 64 ; start of SID Regs, matching SID Reg order ($D400)
@@ -177,13 +178,26 @@
    rsstBannerSettings = 11 ; row 0 of Settings: version + " Settings", centered; the word is left off if it won't fit
    rsstBannerHelp = 12 ; row 0 of Help: version + " Help", the same way
    rsstBannerTest = 13 ; row 0 of the port tests: version + " Test", the same way
-   rsstIOServices = 14 ; which services the Special IO selection holds, and which can be added (IOServices.h)
+   rsstMultiIO = 14 ; the Multi IO set: eight 0-ended fields, each service On/Off/-- in bit order, then the MIDI type (IOServices.h)
 
 
-;enum RegIOServiceBits  // wRegIOServices: services that can share the Special IO slot (IOServices.h)
-   riosTDrive = 0b00000001 ; TDrive: the virtual drive (the KERNAL one on the TR+, the agent on the TR)
-   riosSwiftLink = 0b00000010 ; SwiftLink / Turbo232 modem
-   riosREU = 0b00000100 ; REU (TR+ only)
+;enum RegMultiIOBits  // eepAdMultiIOMask: the services the "Multi IO" Special IO runs together (IOServices.h, IOH_MultiIO.c)
+   mioMIDI = 0b00000001 ; MIDI interface, of the type in eepAdMultiIOCfg
+   mioSwiftLink = 0b00000010 ; SwiftLink / Turbo232 modem
+   mioREU = 0b00000100 ; REU (TR+ only)
+   mioGeoRAM = 0b00001000 ; GeoRAM (TR+ only)
+   mioUSBMouse = 0b00010000 ; USB mouse, with the TR block device on the same page
+   mioTDriveKernal = 0b00100000 ; TDrive with its replacement KERNAL (TR+ only)
+   mioTDriveAgent = 0b01000000 ; TDrive through the agent in IO1 (not with TDrive KERNAL)
+   mioReserved = 0b10000000
+
+
+;enum RegMultiIOCfgMasks  // eepAdMultiIOCfg: settings of services in the Multi IO set
+   miocMIDITypeMask = 0b00000011 ; MIDI interface type, the registers and IRQ of one of the MIDI Special IOs:
+   miocMIDIDatel = 0 ;    Datel/Siel $DE04-$DE07
+   miocMIDISequential = 1 ;    Sequential $DE00-$DE03
+   miocMIDIPassport = 2 ;    Passport/Sentech $DE08-$DE09
+   miocMIDINamesoftIRQ = 3 ;    Namesoft $DE00-$DE03, IRQ
 
 
 ;enum RegVidTODClksMasks
@@ -299,8 +313,9 @@
    rsDeleteFileCheck = 0x23 ;the highlighted SD/USB file: show it, and in rwRegScratch whether it can go
    rsDeleteFile = 0x24 ;remove it and reload the listing; rwRegScratch reports success
    rsOpenInHost = 0x25 ;open the selected file in the installed extension host (today an SD .sid in SIDHost), or say why not
+   rsMultiIOChange = 0x26 ;switch a service of the Multi IO set or its MIDI type (wRegMultiIOToggle, wRegMultiIOMIDINext), save it, select Multi IO
 
-   rsNumStatusTypes = 0x26
+   rsNumStatusTypes = 0x27
 
    rsReady = 0x5a ;FW->64 (Rd) update finished (done, abort, or otherwise)
    rsC64Message = 0xa5 ;FW->64 (Rd) message for the C64, set to continue when finished
