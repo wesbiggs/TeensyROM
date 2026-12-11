@@ -37,17 +37,12 @@ stcIOHandlers IOHndlr_TDriveAgent =
   NULL,                     //called at the end of EVERY c64 cycle
 };
 
-#ifndef Fab04_TDrive
-// The plain TR's only TDrive handler is this one: a program the menu pairs with it (TDrive Config, IOH_TDriveMenu) needs no remap,
-// and SwiftLink programs keep plain SwiftLink. (The TR+'s version, with the KERNAL's combined handlers, is in IOH_TDriveSwift.c.)
-FLASHMEM uint8_t TDriveSwift_Remap(uint8_t ioh) { return ioh; }
-#endif
 
-// Called first in KERNALPreStart() (StatusFunctions.c), while the C64 waits: true when the next handler is this one, after the
+// Called first in KERNALPreStart() (StatusFunctions.c), while the C64 waits: true when the next handler runs the agent, after the
 // drive's PreStart (SD / USB probing, auto-mount, the remembered mounts). The KERNAL build's PreStart is then skipped.
 FLASHMEM bool TDrive_AgentPreStart(uint8_t NextIOHndlr)
 {
-   if (TDriveSwift_Remap(NextIOHndlr) != IOH_TDriveAgent) return false;
+   if (!TD_IsAgentHandler(TDriveSwift_Remap(NextIOHndlr))) return false;   // the agent alone, or in the Multi IO set
    TDrive_PreStart(true);
    return true;
 }

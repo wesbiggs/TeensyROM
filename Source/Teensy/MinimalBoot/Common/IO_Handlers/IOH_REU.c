@@ -52,6 +52,7 @@
 #endif
 
 void IO2Hndlr_REU(uint8_t Address, bool R_Wn);  
+static bool REUUnusedReadFF = false;   // Multi IO with the mouse page in IO1: answer like "REU+USB Mouse/Disk" (IOH_MultiIO.c)
 void PollingHndlr_REU();                           
 void InitHndlr_REU();                           
 
@@ -494,6 +495,7 @@ FLASHMEM void SpecialBtn_REU(bool Up_nDn)
 FLASHMEM void InitHndlr_REU()
 {
    FreeREU(); // free reu memory
+   REUUnusedReadFF = false;   // Multi IO sets it after this when its mouse page is in IO1
    PendingfBusSnoop = NULL; //not fBusSnoop directly -- may race a pending PRG-load handshake, see HandshakeSnoop
    //set reg defaults:
    uint8_t REURegsInit[REUReg_NumRegs]={0x10, 0x10, 0x00, 0x00, 0x00, 0x00, 0xf8, 0xff, 0xff, 0x1f, 0x3f};
@@ -591,7 +593,7 @@ void IO2Hndlr_REU(uint8_t Address, bool R_Wn)
    if (R_Wn) //High (IO2 Read)
    {
       if (Address < REUReg_NumRegs) DataPortWriteWaitLog(REURegs[Address]);  
-      else if (CurrentIOHandler == IOH_REU_TRPage) DataPortWriteWaitLog(0xff); // a 1764's unused registers; the TR's GEOS drivers look for the block device at $DF10 first
+      else if (REUUnusedReadFF || CurrentIOHandler == IOH_REU_TRPage) DataPortWriteWaitLog(0xff); // a 1764's unused registers; the TR's GEOS drivers look for the block device at $DF10 first
       
       if (Address == REUReg_Status) 
       {

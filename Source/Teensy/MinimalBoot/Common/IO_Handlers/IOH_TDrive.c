@@ -25,7 +25,7 @@
 #include "../tdrive/tdrive_io.c"
 
 void TDrive_PreStart(bool agent = false);   // called from KERNALPreStart(), see StatusFunctions.c; agent: for IOH_TDriveAgent
-uint8_t TDriveSwift_Remap(uint8_t ioh);   // IOH_TDriveSwift.c (IOH_TDriveAgent.c on the plain TR); used by KERNALPreStart() and IOHandlerSelectInit()
+uint8_t TDriveSwift_Remap(uint8_t ioh);   // IOH_MultiIO.c; used by KERNALPreStart() and IOHandlerSelectInit()
 void IO2Hndlr_TDrive(uint8_t Address, bool R_Wn);
 void TDrive_NoteLaunch();   // KERNALPreStart(), before anything there can free the menu's listing (below)
 
@@ -51,15 +51,18 @@ stcIOHandlers IOHndlr_TDrive =
 #endif
 
 // The TDrive Special IOs: the remote control and the listings while a program runs treat them all alike. TD_IsKernalHandler: the
-// ones that serve a KERNAL (PreStart loads it).
+// ones that serve a KERNAL (PreStart loads it). Multi IO counts when its running set (MultiIOMask, IOServices.h) holds that TDrive.
+#define TD_MultiIOHas(h, Bit) ((h) == IOH_MultiIO && (MultiIOMask & (Bit)))
 #if defined(Fab04_TDrive) && defined(Fab04_REU)
-   #define TD_IsKernalHandler(h) ((h) == IOH_TDrive || (h) == IOH_TDriveSwift || (h) == IOH_TDriveSwiftREU || (h) == IOH_TDriveREU)
+   #define TD_IsKernalHandler(h) ((h) == IOH_TDrive || (h) == IOH_TDriveSwift || (h) == IOH_TDriveSwiftREU || (h) == IOH_TDriveREU || \
+                                  TD_MultiIOHas(h, mioTDriveKernal))
 #elif defined(Fab04_TDrive)
-   #define TD_IsKernalHandler(h) ((h) == IOH_TDrive || (h) == IOH_TDriveSwift)
+   #define TD_IsKernalHandler(h) ((h) == IOH_TDrive || (h) == IOH_TDriveSwift || TD_MultiIOHas(h, mioTDriveKernal))
 #else
    #define TD_IsKernalHandler(h) false
 #endif
-#define TD_IsHandler(h) (TD_IsKernalHandler(h) || (h) == IOH_TDriveAgent)
+#define TD_IsAgentHandler(h) ((h) == IOH_TDriveAgent || TD_MultiIOHas(h, mioTDriveAgent))
+#define TD_IsHandler(h) (TD_IsKernalHandler(h) || TD_IsAgentHandler(h))
 
 #define TD_MboxBase    0x10  // mailbox at $DE10-$DE1A: $DE00-$DE07 stays free for the SwiftLink ACIA (see IOH_TDriveSwift.c)
 #define TD_CwdLen      96
