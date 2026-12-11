@@ -17,10 +17,10 @@
 #define IOS_NumServices 7      // RegMultiIOBits bits 0-6; bit 7 is reserved
 #define IOS_Free        0xFF   // IOS_Map(): no service answers this register
 
-// The services this board can run: the REU, GeoRAM and TDrive KERNAL need the TR+.
-static const uint8_t IOS_BoardBits = mioMIDI | mioSwiftLink | mioUSBMouse
+// The services this board can run: the REU and TDrive KERNAL need the TR+ (GeoRAM has no DMA, so it runs on every TR).
+static const uint8_t IOS_BoardBits = mioMIDI | mioSwiftLink | mioGeoRAM | mioUSBMouse
 #ifdef Fab04_REU
-   | mioREU | mioGeoRAM
+   | mioREU
 #endif
 #ifdef Fab04_TDrive
    | mioTDriveKernal
@@ -245,8 +245,8 @@ static inline uint8_t IOS_MaskOf(uint8_t ioh, uint8_t *Cfg)
 #ifdef Fab04_REU
       case IOH_REU:              return mioREU;
       case IOH_REU_TRPage:       return mioREU | mioUSBMouse;
-      case IOH_GeoRAM:           return mioGeoRAM | mioUSBMouse;
 #endif
+      case IOH_GeoRAM:           return mioGeoRAM | mioUSBMouse;
       case IOH_USBMouse:         return mioUSBMouse;
 #ifdef Fab04_TDrive
       case IOH_TDrive:           return mioTDriveKernal;

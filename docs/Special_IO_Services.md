@@ -11,7 +11,7 @@ Prototype. The Special IO setting picks one IO handler. This branch adds one mor
 | 0 | MIDI, of the type in the config byte | TR, TR+ | h |
 | 1 | SwiftLink / Turbo232 | TR, TR+ | i |
 | 2 | REU | TR+ | j |
-| 3 | GeoRAM | TR+ | k |
+| 3 | GeoRAM | TR, TR+ | k |
 | 4 | USB Mouse (with the TR block device on the same page) | TR, TR+ | l |
 | 5 | TDrive KERNAL | TR+ | m |
 | 6 | TDrive Agent (never with TDrive KERNAL) | TR, TR+ | n |
@@ -77,5 +77,4 @@ When the default holds TDrive (a Multi IO set with either TDrive, or a TDrive ha
 ## Not covered yet
 
 - Tested on the host only (`Source/Teensy/tests/io-services.test.js`) and built for both boards in CI. Nothing here has run on a TeensyROM; the extra table read in the IO handlers needs checking against the bus timing.
-- GeoRAM's own handler runs on the plain TR, but the GeoRAM bit is TR+ only here, as asked.
 - The cartridge services stay separate list entries.
