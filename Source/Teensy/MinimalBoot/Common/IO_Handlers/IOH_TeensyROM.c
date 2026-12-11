@@ -720,13 +720,27 @@ void IO1Hndlr_TeensyROM(uint8_t Address, bool R_Wn)
             IO1[rRegNumItemsOnPage] = (NumItemsFull > Data*MaxItemsPerPage ? MaxItemsPerPage : NumItemsFull-(Data-1)*MaxItemsPerPage);
             break;
          case rwRegNextIOHndlr:
+#ifdef MinimumBuild
             if (Data & 0x80) Data = LastSelectableIOH; //wrap around to last item if negative
             else if (Data > LastSelectableIOH) Data = 0; //wrap around to first item if above max
+#else
+            //a/A step one entry, skipping the sets of services (switched below), and wrap; other values are set as they are
+            Data = IOS_Step(IO1[rwRegNextIOHndlr], Data, LastSelectableIOH);
+#endif
             IO1[rwRegNextIOHndlr]= Data;
             eepAddrToWrite = eepAdNextIOHndlr;
             eepDataToWrite = Data;
             IO1[rwRegStatus] = rsWriteEEPROM; //work this in the main code
             break;
+#ifndef MinimumBuild
+         case wRegIOServices: //switch one service of the Special IO set; unchanged when the IO map or the handlers don't allow it
+            Data = IOS_Toggle(IO1[rwRegNextIOHndlr], Data);
+            IO1[rwRegNextIOHndlr]= Data;
+            eepAddrToWrite = eepAdNextIOHndlr;
+            eepDataToWrite = Data;
+            IO1[rwRegStatus] = rsWriteEEPROM; //work this in the main code, also when unchanged: the C64 waits for it
+            break;
+#endif
          case rWRegCurrMenuWAIT:
             IO1[rWRegCurrMenuWAIT]=Data;
             IO1[rwRegStatus] = rsChangeMenu; //work this in the main code
@@ -837,6 +851,11 @@ void IO1Hndlr_TeensyROM(uint8_t Address, bool R_Wn)
                      IOHandler[NextIOH]->Name : (char*)"?IOH";
                }
                   break;
+#ifndef MinimumBuild
+               case rsstIOServices:
+                  ptrSerialString = IOS_Describe(SerialStringBuf, IO1[rwRegNextIOHndlr]);
+                  break;
+#endif
                case rsstSerialStringBuf:
                   //assumes SerialStringBuf built first...(FWUpd msg or BuildInfo)
                   ptrSerialString = SerialStringBuf;

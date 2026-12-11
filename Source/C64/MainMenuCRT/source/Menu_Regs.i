@@ -74,6 +74,7 @@
    wRegIRQNMITest = 50 ; logs receipt of IRQ/DMA, and used for IO2 test via IO2Scratch
    wRegGameExROMCtl = 51 ; Allows Exp Port test app to control Game and ExROM signals
    rwRegPwrUpDefaults3 = 52 ; EEPROM stored: power up default reg#3, see RegPowerUpDefaultMasks3
+   wRegIOServices = 53 ; write a RegIOServiceBits bit: switch that service on/off in rwRegNextIOHndlr if IOServices.h allows it
 
 ; These are used for the MIDI2SID app, keep in synch or make separate handler
    StartSIDRegs = 64 ; start of SID Regs, matching SID Reg order ($D400)
@@ -176,6 +177,13 @@
    rsstBannerSettings = 11 ; row 0 of Settings: version + " Settings", centered; the word is left off if it won't fit
    rsstBannerHelp = 12 ; row 0 of Help: version + " Help", the same way
    rsstBannerTest = 13 ; row 0 of the port tests: version + " Test", the same way
+   rsstIOServices = 14 ; which services the Special IO selection holds, and which can be added (IOServices.h)
+
+
+;enum RegIOServiceBits  // wRegIOServices: services that can share the Special IO slot (IOServices.h)
+   riosTDrive = 0b00000001 ; TDrive: the virtual drive (the KERNAL one on the TR+, the agent on the TR)
+   riosSwiftLink = 0b00000010 ; SwiftLink / Turbo232 modem
+   riosREU = 0b00000100 ; REU (TR+ only)
 
 
 ;enum RegVidTODClksMasks
