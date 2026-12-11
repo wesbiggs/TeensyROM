@@ -137,12 +137,8 @@ struct stcIOHandlers
    #endif
       #include "IO_Handlers/IOH_TR_BASIC.c" 
       #include "IO_Handlers/IOH_Swiftlink.c"
-   #ifdef Fab04_TDrive
-      #include "IO_Handlers/IOH_TDriveSwift.c"   //needs IOH_TDrive.c and IOH_Swiftlink.c above
-   #ifdef Fab04_REU
-      #include "IO_Handlers/IOH_TDriveREU.c"        //needs IOH_TDrive.c and IOH_REU.c above
-      #include "IO_Handlers/IOH_TDriveSwiftREU.c"   //needs IOH_TDriveSwift.c and IOH_TDriveREU.c above
-   #endif
+   #if defined(Fab04_TDrive) && defined(Fab04_REU)
+      #include "IO_Handlers/IOH_TDriveREU.c"        //TDrive KERNAL and the REU sharing the bus snoop; needs IOH_TDrive.c and IOH_REU.c above
    #endif
       #include "IO_Handlers/IOH_MultiIO.c"   //needs every service's handler above
       #include "IO_Handlers/IOH_ASID.c"
@@ -186,11 +182,6 @@ stcIOHandlers* IOHandler[] =  //Synch order/qty with enum enumIOHandlers
       &IOHndlr_USBMouse,           //IOH_USBMouse,
    #ifdef Fab04_TDrive
       &IOHndlr_TDrive,             //IOH_TDrive,
-      &IOHndlr_TDriveSwift,        //IOH_TDriveSwift,
-   #ifdef Fab04_REU
-      &IOHndlr_TDriveSwiftREU,     //IOH_TDriveSwiftREU,
-      &IOHndlr_TDriveREU,          //IOH_TDriveREU,
-   #endif
    #endif  
    #ifdef TDrive_Agent
       &IOHndlr_TDriveAgent,        //IOH_TDriveAgent,

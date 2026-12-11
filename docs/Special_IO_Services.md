@@ -34,7 +34,7 @@ Both bytes sit in EEPROM space that older builds left at 0, so no EEPROM version
 - **h-n** switch one service. Switching one on only works when the set still fits; `--` marks a service that can't be added to the set as it stands. Switching on one TDrive switches the other off.
 - **o** steps the MIDI type to the next one that fits the set.
 - Any switch saves the set and selects Multi IO.
-- **a/A** steps through the list as before, without the TDrive handlers (TDrive, TDrive+SwiftLink, TDrive+REU, TDrive+Swift+REU, TDrive Agent). They stay in the firmware, so settings saved by an older build still run, and the C128 launch still uses the agent.
+- **a/A** steps through the list as before, without the two TDrive entries (TDrive, TDrive Agent). They stay in the firmware to run TDrive alone (TDrive Config, the C128 launch). The combined handlers (TDrive+SwiftLink, TDrive+REU, TDrive+Swift+REU) are gone: Multi IO runs those sets. Only the code that lets TDrive KERNAL and the REU share the bus snoop stays, in IOH_TDriveREU.c.
 
 The firmware sends the states and the MIDI type as eight fields (`rsstMultiIO`); the page holds the keys and labels.
 
@@ -78,3 +78,4 @@ When the default holds TDrive (a Multi IO set with either TDrive, or a TDrive ha
 
 - Tested on the host only (`Source/Teensy/tests/io-services.test.js`) and built for both boards in CI. Nothing here has run on a TeensyROM; the extra table read in the IO handlers needs checking against the bus timing.
 - The cartridge services stay separate list entries.
+- Removing the three combined handlers renumbers the Special IO entries after IOH_TDrive, so a selection saved by an earlier TDrive build past that point may come back as a different entry; pick it again in Settings.

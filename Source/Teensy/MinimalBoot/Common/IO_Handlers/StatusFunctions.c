@@ -636,7 +636,7 @@ FLASHMEM void KERNALPreStart()
       KernalImageSource = TD_IsKernalHandler(NextIOHndlr) ? &TD_KernalImage : NULL; //TDrive: its own image (IOH_TDrive.c), not the <Shift-K> file
       if (TD_IsKernalHandler(NextIOHndlr)) TDrive_NoteLaunch(); //the menu source and image path for the auto-mount, before FreeDriveDirMenu() resets them
 #ifdef Fab04_REU
-      if (NextIOHndlr == IOH_TDriveREU || NextIOHndlr == IOH_TDriveSwiftREU || TD_MultiIOHas(NextIOHndlr, mioREU)) FreeDriveDirMenu(); //the REU's AllocRAMBanks frees it anyway; first, so the drive's open Files fill its hole instead of pinning it under the heap top (docs/DESIGN.md 50)
+      if (TD_MultiIOHas(NextIOHndlr, mioREU)) FreeDriveDirMenu(); //the REU's AllocRAMBanks frees it anyway; first, so the drive's open Files fill its hole instead of pinning it under the heap top (docs/DESIGN.md 50)
 #endif
 #endif
       InitHndlr_KERNALReplace_PreStart(); //separate function so it doesn't get called twice

@@ -138,24 +138,24 @@ test('the settings page prints each field where it fits on the line', { skip }, 
 test('the a/A list leaves out the TDrive handlers and ends with Multi IO', { skip }, () => {
   for (const board of ['tr', 'tr-plus']) {
     const list = run(board, ['list']);
-    for (const h of ['IOH_TDrive', 'IOH_TDriveSwift', 'IOH_TDriveREU', 'IOH_TDriveSwiftREU', 'IOH_TDriveAgent']) {
+    for (const h of ['IOH_TDrive', 'IOH_TDriveAgent']) {
       assert.ok(!list.includes(h), `${h} in the ${board} list`);
     }
     assert.equal(list[0], 'IOH_None');
     assert.equal(list.at(-1), 'IOH_MultiIO');
   }
   assert.deepEqual(run('tr-plus', [
-    'step IOH_USBMouse IOH_TDrive', 'step IOH_MultiIO IOH_TeensyROM', 'step IOH_None IOH_None', 'step IOH_TDriveSwift IOH_TDriveSwiftREU',
+    'step IOH_USBMouse IOH_TDrive', 'step IOH_MultiIO IOH_TeensyROM', 'step IOH_None IOH_None', 'step IOH_TDrive IOH_TDriveAgent',
   ]), ['IOH_MultiIO', 'IOH_None', 'IOH_None', 'IOH_MultiIO']);
 });
 
-test('TR+: older TDrive settings and single services read as sets that fit', { skip }, () => {
+test('TR+: the TDrive handlers and single services read as sets that fit', { skip }, () => {
   const sets = run('tr-plus', [
-    'maskof IOH_TDrive', 'maskof IOH_TDriveSwift', 'maskof IOH_TDriveSwiftREU', 'maskof IOH_TDriveREU', 'maskof IOH_TDriveAgent',
+    'maskof IOH_TDrive', 'maskof IOH_TDriveAgent',
     'maskof IOH_REU_TRPage', 'maskof IOH_GeoRAM', 'maskof IOH_MIDI_Passport', 'maskof IOH_EasyFlash',
   ]);
   assert.deepEqual(sets, [
-    `${KERNAL} 0`, `${KERNAL | SWIFT} 0`, `${KERNAL | SWIFT | REU} 0`, `${KERNAL | REU} 0`, `${AGENT} 0`,
+    `${KERNAL} 0`, `${AGENT} 0`,
     `${REU | MOUSE} 0`, `${GEORAM | MOUSE} 0`, `${MIDI} ${PASSPORT}`, '0 0',
   ]);
   for (const line of sets) {
