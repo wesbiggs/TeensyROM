@@ -42,14 +42,14 @@ const TYPES = [DATEL, SEQUENTIAL, PASSPORT, NAMESOFT];
 
 const fits = (board, mask, type = DATEL) => run(board, [`fits ${mask} ${type}`])[0] === 'fits';
 
-test('the REU, GeoRAM and TDrive KERNAL are TR+ only; bit 7 is reserved', { skip }, () => {
+test('the REU and TDrive KERNAL are TR+ only; bit 7 is reserved', { skip }, () => {
   assert.deepEqual(run('tr-plus', ['board']), [String(MIDI | SWIFT | REU | GEORAM | MOUSE | KERNAL | AGENT)]);
-  assert.deepEqual(run('tr', ['board']), [String(MIDI | SWIFT | MOUSE | AGENT)]);
+  assert.deepEqual(run('tr', ['board']), [String(MIDI | SWIFT | GEORAM | MOUSE | AGENT)]);
   for (const board of ['tr', 'tr-plus']) {
     assert.ok(!fits(board, RESERVED));
     assert.deepEqual(run(board, [`toggle 0 0 ${RESERVED}`]), ['0']);
   }
-  for (const bit of [REU, GEORAM, KERNAL]) {
+  for (const bit of [REU, KERNAL]) {
     assert.ok(!fits('tr', bit), `bit ${bit} on the TR`);
     assert.deepEqual(run('tr', [`toggle 0 0 ${bit}`]), ['0']);
   }
@@ -57,7 +57,9 @@ test('the REU, GeoRAM and TDrive KERNAL are TR+ only; bit 7 is reserved', { skip
 
 test('every service runs on its own, MIDI as each type', { skip }, () => {
   for (const bit of [SWIFT, REU, GEORAM, MOUSE, KERNAL, AGENT]) assert.ok(fits('tr-plus', bit), `bit ${bit}`);
-  for (const bit of [SWIFT, MOUSE, AGENT]) assert.ok(fits('tr', bit), `bit ${bit}`);
+  for (const bit of [SWIFT, GEORAM, MOUSE, AGENT]) assert.ok(fits('tr', bit), `bit ${bit}`);
+  assert.ok(fits('tr', GEORAM | MOUSE), 'GeoRAM and the mouse on the TR');
+  assert.ok(!fits('tr', GEORAM | AGENT), 'GeoRAM fills IO1 on the TR too');
   for (const type of TYPES) {
     assert.ok(fits('tr-plus', MIDI, type));
     assert.ok(fits('tr', MIDI, type));
