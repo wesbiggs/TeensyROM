@@ -50,6 +50,13 @@ ShowTRSettings:
    lda #rsstNextIOHndlrName
    jsr PrintSerialString
 
+   ldx #6  ;row Special IO services: on/off, or -- where the set can't be had
+   ldy #8  ;col
+   clc
+   jsr SetCursor
+   lda #rsstIOServices
+   jsr PrintSerialString
+
    ldx #14 ;row Host Serial Control
    ldy #SetValColumn ;col
    clc
@@ -136,6 +143,24 @@ WaitTRSettingsKey:
    ldx rwRegNextIOHndlr+IO1Port
    dex
    stx rwRegNextIOHndlr+IO1Port ;TR code will roll-over underflow
+   jsr WaitForTRWaitMsg
+   jmp ShowTRSettings  
+
++  cmp #'h'  ;Switch TDrive in the Special IO set
+   bne +
+   ldx #riosTDrive
+   bne ToggleIOService ;always
+   
++  cmp #'i'  ;Switch SwiftLink in the Special IO set
+   bne +
+   ldx #riosSwiftLink
+   bne ToggleIOService ;always
+   
++  cmp #'j'  ;Switch the REU in the Special IO set
+   bne +
+   ldx #riosREU
+ToggleIOService
+   stx wRegIOServices+IO1Port ;TR code refuses a set that collides or that no handler holds
    jsr WaitForTRWaitMsg
    jmp ShowTRSettings  
 
@@ -252,7 +277,8 @@ MsgTRSettings:
    !tx EscC,EscSourcesColor, ChrRvsOn, " Config: TeensyROM General ", ChrReturn, ChrReturn
    
    !tx EscC,EscTimeColor,  " Emulation Selections:", ChrReturn
-   !tx EscC,EscArgSpaces+2, EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "a/A", ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, "Special IO:", ChrReturn, ChrReturn
+   !tx EscC,EscArgSpaces+2, EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "a/A", ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, "Special IO:", ChrReturn
+   !tx EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "h/i/j", ChrRvsOff, ChrFillLeft, ChrReturn
 
    !tx EscC,EscSourcesColor,  "  Kernal replace file: ('K' to sel)", ChrReturn, ChrReturn, ChrReturn
    !tx EscC,EscSourcesColor,  "  REU Pre-load/save file: ('R' to sel)", ChrReturn, ChrReturn, ChrReturn
