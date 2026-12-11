@@ -1,170 +1,215 @@
 // SPDX-License-Identifier: MIT
-// Special IO services that can share the one Special IO slot: TDrive, SwiftLink and the REU (RegIOServiceBits in Menu_Regs.h).
+// The "Multi IO" Special IO: one entry in the Special IO list (IOH_MultiIO) that runs a set of services together. The set is a
+// byte in EEPROM (eepAdMultiIOMask, RegMultiIOBits in Menu_Regs.h), its settings another (eepAdMultiIOCfg: the MIDI type).
 //
-// The firmware runs one IO handler at a time (IOHandler[CurrentIOHandler]), so a set of services is a handler of its own that
-// splits the IO pages between its members (IOH_TDriveSwift.c, IOH_TDriveREU.c, IOH_TDriveSwiftREU.c, IOH_Swiftlink_REU.c). This
-// file holds the IO map those splits follow and the one table that says which handler holds which set, so the settings page can
-// show the services as on/off switches (wRegIOServices, rsstIOServices) and refuse a set that the map says collides or that no
-// handler holds yet. The Special IO list (a/A) shows only the single services; a set is reached with the switches.
+// This file is the IO map that decides which sets can run: which IO1 / IO2 registers each service answers, and what else only
+// one service can hold (the bus snoop, the cycle hook, the interrupt lines, the RAM banks). IOS_Map() also builds the table the
+// handler dispatches from (IOH_MultiIO.c), so the settings page and the handler can't disagree about what fits.
 //
 // No Teensy dependencies: tests/io_services_harness.cpp builds it on the host after the same Menu_Regs.h.
-// Needs Menu_Regs.h (enumIOHandlers, RegIOServiceBits) and the board flags (Common_Defs.h) first. Full build only.
+// Needs Menu_Regs.h (enumIOHandlers, RegMultiIOBits, RegMultiIOCfgMasks) and the board flags (Common_Defs.h) first. Full build only.
 
 #ifndef IOSERVICES_H
 #define IOSERVICES_H
 
 #include <stdint.h>
 
-#define IOS_AllServices (riosTDrive | riosSwiftLink | riosREU)
-#define IOS_NoHandler   0xFF   // IOSHandler[]: no handler holds this set (yet). IOS_MaskOf(): not a service handler
+#define IOS_NumServices 7      // RegMultiIOBits bits 0-6; bit 7 is reserved
+#define IOS_Free        0xFF   // IOS_Map(): no service answers this register
 
-// ---- The IO map ------------------------------------------------------------------------------------------------------------
-// One line per register range a service answers, as an offset into its page (IO1 $DE00, IO2 $DF00). A mirror range only
-// repeats registers that are answered elsewhere (the REU's 11 registers ghost every 32 bytes over IO2, as on a 1764/1750), so
-// another service can take it over; two ranges that are not mirrors may not overlap.
-enum enumIOSPage { IOS_IO1 = 1, IOS_IO2 = 2 };
-
-struct stcIOSClaim
-{
-   uint8_t Service;  // RegIOServiceBits
-   uint8_t Page;     // enumIOSPage
-   uint8_t Lo, Hi;   // offsets in the page, inclusive
-   bool    Mirror;   // only repeats registers answered elsewhere
-};
-
-static const stcIOSClaim IOSClaims[] =
-{
-#ifdef Fab04_TDrive  // the KERNAL TDrive (IOH_TDrive.c)
-   { riosTDrive,    IOS_IO1, 0x10, 0x1A, false },  // mailbox registers (TD_MboxBase, tdrive_io.h)
-   { riosTDrive,    IOS_IO2, 0x80, 0xFF, false },  // 128-byte window (VIO_WIN_OFS)
-#else                // the TR's TDrive is the agent (IOH_TDriveAgent.c)
-   { riosTDrive,    IOS_IO1, 0x08, 0xFF, false },  // the 6502 agent's code
-   { riosTDrive,    IOS_IO2, 0x00, 0x0A, false },  // mailbox registers
-   { riosTDrive,    IOS_IO2, 0x80, 0xFF, false },  // 128-byte window
+// The services this board can run: the REU, GeoRAM and TDrive KERNAL need the TR+.
+static const uint8_t IOS_BoardBits = mioMIDI | mioSwiftLink | mioUSBMouse
+#ifdef Fab04_REU
+   | mioREU | mioGeoRAM
 #endif
-   { riosSwiftLink, IOS_IO1, 0x00, 0x03, false },  // ACIA data, status, command, control (IOH_Swiftlink.c)
-   { riosSwiftLink, IOS_IO1, 0x07, 0x07, false },  // Turbo232 enhanced speed
-   { riosREU,       IOS_IO2, 0x00, 0x0A, false },  // REU registers (IOH_REU.c)
-   { riosREU,       IOS_IO2, 0x0B, 0xFF, true  },  // their ghosts
-};
+#ifdef Fab04_TDrive
+   | mioTDriveKernal
+#endif
+#ifdef TDrive_Agent
+   | mioTDriveAgent
+#endif
+   ;
 
-// What else a service holds that only one can have. The bus snoop (fBusSnoop) is one pointer: the KERNAL TDrive owns it on
-// every cycle (KernalCheck); the REU only borrows it while a command waits for a store to $FF00, and IOH_TDriveREU.c chains
-// the two (TDREU_Snoop), so an owner and a borrower can share it but two of either can't. The cycle callback is one slot.
+#define IOS_TDriveBits (mioTDriveKernal | mioTDriveAgent)
+
+// The running set: what "Multi IO" runs, or will run when the menu starts a program (TDriveSwift_Remap, IOH_MultiIO.c). In the
+// menu it is the saved set (InitHndlr_TeensyROM, MultiIOChange).
+volatile uint8_t MultiIOMask = 0;
+volatile uint8_t MultiIOCfg  = 0;
+
+// ---- What only one service can hold ----------------------------------------------------------------------------------------
+// The bus snoop (fBusSnoop) is one pointer: TDrive KERNAL owns it on every cycle (KernalCheck); the REU only borrows it while a
+// command waits for a store to $FF00, and IOH_TDriveREU.c chains the two (TDREU_Snoop), so an owner and a borrower can share it
+// but two of either can't. The cycle callback is one slot. The IRQ line is shared on a real C64, but MIDI and the REU each clear
+// it without asking the other, so they are kept apart. The REU and GeoRAM each take the RAM banks (AllocRAMBanks) and the
+// special button (save to SD). The two TDrives run the same drive.
 enum enumIOSResource
 {
-   IOSR_SnoopOwner   = 0x01,  // fBusSnoop on every cycle
-   IOSR_SnoopBorrow  = 0x02,  // fBusSnoop while a trigger is armed, handed back after (chained, see above)
-   IOSR_CycleHook    = 0x04,  // CycleHndlr
+   IOSR_SnoopOwner   = 0x01,
+   IOSR_SnoopBorrow  = 0x02,
+   IOSR_CycleHook    = 0x04,
    IOSR_NMI          = 0x08,
    IOSR_IRQ          = 0x10,
+   IOSR_RAMBanks     = 0x20,
+   IOSR_Drive        = 0x40,
 };
 
 struct stcIOSService
 {
-   uint8_t     Bit;        // RegIOServiceBits
-   const char *Label;      // as rsstIOServices shows it
+   const char *Label;      // as rsstMultiIO shows it
    uint8_t     Resources;  // enumIOSResource
 };
 
-static const stcIOSService IOSServices[] =
+static const stcIOSService IOSServices[IOS_NumServices] =   // in RegMultiIOBits order
 {
-#ifdef Fab04_TDrive
-   { riosTDrive,    "TDrive", IOSR_SnoopOwner },
-#else
-   { riosTDrive,    "TDrive", 0 },             // the agent needs no bus snoop
-#endif
-   { riosSwiftLink, "Swift",  IOSR_CycleHook | IOSR_NMI },
-   { riosREU,       "REU",    IOSR_SnoopBorrow | IOSR_IRQ },
+   { "MIDI",          IOSR_IRQ },
+   { "SwiftLink",     IOSR_CycleHook | IOSR_NMI },
+   { "REU",           IOSR_SnoopBorrow | IOSR_IRQ | IOSR_RAMBanks },
+   { "GeoRAM",        IOSR_RAMBanks },
+   { "USB Mouse",     0 },
+   { "TDrive KERNAL", IOSR_SnoopOwner | IOSR_Drive },
+   { "TDrive Agent",  IOSR_Drive },
 };
-#define IOS_NumServices ((uint8_t)(sizeof(IOSServices) / sizeof(IOSServices[0])))
 
-// True when the services in Mask can't share the IO pages or the resources above, whatever handler would hold them.
-static inline bool IOS_Collides(uint8_t Mask)
+static const char *const IOSMIDITypes[4] = { "Datel/Siel", "Sequential", "Passport", "Namesoft IRQ" };   // miocMIDIDatel..
+
+// ---- The IO map ------------------------------------------------------------------------------------------------------------
+// Offsets into IO1 ($DE00) and IO2 ($DF00):
+//   MIDI       IO1 $04-$07 Datel, $00-$03 Sequential and Namesoft, $08-$09 Passport (IOH_MIDI.c)
+//   SwiftLink  IO1 $00-$03 ACIA, $07 Turbo232 enhanced speed (IOH_Swiftlink.c)
+//   REU        IO2 $00-$0A registers; $0B-$FF only repeat them (a 1764/1750 decodes 5 address lines), so others may take them
+//   GeoRAM     IO1 $00-$FF the 256-byte window, IO2 $80-$FF the page registers (IOH_GeoRAM.c)
+//   USB Mouse  the TR page (TRPageIO): mouse $00-$05, block device $08-$0E, its ID $10-$12, its window $40-$7F. In IO2, as with
+//              GeoRAM; in IO1 when the REU or the agent holds the low half of IO2, as with "REU+USB Mouse/Disk". The GEOS driver
+//              looks at $DF10 first, then $DE10 (tools/geos/trmouse128.asm).
+//   TDrive K.  IO1 $10-$1A mailbox (TD_MboxBase), IO2 $80-$FF window (VIO_WIN_OFS) (IOH_TDrive.c)
+//   Agent      IO1 $08-$FF the agent, IO2 $00-$0A mailbox, $80-$FF window (IOH_TDriveAgent.c)
+static inline bool IOS_MouseInIO1(uint8_t Mask) { return (Mask & (mioREU | mioTDriveAgent)) != 0; }
+
+static inline bool IOS_Take(uint8_t *Own, uint8_t Lo, uint8_t Hi, uint8_t s)
 {
-   const uint8_t NumClaims = sizeof(IOSClaims) / sizeof(IOSClaims[0]);
-   for (uint8_t a = 0; a < NumClaims; a++)
+   bool Ok = true;
+   for (uint16_t a = Lo; a <= Hi; a++)
    {
-      const stcIOSClaim &A = IOSClaims[a];
-      if (!(Mask & A.Service) || A.Mirror) continue;
-      for (uint8_t b = a + 1; b < NumClaims; b++)
+      if (Own[a] != IOS_Free && Own[a] != s) Ok = false;
+      else Own[a] = s;
+   }
+   return Ok;
+}
+
+// Fills Own1 / Own2 (256 bytes each) with the bit number of the service that answers each IO1 / IO2 register, IOS_Free where
+// none does. False when two services in Mask want the same register (the tables then keep the first claim).
+static inline bool IOS_Map(uint8_t Mask, uint8_t Cfg, uint8_t *Own1, uint8_t *Own2)
+{
+   for (uint16_t a = 0; a < 256; a++) Own1[a] = Own2[a] = IOS_Free;
+   bool Ok = true;
+   if (Mask & mioMIDI)
+   {
+      switch (Cfg & miocMIDITypeMask)
       {
-         const stcIOSClaim &B = IOSClaims[b];
-         if (!(Mask & B.Service) || B.Mirror || B.Service == A.Service || B.Page != A.Page) continue;
-         if (A.Lo <= B.Hi && B.Lo <= A.Hi) return true;
+         case miocMIDIDatel:    Ok &= IOS_Take(Own1, 0x04, 0x07, 0); break;
+         case miocMIDIPassport: Ok &= IOS_Take(Own1, 0x08, 0x09, 0); break;
+         default:               Ok &= IOS_Take(Own1, 0x00, 0x03, 0); break;   // Sequential, Namesoft IRQ
       }
    }
+   if (Mask & mioSwiftLink)
+   {
+      Ok &= IOS_Take(Own1, 0x00, 0x03, 1);
+      Ok &= IOS_Take(Own1, 0x07, 0x07, 1);
+   }
+   if (Mask & mioREU) Ok &= IOS_Take(Own2, 0x00, 0x0A, 2);
+   if (Mask & mioGeoRAM)
+   {
+      Ok &= IOS_Take(Own1, 0x00, 0xFF, 3);
+      Ok &= IOS_Take(Own2, 0x80, 0xFF, 3);
+   }
+   if (Mask & mioUSBMouse)
+   {
+      uint8_t *Own = IOS_MouseInIO1(Mask) ? Own1 : Own2;
+      Ok &= IOS_Take(Own, 0x00, 0x05, 4);
+      Ok &= IOS_Take(Own, 0x08, 0x0E, 4);
+      Ok &= IOS_Take(Own, 0x10, 0x12, 4);
+      Ok &= IOS_Take(Own, 0x40, 0x7F, 4);
+   }
+   if (Mask & mioTDriveKernal)
+   {
+      Ok &= IOS_Take(Own1, 0x10, 0x1A, 5);
+      Ok &= IOS_Take(Own2, 0x80, 0xFF, 5);
+   }
+   if (Mask & mioTDriveAgent)
+   {
+      Ok &= IOS_Take(Own1, 0x08, 0xFF, 6);
+      Ok &= IOS_Take(Own2, 0x00, 0x0A, 6);
+      Ok &= IOS_Take(Own2, 0x80, 0xFF, 6);
+   }
+   if (Mask & mioREU)   // the REU's repeats, where nothing else answers
+      for (uint16_t a = 0x0B; a < 256; a++) if (Own2[a] == IOS_Free) Own2[a] = 2;
+   return Ok;
+}
+
+// True when the services in Mask can run together: all on this board, no register answered twice, nothing above held twice.
+static inline bool IOS_Fits(uint8_t Mask, uint8_t Cfg)
+{
+   if (Mask & ~IOS_BoardBits) return false;
    uint8_t Held = 0;
    for (uint8_t s = 0; s < IOS_NumServices; s++)
    {
-      if (!(Mask & IOSServices[s].Bit)) continue;
-      const uint8_t Exclusive = IOSServices[s].Resources;  // every resource here is held by one service at most
-      if (Held & Exclusive) return true;
-      Held |= Exclusive;
+      if (!(Mask & (1u << s))) continue;
+      const uint8_t Res = IOSServices[s].Resources;
+      if (Held & Res) return false;   // a borrower and an owner differ, so the REU and TDrive KERNAL share the snoop
+      Held |= Res;
    }
-   return false;
+   uint8_t Own1[256], Own2[256];
+   return IOS_Map(Mask, Cfg, Own1, Own2);
 }
 
-// ---- Which handler holds which set ---------------------------------------------------------------------------------------
-// Indexed by a RegIOServiceBits mask. Existing handler numbers are kept (they are stored in EEPROM, eepAdNextIOHndlr), so a
-// TDrive+REU chosen in an older build reads back as the same set.
-static const uint8_t IOSHandler[IOS_AllServices + 1] =
+// wRegMultiIOToggle: the set with Bit switched. Switching a service off always works; switching one on works when the set
+// then fits, after switching off the other TDrive (only one runs). Otherwise the set stays as it was.
+static inline uint8_t IOS_Toggle(uint8_t Mask, uint8_t Cfg, uint8_t Bit)
 {
-#if defined(Fab04_TDrive) && defined(Fab04_REU)   // TR+
-   IOH_None,            // -
-   IOH_TDrive,          // TDrive
-   IOH_Swiftlink,       //        Swift
-   IOH_TDriveSwift,     // TDrive Swift
-   IOH_REU,             //              REU
-   IOH_TDriveREU,       // TDrive       REU
-   IOH_Swiftlink_REU,   //        Swift REU
-   IOH_TDriveSwiftREU,  // TDrive Swift REU
-#else                                              // TR: no REU; the agent and SwiftLink fit the map but share no handler yet
-   IOH_None,
-   IOH_TDriveAgent,
-   IOH_Swiftlink,
-   IOS_NoHandler,
-   IOS_NoHandler,
-   IOS_NoHandler,
-   IOS_NoHandler,
-   IOS_NoHandler,
-#endif
-};
-
-// The set of services a handler holds, or IOS_NoHandler when it is not one of the handlers above (MIDI, GeoRAM, the TR+'s
-// TDrive Agent, a cartridge...).
-static inline uint8_t IOS_MaskOf(uint8_t ioh)
-{
-   for (uint8_t m = 0; m <= IOS_AllServices; m++) if (IOSHandler[m] == ioh) return m;
-   return IOS_NoHandler;
+   Bit &= IOS_BoardBits;
+   if (Bit == 0 || (Bit & (Bit - 1))) return Mask;   // one service at a time
+   if (Mask & Bit) return Mask & ~Bit;
+   uint8_t New = Mask | Bit;
+   if (Bit & IOS_TDriveBits) New &= ~(IOS_TDriveBits & ~Bit);
+   return IOS_Fits(New, Cfg) ? New : Mask;
 }
 
-// A set the switches may select: a handler holds it and the map has no collision in it.
-static inline bool IOS_Available(uint8_t Mask)
+// wRegMultiIOMIDINext: the next MIDI type that fits the set (the same one when no other does).
+static inline uint8_t IOS_NextMIDIType(uint8_t Mask, uint8_t Cfg)
 {
-   return Mask <= IOS_AllServices && IOSHandler[Mask] != IOS_NoHandler && !IOS_Collides(Mask);
+   for (uint8_t n = 1; n < 4; n++)
+   {
+      const uint8_t New = (Cfg & ~miocMIDITypeMask) | ((Cfg + n) & miocMIDITypeMask);
+      if (!(Mask & mioMIDI) || IOS_Fits(Mask, New)) return New;
+   }
+   return Cfg;
 }
 
-// wRegIOServices: the Special IO with service Bit switched, or Current when that set isn't available. A Special IO that is
-// not a set of services (MIDI, GeoRAM...) counts as none: switching a service on replaces it.
-static inline uint8_t IOS_Toggle(uint8_t Current, uint8_t Bit)
-{
-   uint8_t Mask = IOS_MaskOf(Current);
-   if (Mask == IOS_NoHandler) Mask = 0;
-   Mask ^= Bit & IOS_AllServices;
-   return IOS_Available(Mask) ? IOSHandler[Mask] : Current;
-}
-
-// Sets of two or more services stay out of the a/A list, so it shows one TDrive entry in place of four.
+// ---- The Special IO list ---------------------------------------------------------------------------------------------------
+// The single services keep their own entries (SwiftLink, the MIDI types, the REU, GeoRAM, USB Mouse...); the TDrive handlers are
+// left out of the a/A list (TDrive is chosen in Multi IO) but still run when older settings hold one, and for a C128.
 static inline bool IOS_InList(uint8_t ioh)
 {
-   const uint8_t Mask = IOS_MaskOf(ioh);
-   return Mask == IOS_NoHandler || (Mask & (Mask - 1)) == 0;
+   switch (ioh)
+   {
+#ifdef Fab04_TDrive
+      case IOH_TDrive: case IOH_TDriveSwift:
+   #ifdef Fab04_REU
+      case IOH_TDriveSwiftREU: case IOH_TDriveREU:
+   #endif
+#endif
+#ifdef TDrive_Agent
+      case IOH_TDriveAgent:
+#endif
+         return false;
+      default: return true;
+   }
 }
 
 // rwRegNextIOHndlr written with Written while it held Old, LastSelectable being the end of the list. The settings page steps
-// with Old+1 / Old-1 (keys a/A); a step goes to the next entry in the list, from where a set's first service stands. Any
-// other value is taken as it is, with the wrap the list always had (the 'b' key's IOH_None).
+// with Old+1 / Old-1 (keys a/A); a step goes to the next entry in the list. Any other value is taken as it is, with the wrap the
+// list always had (the 'b' key's IOH_None).
 static inline uint8_t IOS_Step(uint8_t Old, uint8_t Written, uint8_t LastSelectable)
 {
    int8_t Dir;
@@ -173,13 +218,8 @@ static inline uint8_t IOS_Step(uint8_t Old, uint8_t Written, uint8_t LastSelecta
    else if (Written & 0x80) return LastSelectable;
    else return (Written > LastSelectable) ? 0 : Written;
 
-   uint8_t Pos;
+   uint8_t Pos = Old;
    if (Old > LastSelectable) Pos = (Dir > 0) ? LastSelectable : 0;   // from outside the list: to its first or last entry
-   else
-   {
-      const uint8_t Mask = IOS_MaskOf(Old);
-      Pos = (Mask != IOS_NoHandler && (Mask & (Mask - 1))) ? IOSHandler[Mask & (uint8_t)-Mask] : Old;
-   }
    for (uint16_t n = 0; n <= LastSelectable; n++)
    {
       if (Dir > 0) Pos = (Pos >= LastSelectable) ? 0 : Pos + 1;
@@ -189,31 +229,75 @@ static inline uint8_t IOS_Step(uint8_t Old, uint8_t Written, uint8_t LastSelecta
    return Pos;
 }
 
-// The set a program launched from the menu runs with when the default Special IO holds TDrive (TDriveSwift_Remap): the
-// program's own services, TDrive, and for a SwiftLink program the default's REU too (a terminal may want both). A program
-// paired with the REU alone doesn't get the default's SwiftLink: its NMI and receive queues would only cost it RAM.
-static inline uint8_t IOS_LaunchMask(uint8_t PrefMask, uint8_t ProgMask)
+// ---- Handlers as sets ------------------------------------------------------------------------------------------------------
+// The services a single-service or TDrive handler runs (for TDriveSwift_Remap, and for older settings that hold a TDrive
+// handler), with the MIDI type put in *Cfg for a MIDI one. 0 when it is none of them (a cartridge, ASID, Multi IO...).
+static inline uint8_t IOS_MaskOf(uint8_t ioh, uint8_t *Cfg)
 {
-   return ProgMask | riosTDrive | ((ProgMask & riosSwiftLink) ? (PrefMask & riosREU) : 0);
+   uint8_t Type;
+   switch (ioh)
+   {
+      case IOH_Swiftlink:        return mioSwiftLink;
+      case IOH_MIDI_Datel:       Type = miocMIDIDatel;       break;
+      case IOH_MIDI_Sequential:  Type = miocMIDISequential;  break;
+      case IOH_MIDI_Passport:    Type = miocMIDIPassport;    break;
+      case IOH_MIDI_NamesoftIRQ: Type = miocMIDINamesoftIRQ; break;
+#ifdef Fab04_REU
+      case IOH_REU:              return mioREU;
+      case IOH_REU_TRPage:       return mioREU | mioUSBMouse;
+      case IOH_GeoRAM:           return mioGeoRAM | mioUSBMouse;
+#endif
+      case IOH_USBMouse:         return mioUSBMouse;
+#ifdef Fab04_TDrive
+      case IOH_TDrive:           return mioTDriveKernal;
+      case IOH_TDriveSwift:      return mioTDriveKernal | mioSwiftLink;
+   #ifdef Fab04_REU
+      case IOH_TDriveSwiftREU:   return mioTDriveKernal | mioSwiftLink | mioREU;
+      case IOH_TDriveREU:        return mioTDriveKernal | mioREU;
+   #endif
+#endif
+#ifdef TDrive_Agent
+      case IOH_TDriveAgent:      return mioTDriveAgent;
+#endif
+      default:                   return 0;
+   }
+   *Cfg = (*Cfg & ~miocMIDITypeMask) | Type;
+   return mioMIDI;
 }
 
-// rsstIOServices: "TDrive:On   Swift:Off  REU:-- " for the Special IO in Current (30 characters). "--": switching it would
-// give a set that isn't available. Buf takes at least 31 bytes.
-static inline char *IOS_Describe(char *Buf, uint8_t Current)
+// The set a program the menu pairs with a Special IO runs with when the default set holds TDrive: the program's own services,
+// the default's TDrive, and for a SwiftLink program the default's REU too (a terminal may want both). A program paired with the
+// REU alone doesn't get the default's SwiftLink: its NMI and receive queues would only cost it RAM.
+static inline uint8_t IOS_LaunchMask(uint8_t DefaultMask, uint8_t ProgMask)
 {
-   uint8_t Mask = IOS_MaskOf(Current);
-   if (Mask == IOS_NoHandler) Mask = 0;
+   return ProgMask | (DefaultMask & IOS_TDriveBits) | ((ProgMask & mioSwiftLink) ? (DefaultMask & mioREU) : 0);
+}
+
+// rsstMultiIO: eight fields, each ending in a 0, that the settings page prints one at a time at its own place next to its key
+// (PrintSerialStringLoaded stops at each 0 and carries on from there): the state of each service in bit order (h-n),
+// "On", "Off", or "--" where switching it on can't fit, then the MIDI type (o). Fields are padded so they overwrite the last
+// ones on the C64 screen. The key letters and labels live in the settings page, since the TR's PETSCII conversion drops
+// reverse-video codes. Buf takes IOS_DescribeSize bytes.
+#define IOS_StateWidth   3
+#define IOS_MIDITypeWidth 12
+#define IOS_DescribeSize (IOS_NumServices * (IOS_StateWidth + 1) + IOS_MIDITypeWidth + 1)
+static inline char *IOS_PutField(char *p, const char *Text, uint8_t Width)
+{
+   uint8_t n = 0;
+   for (; *Text && n < Width; n++) *p++ = *Text++;
+   for (; n < Width; n++) *p++ = ' ';
+   *p++ = 0;
+   return p;
+}
+static inline char *IOS_Describe(char *Buf, uint8_t Mask, uint8_t Cfg)
+{
    char *p = Buf;
    for (uint8_t s = 0; s < IOS_NumServices; s++)
    {
-      const uint8_t Bit = IOSServices[s].Bit;
-      for (const char *l = IOSServices[s].Label; *l; ) *p++ = *l++;
-      *p++ = ':';
-      const char *State = (Mask & Bit) ? "On " : IOS_Available(Mask ^ Bit) ? "Off" : "-- ";
-      for (uint8_t c = 0; c < 3; c++) *p++ = State[c];
-      if (s + 1u < IOS_NumServices) { *p++ = ' '; *p++ = ' '; }
+      const uint8_t Bit = 1u << s;
+      p = IOS_PutField(p, (Mask & Bit) ? "On" : (IOS_Toggle(Mask, Cfg, Bit) != Mask) ? "Off" : "--", IOS_StateWidth);
    }
-   *p = 0;   // always the same length, so it overwrites the last one on the C64 screen
+   IOS_PutField(p, IOSMIDITypes[Cfg & miocMIDITypeMask], IOS_MIDITypeWidth);
    return Buf;
 }
 

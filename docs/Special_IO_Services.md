@@ -1,54 +1,81 @@
-# Special IO services: TDrive, SwiftLink and the REU together
+# Multi IO: running Special IO services side by side
 
-Prototype. The Special IO setting picks one IO handler. TDrive, SwiftLink and the REU can run side by side, and the TR+ already has a handler for most of their sets ("TDrive+SwiftLink", "TDrive+REU", "TDrive+Swift+REU"), but each was a separate entry in the a/A list. This branch shows one TDrive entry in that list and adds on/off switches for the three services, so the user picks a set rather than a handler.
+Prototype. The Special IO setting picks one IO handler. This branch adds one more entry, **Multi IO**, which runs a set of services together. The set is a byte in EEPROM, one bit per service, so a new combination needs no new handler.
+
+## The saved set
+
+`eepAdMultiIOMask` (EEPROM 4237), `RegMultiIOBits` in Menu_Regs.h:
+
+| Bit | Service | Boards | Key |
+|---|---|---|---|
+| 0 | MIDI, of the type in the config byte | TR, TR+ | h |
+| 1 | SwiftLink / Turbo232 | TR, TR+ | i |
+| 2 | REU | TR+ | j |
+| 3 | GeoRAM | TR+ | k |
+| 4 | USB Mouse (with the TR block device on the same page) | TR, TR+ | l |
+| 5 | TDrive KERNAL | TR+ | m |
+| 6 | TDrive Agent (never with TDrive KERNAL) | TR, TR+ | n |
+| 7 | reserved | | |
+
+`eepAdMultiIOCfg` (EEPROM 4238) holds the MIDI type in bits 0-1 (`RegMultiIOCfgMasks`): Datel/Siel, Sequential, Passport, Namesoft IRQ. The type decides which IO1 registers MIDI answers, and so what it can sit beside. The other six bits are free for later settings.
+
+Both bytes sit in EEPROM space that older builds left at 0, so no EEPROM version bump: an empty set and Datel.
 
 ## On the settings page
 
 ```
-  [a/A]Special IO: TDrive+Swift+REU
-[h/i/j] TDrive:On   Swift:On   REU:On
+  [a/A]Special IO: Multi IO
+ [h]      MIDI:Off [l]    USB Mouse:Off
+ [i] SwiftLink:On  [m]TDrive KERNAL:On
+ [j]       REU:On  [n] TDrive Agent:Off
+ [k]    GeoRAM:--  [o]MIDI:Datel/Siel
 ```
 
-- **a/A** steps through the list as before. A set of two or more services isn't in the list; stepping from one goes on from its first service.
-- **h/i/j** switch TDrive, SwiftLink and the REU. A switch that would give a set the IO map says collides, or one no handler holds, does nothing, and the line shows `--` for it.
-- Starting from a Special IO that isn't one of these sets (MIDI, GeoRAM...), a switch replaces it.
+- **h-n** switch one service. Switching one on only works when the set still fits; `--` marks a service that can't be added to the set as it stands. Switching on one TDrive switches the other off.
+- **o** steps the MIDI type to the next one that fits the set.
+- Any switch saves the set and selects Multi IO.
+- **a/A** steps through the list as before, without the TDrive handlers (TDrive, TDrive+SwiftLink, TDrive+REU, TDrive+Swift+REU, TDrive Agent). They stay in the firmware, so settings saved by an older build still run, and the C128 launch still uses the agent.
 
-The selection is still the one handler number in EEPROM (`eepAdNextIOHndlr`). Existing numbers are kept, so a "TDrive+REU" chosen in an older build reads back as TDrive and REU switched on.
+The firmware sends the states and the MIDI type as eight fields (`rsstMultiIO`); the page holds the keys and labels.
 
-## IO map
+## What fits
 
-Offsets in IO1 ($DE00) and IO2 ($DF00). From `IO_Handlers/IOServices.h`, which the switches check.
+`IO_Handlers/IOServices.h` decides, from an IO map and a list of things only one service can hold. The settings page, the handler and the host tests all use it.
 
-| Service | IO1 | IO2 | Also holds |
-|---|---|---|---|
-| TDrive (KERNAL, TR+) | $DE10-$DE1A mailbox | $DF80-$DFFF window | the bus snoop on every cycle (KERNAL check), DMA for fast LOAD/SAVE |
-| TDrive Agent (TR) | $DE08-$DEFF agent code | $DF00-$DF0A mailbox, $DF80-$DFFF window | nothing |
-| SwiftLink | $DE00-$DE03 ACIA, $DE07 Turbo232 speed | none | the cycle callback, NMI, RAM2 receive queues |
-| REU | none | $DF00-$DF0A registers; $DF0B-$DFFF only repeat them | the bus snoop while a command waits for $FF00 (chained with TDrive's), IRQ, DMA, RAM banks |
+IO map, offsets in IO1 ($DE00) and IO2 ($DF00):
 
-The REU's repeats above $DF80 give way to TDrive's window. The bus snoop is one pointer; TDrive owns it and the REU borrows it, and `TDREU_Snoop` (IOH_TDriveREU.c) chains the two.
-
-## Which sets each board has
-
-| Set | TR+ | TR |
+| Service | IO1 | IO2 |
 |---|---|---|
-| TDrive | TDrive KERNAL | the agent |
-| SwiftLink | yes | yes |
-| REU | yes | no REU |
-| TDrive + SwiftLink | TDrive+SwiftLink | fits the map, no handler yet |
-| TDrive + REU | TDrive+REU (512 KB) | the agent collides with the REU at $DF00 |
-| SwiftLink + REU | SwiftLink+REU (new) | no REU |
-| all three | TDrive+Swift+REU | no |
+| MIDI | Datel $04-$07, Sequential and Namesoft $00-$03, Passport $08-$09 | none |
+| SwiftLink | $00-$03 ACIA, $07 Turbo232 speed | none |
+| REU | none | $00-$0A, and repeats of them where nothing else answers |
+| GeoRAM | $00-$FF window | $80-$FF page registers |
+| USB Mouse | the TR page when the REU or the agent holds low IO2 | otherwise $00-$05, $08-$0E, $10-$12, $40-$7F |
+| TDrive KERNAL | $10-$1A mailbox | $80-$FF window |
+| TDrive Agent | $08-$FF | $00-$0A mailbox, $80-$FF window |
 
-With SwiftLink in the set, its queues take most of RAM2 and the REU gets 128 KB.
+Held by one service only: the bus snoop (TDrive KERNAL owns it, the REU borrows it, and the two are chained), the per-cycle callback and NMI (SwiftLink), the IRQ (MIDI and the REU each clear it without asking the other), the RAM banks and the special button (REU, GeoRAM), and the drive (the two TDrives).
+
+What that gives:
+
+- MIDI beside SwiftLink only as Passport.
+- MIDI and the REU never together.
+- REU and GeoRAM never together.
+- GeoRAM only with the mouse.
+- The REU with the mouse only when nothing else is in low IO1 (the old "REU+USB Mouse/Disk").
+- The agent with neither the mouse nor the REU.
+- TDrive KERNAL + SwiftLink + REU fits, as before.
+
+## How Multi IO runs
+
+`IO_Handlers/IOH_MultiIO.c`. At start it builds a table of which service answers each IO1 and IO2 register from the same map, then each access goes to that service's own handler: one table read and one call more than the service alone. The cycle callback is SwiftLink's when it is in the set. Init and polling run every service in the set, SwiftLink before the REU and TDrive KERNAL last, as in the combined TDrive handlers. A set that doesn't fit (an edited EEPROM, another build's bits) runs nothing and says so on the serial log.
 
 ## Programs launched from the menu
 
-When the default Special IO holds TDrive, a menu program paired with SwiftLink or the REU runs with its own services plus TDrive, and a SwiftLink program also keeps the default's REU (`IOS_LaunchMask`). One change from before: with "TDrive+REU" as the default, a SwiftLink program now gets TDrive+Swift+REU (128 KB REU) where it used to get TDrive+SwiftLink.
+When the default holds TDrive (a Multi IO set with either TDrive, or a TDrive handler from an older build), a menu program paired with SwiftLink, MIDI, the REU, GeoRAM or the mouse runs as Multi IO with its own services plus the default's TDrive, and a SwiftLink program also keeps the default's REU, if that set fits (`IOS_LaunchMask`, `TDriveSwift_Remap`). Otherwise it runs as it asks.
 
 ## Not covered yet
 
-- Tested on the host only (`Source/Teensy/tests/io-services.test.js`). Nothing here has run on a TeensyROM.
-- The cartridge-style services (GeoRAM, USB mouse, MIDI, the TR+ TDrive Agent) stay separate list entries. Kelly's IO notes list their overlaps with these three (TDrive's mailbox beside the block device ID, TDrive's window over GeoRAM's registers, the agent's mailbox beside the mouse, SwiftLink's ACIA over the mouse).
-- A TDrive Agent + SwiftLink handler for the plain TR.
-- Composing handlers at run time instead of one handler per set (Kelly's "compose handlers, don't enumerate them").
+- Tested on the host only (`Source/Teensy/tests/io-services.test.js`) and built for both boards in CI. Nothing here has run on a TeensyROM; the extra table read in the IO handlers needs checking against the bus timing.
+- GeoRAM's own handler runs on the plain TR, but the GeoRAM bit is TR+ only here, as asked.
+- The cartridge services stay separate list entries.

@@ -21,22 +21,7 @@ stcIOHandlers IOHndlr_TDriveSwift =
   &CycleHndlr_SwiftLink,    //called at the end of EVERY c64 cycle
 };
 
-// When the user's default Special IO holds TDrive, programs that the menu pairs with SwiftLink (CCGMS, ...) or the REU run with
-// a set that keeps the virtual drive: the program's own services plus TDrive, and for a SwiftLink program the default's REU too
-// (IOS_LaunchMask in IOServices.h). So SwiftLink programs get TDrive+SwiftLink, or TDrive+Swift+REU when the default has the REU
-// (its REU is only 128 KB, but they may want both), and REU programs TDrive+REU (the full 512 KB REU, IOH_TDriveREU.c). A
-// program the menu pairs with plain TDrive (TDrive Config, in the Utilities) runs with the default Special IO itself.
-FLASHMEM uint8_t TDriveSwift_Remap(uint8_t ioh)
-{
-   uint8_t pref = EEPROM.read(eepAdNextIOHndlr);
-   if (!TD_IsHandler(pref)) return ioh;
-   if (ioh == IOH_TDrive) return pref;                       // a TDrive program (TDrive Config) keeps the default's REU / SwiftLink
-   if (pref == IOH_TDriveAgent) return ioh;                  // the agent has no combined handlers (yet): REU / SwiftLink programs get theirs
-   const uint8_t ProgMask = IOS_MaskOf(ioh);
-   if (ProgMask == IOS_NoHandler || ProgMask == 0) return ioh;   // not a service program (MIDI, a cartridge...): as it asks
-   const uint8_t Mask = IOS_LaunchMask(IOS_MaskOf(pref), ProgMask);
-   return IOS_Available(Mask) ? IOSHandler[Mask] : ioh;
-}
+// Kept for settings saved by older builds; Multi IO (IOH_MultiIO.c) runs TDrive KERNAL and SwiftLink together now.
 
 FLASHMEM void InitHndlr_TDriveSwift()
 {
