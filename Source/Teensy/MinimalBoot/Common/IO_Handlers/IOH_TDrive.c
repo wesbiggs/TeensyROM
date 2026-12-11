@@ -53,18 +53,15 @@ stcIOHandlers IOHndlr_TDrive =
 // The TDrive Special IOs: the remote control and the listings while a program runs treat them all alike. TD_IsKernalHandler: the
 // ones that serve a KERNAL (PreStart loads it). Multi IO counts when its running set (MultiIOMask, IOServices.h) holds that TDrive.
 #define TD_MultiIOHas(h, Bit) ((h) == IOH_MultiIO && (MultiIOMask & (Bit)))
-#if defined(Fab04_TDrive) && defined(Fab04_REU)
-   #define TD_IsKernalHandler(h) ((h) == IOH_TDrive || (h) == IOH_TDriveSwift || (h) == IOH_TDriveSwiftREU || (h) == IOH_TDriveREU || \
-                                  TD_MultiIOHas(h, mioTDriveKernal))
-#elif defined(Fab04_TDrive)
-   #define TD_IsKernalHandler(h) ((h) == IOH_TDrive || (h) == IOH_TDriveSwift || TD_MultiIOHas(h, mioTDriveKernal))
+#if defined(Fab04_TDrive)
+   #define TD_IsKernalHandler(h) ((h) == IOH_TDrive || TD_MultiIOHas(h, mioTDriveKernal))
 #else
    #define TD_IsKernalHandler(h) false
 #endif
 #define TD_IsAgentHandler(h) ((h) == IOH_TDriveAgent || TD_MultiIOHas(h, mioTDriveAgent))
 #define TD_IsHandler(h) (TD_IsKernalHandler(h) || TD_IsAgentHandler(h))
 
-#define TD_MboxBase    0x10  // mailbox at $DE10-$DE1A: $DE00-$DE07 stays free for the SwiftLink ACIA (see IOH_TDriveSwift.c)
+#define TD_MboxBase    0x10  // mailbox at $DE10-$DE1A: $DE00-$DE07 stays free for the SwiftLink ACIA (Multi IO, IOServices.h)
 #define TD_CwdLen      96
 #define TD_PathLen     (2 * TD_CwdLen + 4)   // folder + '/' + a host name (imgName: under TD_CwdLen characters)
 
@@ -1903,7 +1900,7 @@ FASTRUN void IO1Hndlr_TDrive(uint8_t Address, bool R_Wn)
 FASTRUN void IO2Hndlr_TDrive(uint8_t Address, bool R_Wn)
 {
    Address -= VIO_WIN_OFS;                                 // window at $DF80-$DFFF; $DF00-$DF7F wraps past it: open bus
-   if (!vioReady || Address >= VIO_WIN) return;           // (the REU's registers in IOH_TDriveREU.c)
+   if (!vioReady || Address >= VIO_WIN) return;           // (the REU's registers under Multi IO, IOH_TDriveREU.c)
    if (R_Wn) DataPortWriteWaitLog(vioHot.window[Address]);   // straight from the struct, as in IO1Hndlr_TDrive
    else
    {

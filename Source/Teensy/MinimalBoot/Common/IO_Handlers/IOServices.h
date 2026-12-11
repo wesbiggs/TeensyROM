@@ -187,17 +187,14 @@ static inline uint8_t IOS_NextMIDIType(uint8_t Mask, uint8_t Cfg)
 }
 
 // ---- The Special IO list ---------------------------------------------------------------------------------------------------
-// The single services keep their own entries (SwiftLink, the MIDI types, the REU, GeoRAM, USB Mouse...); the TDrive handlers are
-// left out of the a/A list (TDrive is chosen in Multi IO) but still run when older settings hold one, and for a C128.
+// The single services keep their own entries (SwiftLink, the MIDI types, the REU, GeoRAM, USB Mouse...); the two TDrive handlers
+// are left out of the a/A list (TDrive is chosen in Multi IO) but still run TDrive alone: TDrive Config, the C128, older settings.
 static inline bool IOS_InList(uint8_t ioh)
 {
    switch (ioh)
    {
 #ifdef Fab04_TDrive
-      case IOH_TDrive: case IOH_TDriveSwift:
-   #ifdef Fab04_REU
-      case IOH_TDriveSwiftREU: case IOH_TDriveREU:
-   #endif
+      case IOH_TDrive:
 #endif
 #ifdef TDrive_Agent
       case IOH_TDriveAgent:
@@ -230,8 +227,7 @@ static inline uint8_t IOS_Step(uint8_t Old, uint8_t Written, uint8_t LastSelecta
 }
 
 // ---- Handlers as sets ------------------------------------------------------------------------------------------------------
-// The services a single-service or TDrive handler runs (for TDriveSwift_Remap, and for older settings that hold a TDrive
-// handler), with the MIDI type put in *Cfg for a MIDI one. 0 when it is none of them (a cartridge, ASID, Multi IO...).
+// The services a single-service or TDrive handler runs (for TDriveSwift_Remap), with the MIDI type put in *Cfg for a MIDI one. 0 when it is none of them (a cartridge, ASID, Multi IO...).
 static inline uint8_t IOS_MaskOf(uint8_t ioh, uint8_t *Cfg)
 {
    uint8_t Type;
@@ -250,11 +246,6 @@ static inline uint8_t IOS_MaskOf(uint8_t ioh, uint8_t *Cfg)
       case IOH_USBMouse:         return mioUSBMouse;
 #ifdef Fab04_TDrive
       case IOH_TDrive:           return mioTDriveKernal;
-      case IOH_TDriveSwift:      return mioTDriveKernal | mioSwiftLink;
-   #ifdef Fab04_REU
-      case IOH_TDriveSwiftREU:   return mioTDriveKernal | mioSwiftLink | mioREU;
-      case IOH_TDriveREU:        return mioTDriveKernal | mioREU;
-   #endif
 #endif
 #ifdef TDrive_Agent
       case IOH_TDriveAgent:      return mioTDriveAgent;

@@ -481,16 +481,11 @@ enum enumIOHandlers //Synch order/qty with IOHandler[] (IOHandlers.h)
       IOH_USBMouse, //last manually selectable, see LastSelectableIOH
    #ifdef Fab04_TDrive
       IOH_TDrive,
-      IOH_TDriveSwift,
-   #ifdef Fab04_REU
-      IOH_TDriveSwiftREU,
-      IOH_TDriveREU,
-   #endif
    #endif  
    #ifdef TDrive_Agent
       IOH_TDriveAgent,
    #endif  
-      IOH_MultiIO,         //the services in eepAdMultiIOMask together (IOH_MultiIO.c); the TDrive handlers above are kept for older settings and the C128, a/A skips them
+      IOH_MultiIO,         //the services in eepAdMultiIOMask together (IOH_MultiIO.c); the TDrive handlers above run TDrive alone (TDrive Config, the C128), a/A skips them
 
    //*not* manually selectable, see LastSelectableIOH
       

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
-// tdrive_reu_harness: the REU registers under "TDrive+REU" (IO2Hndlr_TDriveREU), where the bus snoop is shared with the
+// tdrive_reu_harness: the REU registers with TDrive KERNAL in a Multi IO set (IO2Hndlr_TDriveREU), where the bus snoop is shared with the
 // replacement KERNAL's check, driven from stdin one command a line:
-//   kernal 0       the KERNAL check holds the bus snoop, as a PRG launch under TDrive+REU leaves it
+//   kernal 0       the KERNAL check holds the bus snoop, as a PRG launch with TDrive KERNAL and the REU leaves it
 //   d VALUE        the byte the C64 drives on the next IO2 write
 //   w OFFSET       an IO2 write of that byte
 //   r OFFSET       an IO2 read
@@ -76,11 +76,7 @@ static uint8_t DataPortWaitRead() { return WriteData; }
 #include "../MinimalBoot/Common/IO_Handlers/IOH_REU.c"
 
 #define VIO_WIN_OFS 0x80
-static void InitHndlr_TDrive() {}
-static void PollingHndlr_TDrive() {}
-static void IO1Hndlr_TDrive(uint8_t, bool) {}
 static void IO2Hndlr_TDrive(uint8_t, bool) {}
-uint32_t RAM2BytesFree() { return 0; }
 #include "../MinimalBoot/Common/IO_Handlers/IOH_TDriveREU.c"
 
 static uint8_t BankRAM[MAX_REU_BANKS][RAM_Bank_Size];
@@ -97,8 +93,8 @@ int main()
    {
       if (!strcmp(Command, "kernal")) fBusSnoop = &KernalCheck;
       else if (!strcmp(Command, "d")) WriteData = Value;
-      else if (!strcmp(Command, "w")) IOHndlr_TDriveREU.IO2Hndlr(Value, false);
-      else if (!strcmp(Command, "r")) IOHndlr_TDriveREU.IO2Hndlr(Value, true);
+      else if (!strcmp(Command, "w")) IO2Hndlr_TDriveREU(Value, false);
+      else if (!strcmp(Command, "r")) IO2Hndlr_TDriveREU(Value, true);
       else if (!strcmp(Command, "ff00")) printf("%s\n", fBusSnoop && fBusSnoop(0xff00, false) ? "transfer" : "none");
       else if (!strcmp(Command, "snoop"))
          printf("%s\n", fBusSnoop == &KernalCheck ? "kernal" : fBusSnoop == &TDREU_Snoop ? "armed" : fBusSnoop ? "other" : "none");

@@ -6,9 +6,9 @@
 // At start the handler builds a table of which service answers each IO1 and IO2 register from the IO map in IOServices.h (the
 // same map that decides on the settings page which sets fit), then the IO handlers below pass each access on to that service's
 // own handler: one table read and one call more than the service alone. The per-cycle callback is SwiftLink's when it is in the
-// set, as in the combined TDrive handlers. Init and polling run every service in the set.
+// set. Init and polling run every service in the set.
 //
-// Init order, as in IOH_TDriveSwiftREU.c: SwiftLink before the REU, whose banks take what RAM2 is left; the REU before TDrive
+// Init order: SwiftLink before the REU, whose banks take what RAM2 is left; the REU before TDrive
 // KERNAL, which re-stages its bus snoop and may take the special button. TDrive KERNAL and the REU share the bus snoop through
 // IOH_TDriveREU.c (TDREU_Snoop).
 //
