@@ -11,7 +11,7 @@ Prototype. The Special IO setting picks one IO handler. This branch adds one mor
 | 0 | MIDI, of the type in the config byte | TR, TR+ | h |
 | 1 | SwiftLink / Turbo232 | TR, TR+ | i |
 | 2 | REU | TR+ | j |
-| 3 | GeoRAM | TR, TR+ | k |
+| 3 | GeoRAM | TR | k |
 | 4 | USB Mouse (with the TR block device on the same page) | TR, TR+ | l |
 | 5 | TDrive KERNAL | TR+ | m |
 | 6 | TDrive Agent (never with TDrive KERNAL) | TR, TR+ | n |
@@ -60,8 +60,7 @@ What that gives:
 
 - MIDI beside SwiftLink only as Passport.
 - MIDI and the REU never together.
-- REU and GeoRAM never together.
-- GeoRAM only with the mouse.
+- GeoRAM only on the TR, where it fits only with the mouse. The TR+ uses the REU instead, so its Special IO list leaves the GeoRAM entry out too (`IOS_InList`).
 - The REU with the mouse only when nothing else is in low IO1 (the old "REU+USB Mouse/Disk").
 - The agent with neither the mouse nor the REU.
 - TDrive KERNAL + SwiftLink + REU fits, as before.
@@ -69,6 +68,10 @@ What that gives:
 ## How Multi IO runs
 
 `IO_Handlers/IOH_MultiIO.c`. At start it builds a table of which service answers each IO1 and IO2 register from the same map, then each access goes to that service's own handler: one table read and one call more than the service alone. The cycle callback is SwiftLink's when it is in the set. Init and polling run every service in the set, SwiftLink before the REU and TDrive KERNAL last, as in the combined TDrive handlers. A set that doesn't fit (an edited EEPROM, another build's bits) runs nothing and says so on the serial log.
+
+## GEOS
+
+GEOS 64 and GEOS 128 start with the REU on a TR+, as "REU+USB Mouse/Disk", whatever Special IO is set to, and with GeoRAM on a TR (`GeosIOHandler`).
 
 ## Programs launched from the menu
 

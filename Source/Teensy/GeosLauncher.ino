@@ -265,14 +265,15 @@ FLASHMEM static bool GeosUseC128Boot(const uint8_t *ImageEnd, StructMenuItem *It
    return SetC128Type(Item);
 }
 
-// GEOS runs beside GeoRAM unless Special IO is set to the REU with the TR's registers beside it, which GEOS's own
-// CONFIGURE then finds
+// GEOS runs beside the REU wherever there is one, whatever Special IO is set to: on the TR+, as "REU+USB Mouse/Disk", the REU
+// with the TR's registers that GEOS's disk and mouse need, which GEOS's own CONFIGURE then finds. On the TR, beside GeoRAM.
 uint8_t GeosIOHandler()
 {
 #ifdef Fab04_REU
-   if (IO1[rwRegNextIOHndlr] == IOH_REU_TRPage) return IOH_REU_TRPage;
-#endif
+   return IOH_REU_TRPage;
+#else
    return IOH_GeoRAM;
+#endif
 }
 
 FLASHMEM static bool GeosStart(const struct GeosLauncher *Launcher, const char *Name, StructMenuItem *Item)

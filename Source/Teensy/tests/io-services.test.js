@@ -42,8 +42,8 @@ const TYPES = [DATEL, SEQUENTIAL, PASSPORT, NAMESOFT];
 
 const fits = (board, mask, type = DATEL) => run(board, [`fits ${mask} ${type}`])[0] === 'fits';
 
-test('the REU and TDrive KERNAL are TR+ only; bit 7 is reserved', { skip }, () => {
-  assert.deepEqual(run('tr-plus', ['board']), [String(MIDI | SWIFT | REU | GEORAM | MOUSE | KERNAL | AGENT)]);
+test('the REU and TDrive KERNAL are TR+ only, GeoRAM TR only; bit 7 is reserved', { skip }, () => {
+  assert.deepEqual(run('tr-plus', ['board']), [String(MIDI | SWIFT | REU | MOUSE | KERNAL | AGENT)]);
   assert.deepEqual(run('tr', ['board']), [String(MIDI | SWIFT | GEORAM | MOUSE | AGENT)]);
   for (const board of ['tr', 'tr-plus']) {
     assert.ok(!fits(board, RESERVED));
@@ -53,10 +53,12 @@ test('the REU and TDrive KERNAL are TR+ only; bit 7 is reserved', { skip }, () =
     assert.ok(!fits('tr', bit), `bit ${bit} on the TR`);
     assert.deepEqual(run('tr', [`toggle 0 0 ${bit}`]), ['0']);
   }
+  assert.ok(!fits('tr-plus', GEORAM), 'the TR+ uses the REU instead');
+  assert.deepEqual(run('tr-plus', [`toggle 0 0 ${GEORAM}`, `toggle ${REU} 0 ${GEORAM}`]), ['0', String(REU)]);
 });
 
 test('every service runs on its own, MIDI as each type', { skip }, () => {
-  for (const bit of [SWIFT, REU, GEORAM, MOUSE, KERNAL, AGENT]) assert.ok(fits('tr-plus', bit), `bit ${bit}`);
+  for (const bit of [SWIFT, REU, MOUSE, KERNAL, AGENT]) assert.ok(fits('tr-plus', bit), `bit ${bit}`);
   for (const bit of [SWIFT, GEORAM, MOUSE, AGENT]) assert.ok(fits('tr', bit), `bit ${bit}`);
   assert.ok(fits('tr', GEORAM | MOUSE), 'GeoRAM and the mouse on the TR');
   assert.ok(!fits('tr', GEORAM | AGENT), 'GeoRAM fills IO1 on the TR too');
@@ -73,14 +75,13 @@ test('MIDI sits beside SwiftLink only as a Passport interface', { skip }, () => 
 
 test('TR+: sets that share a register or a resource are kept apart', { skip }, () => {
   for (const type of TYPES) assert.ok(!fits('tr-plus', MIDI | REU, type), 'MIDI and the REU both drive the IRQ');
-  assert.ok(!fits('tr-plus', REU | GEORAM), 'both take the RAM banks');
-  assert.ok(!fits('tr-plus', GEORAM | SWIFT), 'GeoRAM fills IO1');
+  assert.ok(!fits('tr', GEORAM | SWIFT), 'GeoRAM fills IO1');
   assert.ok(!fits('tr-plus', KERNAL | AGENT), 'one TDrive at a time');
   assert.ok(!fits('tr-plus', AGENT | MOUSE), 'the agent holds IO1 above $DE07');
   assert.ok(!fits('tr-plus', AGENT | REU), 'both answer $DF00-$DF0A');
   assert.ok(!fits('tr-plus', REU | MOUSE | SWIFT), 'beside the REU the mouse moves to IO1');
   assert.ok(!fits('tr-plus', REU | MOUSE | KERNAL), 'beside the REU the mouse moves to IO1');
-  for (const set of [SWIFT | REU | KERNAL, GEORAM | MOUSE, REU | MOUSE, MOUSE | KERNAL | SWIFT, SWIFT | AGENT]) {
+  for (const set of [SWIFT | REU | KERNAL, REU | MOUSE, MOUSE | KERNAL | SWIFT, SWIFT | AGENT]) {
     assert.ok(fits('tr-plus', set), `set ${set}`);
   }
   assert.ok(fits('tr-plus', MIDI | SWIFT | MOUSE | KERNAL, PASSPORT));
@@ -92,8 +93,8 @@ test('a switch turns one service on or off, and on only when the set still fits'
   assert.deepEqual(run('tr-plus', [
     `toggle 0 0 ${KERNAL}`, `toggle ${KERNAL} 0 ${SWIFT}`, `toggle ${KERNAL | SWIFT} 0 ${REU}`,
     `toggle ${KERNAL | SWIFT | REU} 0 ${SWIFT}`, `toggle ${SWIFT} ${DATEL} ${MIDI}`, `toggle ${SWIFT} ${PASSPORT} ${MIDI}`,
-    `toggle ${REU} 0 ${GEORAM}`, `toggle 0 0 ${MIDI | SWIFT}`,
-  ]), [KERNAL, KERNAL | SWIFT, KERNAL | SWIFT | REU, KERNAL | REU, SWIFT, MIDI | SWIFT, REU, 0].map(String));
+    `toggle 0 0 ${MIDI | SWIFT}`,
+  ]), [KERNAL, KERNAL | SWIFT, KERNAL | SWIFT | REU, KERNAL | REU, SWIFT, MIDI | SWIFT, 0].map(String));
 });
 
 test('switching on one TDrive switches off the other', { skip }, () => {
@@ -143,7 +144,9 @@ test('the a/A list leaves out the TDrive handlers and ends with Multi IO', { ski
     }
     assert.equal(list[0], 'IOH_None');
     assert.equal(list.at(-1), 'IOH_MultiIO');
+    assert.equal(list.includes('IOH_GeoRAM'), board === 'tr', `GeoRAM in the ${board} list`);
   }
+  assert.deepEqual(run('tr-plus', ['step IOH_USBMouse IOH_GeoRAM', 'step IOH_GeoRAM IOH_USBMouse']), ['IOH_REU_TRPage', 'IOH_USBMouse']);
   assert.deepEqual(run('tr-plus', [
     'step IOH_USBMouse IOH_TDrive', 'step IOH_MultiIO IOH_TeensyROM', 'step IOH_None IOH_None', 'step IOH_TDrive IOH_TDriveAgent',
   ]), ['IOH_MultiIO', 'IOH_None', 'IOH_None', 'IOH_MultiIO']);
@@ -158,7 +161,7 @@ test('TR+: the TDrive handlers and single services read as sets that fit', { ski
     `${KERNAL} 0`, `${AGENT} 0`,
     `${REU | MOUSE} 0`, `${GEORAM | MOUSE} 0`, `${MIDI} ${PASSPORT}`, '0 0',
   ]);
-  for (const line of sets) {
+  for (const line of sets.filter((l) => l !== `${GEORAM | MOUSE} 0`)) {   // GeoRAM: the TR's, so a GeoRAM program runs as it asks
     const [mask, type] = line.split(' ').map(Number);
     assert.ok(fits('tr-plus', mask, type), line);
   }
@@ -200,5 +203,5 @@ test('the IO map agrees with the registers the handlers answer', { skip }, () =>
   assert.equal(first(runs('tr', AGENT), 'TDrive Agent', 'IO1'), agent);
   const mouse = runs('tr-plus', REU | MOUSE).filter((r) => r.service === 'USB Mouse');
   assert.ok(mouse.length > 0 && mouse.every((r) => r.page === 'IO1'), 'beside the REU the mouse answers in IO1');
-  assert.ok(runs('tr-plus', GEORAM | MOUSE).filter((r) => r.service === 'USB Mouse').every((r) => r.page === 'IO2' && r.hi < 0x80));
+  assert.ok(runs('tr', GEORAM | MOUSE).filter((r) => r.service === 'USB Mouse').every((r) => r.page === 'IO2' && r.hi < 0x80));
 });
