@@ -169,19 +169,38 @@ FLASHMEM static void MultiIOShowSet()
 }
 
 // Back in the menu (InitHndlr_TeensyROM): the running set is the saved one again.
+static uint8_t MultiIOSavedCfg() { return IOS_SavedCfg(EEPROM.read(eepAdMultiIOCfg)); }
+static uint8_t MultiIOSavedMask(uint8_t Cfg) { return IOS_SavedMask(EEPROM.read(eepAdMultiIOMask), Cfg); }
+
 FLASHMEM void MultiIOLoadSaved()
 {
-   MultiIOMask = EEPROM.read(eepAdMultiIOMask) & IOS_BoardBits;
-   MultiIOCfg  = EEPROM.read(eepAdMultiIOCfg);
+   MultiIOCfg  = MultiIOSavedCfg();
+   MultiIOMask = MultiIOSavedMask(MultiIOCfg);
    MultiIOShowSet();
+}
+
+// setup(), once after an update (eepAdMultiIOVer): move a Special IO saved by an older build over (IOS_MigrateIOH), and give the
+// Multi IO bytes values this build wrote, so a byte left at 0xff never reads as a set.
+FLASHMEM void MultiIOMigrateEEPROM()
+{
+   if (EEPROM.read(eepAdMultiIOVer) == MultiIOEEPVer) return;
+   const uint8_t Cfg = MultiIOSavedCfg();
+   const uint8_t Saved = EEPROM.read(eepAdNextIOHndlr);
+   uint8_t Mask;
+   const uint8_t Ioh = IOS_MigrateIOH(Saved, MultiIOSavedMask(Cfg), &Mask);
+   if (Ioh != Saved) EEPROM.write(eepAdNextIOHndlr, Ioh);
+   EEPROM.write(eepAdMultiIOMask, Mask);
+   EEPROM.write(eepAdMultiIOCfg, Cfg);
+   EEPROM.write(eepAdMultiIOVer, MultiIOEEPVer);
+   Serial.printf("Multi IO settings: Special IO %u -> %u, set %02x\n", Saved, Ioh, Mask);
 }
 
 // rsMultiIOChange (wRegMultiIOToggle, wRegMultiIOMIDINext): switch one service, or the MIDI type, when the set still fits; save
 // the set and select Multi IO, so what the page shows is what runs.
 FLASHMEM void MultiIOChange()
 {
-   uint8_t Mask = EEPROM.read(eepAdMultiIOMask) & IOS_BoardBits;
-   uint8_t Cfg  = EEPROM.read(eepAdMultiIOCfg);
+   uint8_t Cfg  = MultiIOSavedCfg();
+   uint8_t Mask = MultiIOSavedMask(Cfg);
    if (MultiIORequest == MultiIOReqMIDINext) Cfg = IOS_NextMIDIType(Mask, Cfg);
    else Mask = IOS_Toggle(Mask, Cfg, (uint8_t)MultiIORequest);
    EEPROM.write(eepAdMultiIOMask, Mask);
@@ -207,8 +226,8 @@ FLASHMEM void MultiIOChange()
 FLASHMEM uint8_t TDriveSwift_Remap(uint8_t ioh)
 {
    const uint8_t Pref = EEPROM.read(eepAdNextIOHndlr);
-   uint8_t Cfg = EEPROM.read(eepAdMultiIOCfg);
-   const uint8_t Default = (Pref == IOH_MultiIO) ? (EEPROM.read(eepAdMultiIOMask) & IOS_BoardBits) : IOS_MaskOf(Pref, &Cfg);
+   uint8_t Cfg = MultiIOSavedCfg();
+   const uint8_t Default = (Pref == IOH_MultiIO) ? MultiIOSavedMask(Cfg) : IOS_MaskOf(Pref, &Cfg);
    if (Pref == IOH_MultiIO) { MultiIOMask = Default; MultiIOCfg = Cfg; }
    if (!(Default & IOS_TDriveBits) || ioh == Pref || ioh == IOH_MultiIO) return ioh;
 

@@ -187,6 +187,35 @@ static inline uint8_t IOS_NextMIDIType(uint8_t Mask, uint8_t Cfg)
    return Cfg;
 }
 
+// ---- Saved settings ----------------------------------------------------------------------------------------------------------
+// The set and MIDI type as they can run. A byte never written reads 0xff, and a set saved by another board or build may not fit
+// here: those run nothing, rather than a set that collides.
+static inline uint8_t IOS_SavedCfg(uint8_t Raw) { return Raw & miocMIDITypeMask; }
+static inline uint8_t IOS_SavedMask(uint8_t Raw, uint8_t Cfg)
+{
+   const uint8_t Mask = Raw & IOS_BoardBits;
+   return (Raw & mioReserved) || !IOS_Fits(Mask, Cfg) ? 0 : Mask;
+}
+
+// Once, on the first start after an update (eepAdMultiIOVer): the Special IO saved by an older build, as an entry of this list
+// and a Multi IO set. TDrive 0.9.0.80/81 had TDrive+SwiftLink, TDrive+SwiftLink+REU, TDrive+REU and TDrive Agent after TDrive on
+// the TR+, where this build has TDrive Agent, Multi IO, TeensyROM and the first freezer: read as they are, they would start the
+// wrong handler, one that was never selectable. The combinations become the Multi IO sets that run the same services. Multi IO's
+// own number is only an old TDrive+SwiftLink+REU while no set has been saved. Anything else past the list falls back to None.
+#define MultiIOEEPVer 1
+static inline uint8_t IOS_MigrateIOH(uint8_t Saved, uint8_t SavedMask, uint8_t *Mask)
+{
+   *Mask = SavedMask;
+#if defined(Fab04_TDrive) && defined(Fab04_REU) && defined(TDrive_Agent)
+   static_assert(IOH_TDriveAgent == IOH_TDrive + 1 && IOH_MultiIO == IOH_TDrive + 2, "the TDrive 0.9.0.80/81 entries map from IOH_TDrive");
+   static const uint8_t OldSets[3] = { mioTDriveKernal | mioSwiftLink, mioTDriveKernal | mioSwiftLink | mioREU, mioTDriveKernal | mioREU };
+   const int Old = (int)Saved - IOH_TDrive;   // 1-4: TDrive+SwiftLink, TDrive+SwiftLink+REU, TDrive+REU, TDrive Agent
+   if (Old == 4) return IOH_TDriveAgent;
+   if (Old >= 1 && Old <= 3 && !(Old == 2 && SavedMask)) { *Mask = OldSets[Old - 1]; return IOH_MultiIO; }
+#endif
+   return Saved > LastSelectableIOH ? (uint8_t)IOH_None : Saved;
+}
+
 // ---- The Special IO list ---------------------------------------------------------------------------------------------------
 // The single services keep their own entries (SwiftLink, the MIDI types, the REU, GeoRAM, USB Mouse...); the two TDrive handlers
 // are left out of the a/A list (TDrive is chosen in Multi IO) but still run TDrive alone: TDrive Config, the C128, older settings.
