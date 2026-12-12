@@ -35,20 +35,20 @@ FLASHMEM void PrintResetSnapshot()
 }
 #endif
 
+//menu programs paired with a Multi IO set run it, with the default set's TDrive, Kernal Replace and Debug; Multi IO runs the saved
+//set (TDriveSwift_Remap, IOH_MultiIO.c)
+#define IOHandlerInit(h) IOHandlerInit(TDriveSwift_Remap(h))
 void IOHandlerNextInit()
 {
    Printf_dbg("Default IO Handler\n");
    IOHandlerInit(IO1[rwRegNextIOHndlr]);
 }
 
-#ifdef TDrive_Any
-   //menu programs keep the virtual drive: SwiftLink / REU ones get the matching TDrive Special IO (TDriveSwift_Remap)
-   #define IOHandlerInit(h) IOHandlerInit(TDriveSwift_Remap(h))
-#endif
 void IOHandlerSelectInit()
 { //called after cart loaded, PRG x-fer finished, or exit to basic (rsIOHWSelInit)
    PendingfBusSnoop = NULL; //clean slate for whatever InitHndlr below is about to stage
-   if (IO1[rWRegCurrMenuWAIT] == rmtTeensy && MenuSource[SelItemFullIdx].ItemType == rtGEOS) IOHandlerInit(GeosIOHandler());
+   //GEOS's own handler as it is: (IOHandlerInit) skips the macro, so no Multi IO set takes its place
+   if (IO1[rWRegCurrMenuWAIT] == rmtTeensy && MenuSource[SelItemFullIdx].ItemType == rtGEOS) (IOHandlerInit)(GeosIOHandler());
    else if (IO1[rWRegCurrMenuWAIT] == rmtTeensy && MenuSource[SelItemFullIdx].IOHndlrAssoc != IOH_None)
    {
       Printf_dbg("IO Handler set by Teensy Menu\n");
@@ -56,9 +56,7 @@ void IOHandlerSelectInit()
    }
    else IOHandlerNextInit();
 }
-#ifdef TDrive_Any
-   #undef IOHandlerInit
-#endif
+#undef IOHandlerInit
 
 void IOHandlerInit(uint8_t NewIOHandler)
 { //called from above and directly from SetUpMainMenuROM

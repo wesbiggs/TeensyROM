@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
-// tdrive_reu_harness: the REU registers with TDrive KERNAL in a Multi IO set (IO2Hndlr_TDriveREU), where the bus snoop is shared with the
-// replacement KERNAL's check, driven from stdin one command a line:
-//   kernal 0       the KERNAL check holds the bus snoop, as a PRG launch with TDrive KERNAL and the REU leaves it
+// reu_snoop_share_harness: the REU registers with TDrive KERNAL or Kernal Replace in a Multi IO set (IO2Hndlr_SnoopREU), where the bus
+// snoop is shared with the replacement KERNAL's check, driven from stdin one command a line:
+//   kernal 0       the KERNAL check holds the bus snoop, as a PRG launch with a KERNAL and the REU leaves it
 //   d VALUE        the byte the C64 drives on the next IO2 write
 //   w OFFSET       an IO2 write of that byte
 //   r OFFSET       an IO2 read
@@ -75,9 +75,7 @@ static uint8_t DataPortWaitRead() { return WriteData; }
 
 #include "../MinimalBoot/Common/IO_Handlers/IOH_REU.c"
 
-#define VIO_WIN_OFS 0x80
-static void IO2Hndlr_TDrive(uint8_t, bool) {}
-#include "../MinimalBoot/Common/IO_Handlers/IOH_TDriveREU.c"
+#include "../MinimalBoot/Common/IO_Handlers/REUSnoopShare.c"
 
 static uint8_t BankRAM[MAX_REU_BANKS][RAM_Bank_Size];
 static bool KernalCheck(uint16_t, bool) { return false; }
@@ -93,11 +91,11 @@ int main()
    {
       if (!strcmp(Command, "kernal")) fBusSnoop = &KernalCheck;
       else if (!strcmp(Command, "d")) WriteData = Value;
-      else if (!strcmp(Command, "w")) IO2Hndlr_TDriveREU(Value, false);
-      else if (!strcmp(Command, "r")) IO2Hndlr_TDriveREU(Value, true);
+      else if (!strcmp(Command, "w")) IO2Hndlr_SnoopREU(Value, false);
+      else if (!strcmp(Command, "r")) IO2Hndlr_SnoopREU(Value, true);
       else if (!strcmp(Command, "ff00")) printf("%s\n", fBusSnoop && fBusSnoop(0xff00, false) ? "transfer" : "none");
       else if (!strcmp(Command, "snoop"))
-         printf("%s\n", fBusSnoop == &KernalCheck ? "kernal" : fBusSnoop == &TDREU_Snoop ? "armed" : fBusSnoop ? "other" : "none");
+         printf("%s\n", fBusSnoop == &KernalCheck ? "kernal" : fBusSnoop == &REUShare_Snoop ? "armed" : fBusSnoop ? "other" : "none");
       else return 1;
    }
    return 0;

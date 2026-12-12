@@ -51,25 +51,26 @@ ShowTRSettings:
    lda TblEscC+EscNameColor
    sta $0286  ;set text color
 
-   ldx #5  ;row Special IO
-   ldy #19 ;col
-   clc
-   jsr SetCursor
-   lda #rsstNextIOHndlrName
-   jsr PrintSerialString
-
-   ;rows 6-9: the Multi IO set. rsstMultiIO holds eight fields, each ending in a 0: the state of each service h-n
-   ;(On, Off, or -- where it can't fit) and then the MIDI type (o). Print each field next to its key in turn.
+   ;rows 5-9: Special IO and the Multi IO set. rsstMultiIO holds nine fields, each ending in a 0: Special IO On or Off (a),
+   ;then the setting of each row h-o (Off, On, a MIDI type, an REU size, a TDrive, or -- where it can't fit beside the rest).
+   ;Print each field next to its key in turn; while Special IO is Off the settings are kept, and shown in dark grey.
    lda #rsstMultiIO
    sta rwRegSerialString+IO1Port   ;selects message and resets to start of string
-   +MultiIOField 6, 15  ;h MIDI
-   +MultiIOField 7, 15  ;i SwiftLink
-   +MultiIOField 8, 15  ;j REU
-   +MultiIOField 9, 15  ;k GeoRAM
-   +MultiIOField 6, 36  ;l USB Mouse
-   +MultiIOField 7, 36  ;m TDrive KERNAL
-   +MultiIOField 8, 36  ;n TDrive Agent
-   +MultiIOField 9, 27  ;o MIDI type
+   +MultiIOField 5, 14  ;a Special IO
+   lda rwRegNextIOHndlr+IO1Port
+   bne +
+   lda #PokeDrkGrey
+   sta $0286  ;Special IO is Off: grey the settings
++  +MultiIOField 6, 14  ;h MIDI
+   +MultiIOField 7, 14  ;i SwiftLink
+   +MultiIOField 8, 14  ;j REU
+   +MultiIOField 9, 14  ;k GeoRAM
+   +MultiIOField 7, 34  ;l Kernal Replace
+   +MultiIOField 8, 34  ;m TDrive
+   +MultiIOField 9, 34  ;n Debug
+   +MultiIOField 5, 34  ;o USB Mouse
+   lda TblEscC+EscNameColor
+   sta $0286  ;set text color back
 
    ldx #15 ;row Host Serial Control
    ldy #SetValColumn ;col
@@ -142,7 +143,7 @@ WaitTRSettingsKey:
    jsr GetIn    
    beq WaitTRSettingsKey
 
-+  cmp #'a'  ;Special IO Increment
++  cmp #'a'  ;Special IO Increment (the list is Off and On, so a and A both switch it)
    bne +
    ;inc rwRegNextIOHndlr+IO1Port ;inc causes Rd(old),Wr(old),Wr(new)   sequential writes=bad for waiting function
    ldx rwRegNextIOHndlr+IO1Port
@@ -160,25 +161,13 @@ WaitTRSettingsKey:
    jsr WaitForTRWaitMsg
    jmp ShowTRSettings  
 
-+  cmp #'h'  ;h-n: switch a service of the Multi IO set, bits 0-6 of RegMultiIOBits (MIDI ... TDrive Agent)
++  cmp #'h'  ;h-o: step a row of the Multi IO set (RegMultiIORows: MIDI ... USB Mouse) to its next setting that fits
    bcc +
-   cmp #'n'+1
+   cmp #'o'+1
    bcs +
    sec
    sbc #'h'
-   tay
-   lda #1
--  dey
-   bmi ++
-   asl
-   bne - ;always
-++ sta wRegMultiIOToggle+IO1Port ;TR code refuses a service that can't fit, and selects Multi IO
-   jsr WaitForTRWaitMsg
-   jmp ShowTRSettings  
-
-+  cmp #'o'  ;the Multi IO set's MIDI type: the next one that fits
-   bne +
-   sta wRegMultiIOMIDINext+IO1Port
+   sta wRegMultiIOToggle+IO1Port ;TR code skips settings that can't fit, and changes nothing while Special IO is Off
    jsr WaitForTRWaitMsg
    jmp ShowTRSettings  
 
@@ -295,12 +284,12 @@ MsgTRSettings:
    !tx EscC,EscSourcesColor, ChrRvsOn, " Config: TeensyROM General ", ChrReturn, ChrReturn
    
    !tx EscC,EscTimeColor,  " Emulation Selections:", ChrReturn
-   !tx EscC,EscArgSpaces+2, EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "a/A", ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, "Special IO:", ChrReturn
-   ;rows 6-9: the Multi IO set; states printed at cols 15 and 36 (MIDI type at 27) from rsstMultiIO
-   !tx EscC,EscArgSpaces+1, EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "h", ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, "      MIDI:", EscC,EscArgSpaces+4, EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "l", ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, "    USB Mouse:", ChrReturn
-   !tx EscC,EscArgSpaces+1, EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "i", ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, " SwiftLink:", EscC,EscArgSpaces+4, EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "m", ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, "TDrive KERNAL:", ChrReturn
-   !tx EscC,EscArgSpaces+1, EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "j", ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, "       REU:", EscC,EscArgSpaces+4, EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "n", ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, " TDrive Agent:", ChrReturn
-   !tx EscC,EscArgSpaces+1, EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "k", ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, "    GeoRAM:", EscC,EscArgSpaces+4, EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "o", ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, "MIDI:", ChrReturn
+   ;rows 5-9: Special IO and the Multi IO set; settings printed at cols 14 and 34 from rsstMultiIO
+   !tx EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "a", ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, "Special IO:", EscC,EscArgSpaces+5, EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "o", ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, "  USB Mouse:", ChrReturn
+   !tx EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "h", ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, "      MIDI:", ChrReturn
+   !tx EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "i", ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, " SwiftLink:", EscC,EscArgSpaces+5, EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "l", ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, "Kernal Repl:", ChrReturn
+   !tx EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "j", ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, "       REU:", EscC,EscArgSpaces+5, EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "m", ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, "     TDrive:", ChrReturn
+   !tx EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "k", ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, "    GeoRAM:", EscC,EscArgSpaces+5, EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "n", ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, "      Debug:", ChrReturn
 
    !tx EscC,EscSourcesColor,  "  Kernal replace file: ('K' to sel)", ChrReturn, ChrReturn
    !tx EscC,EscSourcesColor,  "  REU Pre-load/save file: ('R' to sel)", ChrReturn, ChrReturn

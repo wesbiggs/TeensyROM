@@ -2,7 +2,7 @@
 // Runs the Settings menu (SettingsMenu.prg, from its committed header) on the host 6502 with a stand-in for the KERNAL's
 // screen editor (CHROUT, PLOT, GETIN) and a mocked TeensyROM in IO1. The Multi IO set comes from the real IOServices.h
 // through io_services_harness.cpp, built for the TR or the TR+. Used by settings-menu-run.test.mjs, and from a shell:
-//   node tools/c64/settings-sim.mjs [tr|tr-plus] [keys...]    e.g. node tools/c64/settings-sim.mjs tr-plus 2 j l
+//   node tools/c64/settings-sim.mjs [tr|tr-plus] [keys...]    e.g. node tools/c64/settings-sim.mjs tr-plus 2 a j m
 // prints the screen after the menu starts and after each key (keys are PETSCII characters, or names like crsr-right).
 import fs from 'node:fs';
 import os from 'node:os';
@@ -41,10 +41,13 @@ const toPetscii = (c) => (c >= 0x61 && c <= 0x7a ? c - 0x20 : c >= 0x41 && c <= 
 const KEYS = { 'crsr-right': 29, 'crsr-left': 157, 'crsr-down': 17, 'crsr-up': 145, return: 13, f1: 133, f7: 136, stop: 3 };
 export const key = (k) => (KEYS[k] ?? (k.length === 1 ? toPetscii(k.charCodeAt(0)) : Number(k)));
 
+// IOH_MultiIO in each board's enumIOHandlers (Menu_Regs.h); the a/A list is IOH_None (Special IO Off) and this (On)
+const IOH_MULTIIO = { tr: 10, 'tr-plus': 14 };
+
 const COLOR_CODES = { 144: 0, 5: 1, 28: 2, 159: 3, 156: 4, 30: 5, 31: 6, 158: 7, 129: 8, 149: 9, 150: 10, 151: 11, 152: 12, 153: 13, 154: 14, 155: 15 };
 
 export class SettingsSim {
-  constructor({ board = 'tr-plus', mask = 0, cfg = 0, ioh = null, prg = loadPrg() } = {}) {
+  constructor({ board = 'tr-plus', mask = 0, cfg = 0, on = false, prg = loadPrg() } = {}) {
     this.board = board;
     this.mask = mask;
     this.cfg = cfg;
@@ -56,8 +59,7 @@ export class SettingsSim {
     this.io1 = new Uint8Array(256);
     this.io1[R.rwRegStatus] = R.rsReady;
     for (let i = 0; i < R.NumColorRefs; i++) this.io1[R.rwRegColorRefStart + i] = [6, 14, 1, 7, 3, 13, 5][i] ?? 1;
-    this.io1[R.rwRegNextIOHndlr] = 0;
-    this.iohName = ioh ?? 'None';   // rsstNextIOHndlrName
+    this.io1[R.rwRegNextIOHndlr] = on ? IOH_MULTIIO[board] : 0;
     this.serial = []; this.serialAt = 0;
     this.row = 0; this.col = 0; this.rvs = false;
     this.keys = [];
@@ -66,6 +68,8 @@ export class SettingsSim {
     this.tod = 0;
     this.cpu = new Mos6502({ read: (a) => this.read(a), write: (a, v) => this.write(a, v) });
   }
+
+  get on() { return this.io1[R.rwRegNextIOHndlr] === IOH_MULTIIO[this.board]; }
 
   read(a) {
     if (a >= 0xde00 && a <= 0xdeff) return this.io1Read(a & 0xff);
@@ -97,9 +101,10 @@ export class SettingsSim {
     switch (r) {
       case R.rwRegSerialString:
         if (v === R.rsstMultiIO) {
-          const fields = [...ios(this.board, `describe ${this.mask} ${this.cfg}`).matchAll(/"([^"]*)"/g)].map((m) => m[1]);
+          const fields = [...ios(this.board, `describe ${this.on ? 1 : 0} ${this.mask} ${this.cfg}`).matchAll(/"([^"]*)"/g)]
+            .map((m) => m[1]);
           this.select(fields.join('\0') + '\0');
-        } else if (v === R.rsstNextIOHndlrName) this.select(this.iohName);
+        } else if (v === R.rsstNextIOHndlrName) this.select(this.on ? 'Multi IO' : 'None');
         else if (v >= R.rsstBannerMenu && v <= R.rsstBannerTest) {   // MakeBannerRow: centered in 40 columns
           const t = `TeensyROM 0.9.1${['', ' Settings', ' Help', ' Test'][v - R.rsstBannerMenu]}`;
           this.select(t.padStart(20 + (t.length >> 1)).padEnd(40));
@@ -109,16 +114,13 @@ export class SettingsSim {
         this.select(`<control ${v}>`);
         this.io1[R.rwRegStatus] = R.rsReady;
         return;
-      case R.wRegMultiIOToggle:
-        this.log.push(`toggle ${v}`);
-        this.mask = Number(ios(this.board, `toggle ${this.mask} ${this.cfg} ${v}`));
-        this.iohName = 'Multi IO';   // the firmware selects Multi IO with any switch
+      case R.wRegMultiIOToggle:   // step a row; nothing while Special IO is Off
+        this.log.push(`row ${v}`);
+        if (this.on) [this.mask, this.cfg] = ios(this.board, `steprow ${this.mask} ${this.cfg} ${v}`).split(' ').map(Number);
         this.io1[R.rwRegStatus] = R.rsReady;
         return;
-      case R.wRegMultiIOMIDINext:
-        this.log.push('midinext');
-        this.cfg = Number(ios(this.board, `midinext ${this.mask} ${this.cfg}`));
-        this.iohName = 'Multi IO';
+      case R.rwRegNextIOHndlr:    // a/A step the list, which is Off and On, so either switches it
+        this.io1[r] = this.on ? 0 : IOH_MULTIIO[this.board];
         this.io1[R.rwRegStatus] = R.rsReady;
         return;
       case R.rwRegStatus:
@@ -198,6 +200,8 @@ export class SettingsSim {
     return d[0] * 1000 + d[1] * 100 + d[2] * 10 + d[3];
   }
   press(k) { this.idleGets = 0; this.keys.push(typeof k === 'number' ? k : key(k)); return this.run(); }
+
+  color(row, col) { return this.ram[0xd800 + row * 40 + col] & 15; }
 
   screen() {
     const rows = [];

@@ -1900,7 +1900,7 @@ FASTRUN void IO1Hndlr_TDrive(uint8_t Address, bool R_Wn)
 FASTRUN void IO2Hndlr_TDrive(uint8_t Address, bool R_Wn)
 {
    Address -= VIO_WIN_OFS;                                 // window at $DF80-$DFFF; $DF00-$DF7F wraps past it: open bus
-   if (!vioReady || Address >= VIO_WIN) return;           // (the REU's registers under Multi IO, IOH_TDriveREU.c)
+   if (!vioReady || Address >= VIO_WIN) return;           // (the REU's registers under Multi IO, REUSnoopShare.c)
    if (R_Wn) DataPortWriteWaitLog(vioHot.window[Address]);   // straight from the struct, as in IO1Hndlr_TDrive
    else
    {

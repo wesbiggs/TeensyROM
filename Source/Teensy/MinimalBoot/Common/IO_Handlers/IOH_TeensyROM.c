@@ -55,8 +55,7 @@ const unsigned char *LOROM_Image = NULL;
 volatile uint8_t eepDataToWrite;
 volatile uint16_t eepAddrToWrite;
 #ifndef MinimumBuild
-#define MultiIOReqMIDINext 0x100
-volatile uint16_t MultiIORequest;   //wRegMultiIOToggle's bit, or MultiIOReqMIDINext, for MultiIOChange() (IOH_MultiIO.c)
+volatile uint8_t MultiIORequest;    //wRegMultiIOToggle's row (RegMultiIORows), for MultiIOChange() (IOH_MultiIO.c)
 char MultiIODescr[IOS_DescribeSize] = "";   //rsstMultiIO
 void MultiIOLoadSaved();            //IOH_MultiIO.c
 #endif
@@ -733,7 +732,7 @@ void IO1Hndlr_TeensyROM(uint8_t Address, bool R_Wn)
             if (Data & 0x80) Data = LastSelectableIOH; //wrap around to last item if negative
             else if (Data > LastSelectableIOH) Data = 0; //wrap around to first item if above max
 #else
-            //a/A step one entry, skipping the TDrive handlers (TDrive is in Multi IO), and wrap; other values are set as they are
+            //a/A step one entry of the list (None and Multi IO: Special IO Off / On) and wrap; other values are set as they are
             Data = IOS_Step(IO1[rwRegNextIOHndlr], Data, LastSelectableIOH);
 #endif
             IO1[rwRegNextIOHndlr]= Data;
@@ -742,12 +741,8 @@ void IO1Hndlr_TeensyROM(uint8_t Address, bool R_Wn)
             IO1[rwRegStatus] = rsWriteEEPROM; //work this in the main code
             break;
 #ifndef MinimumBuild
-         case wRegMultiIOToggle: //switch one service of the Multi IO set (worked in the main code: the IO map check is too slow here)
+         case wRegMultiIOToggle: //step one row of the Multi IO set (worked in the main code: the IO map check is too slow here)
             MultiIORequest = Data;
-            IO1[rwRegStatus] = rsMultiIOChange;
-            break;
-         case wRegMultiIOMIDINext: //the Multi IO set's MIDI type to the next one that fits
-            MultiIORequest = MultiIOReqMIDINext;
             IO1[rwRegStatus] = rsMultiIOChange;
             break;
 #endif
@@ -862,7 +857,8 @@ void IO1Hndlr_TeensyROM(uint8_t Address, bool R_Wn)
                }
                   break;
 #ifndef MinimumBuild
-               case rsstMultiIO: //built in the main code whenever the set changes (MultiIOShowSet, IOH_MultiIO.c)
+               case rsstMultiIO: //built in the main code whenever the set changes (MultiIOShowSet, IOH_MultiIO.c); a/A changes On / Off alone
+                  IOS_PutOnOff(MultiIODescr, IO1[rwRegNextIOHndlr] == IOH_MultiIO);
                   ptrSerialString = MultiIODescr;
                   break;
 #endif

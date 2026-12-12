@@ -1,20 +1,21 @@
 // SPDX-License-Identifier: MIT
 // io_services_harness: the Multi IO service sets of IO_Handlers/IOServices.h with the real Menu_Regs.h, built once with the
-// TR+ flags (-DTRPLUS) and once without (the TR). Commands from stdin, one a line; masks and types as numbers, handlers by name:
-//   board                  IOS_BoardBits
-//   fits MASK TYPE         "fits" or "no" (TYPE: the MIDI type, miocMIDIDatel..miocMIDINamesoftIRQ)
-//   fitting TYPE           every mask 0..255 that fits with TYPE, space separated
-//   toggle MASK TYPE BIT   the set after wRegMultiIOToggle is written with BIT
-//   midinext MASK TYPE     the MIDI type after wRegMultiIOMIDINext is written
-//   map MASK TYPE          "IO1|IO2 LO HI SERVICE" for each run of registers one service answers
-//   describe MASK TYPE     the rsstMultiIO fields, each in quotes, space separated
-//   list                   the a/A list from IOH_None, stepping up until it wraps
-//   step OLD NEW           rwRegNextIOHndlr after the settings page writes NEW over OLD
-//   maskof IOH             "MASK TYPE" the set a single or older TDrive handler runs (TYPE only changes for a MIDI one)
-//   launch DEFMASK PROG    the set a menu program paired with PROG runs with under the default set DEFMASK, and "fits" or "no"
-//   describesize           IOS_DescribeSize
-//   saved RAWMASK RAWCFG   "MASK TYPE" the set and MIDI type that saved EEPROM bytes run (IOS_SavedMask, IOS_SavedCfg)
-//   migrate IOH MASK       "IOH MASK" the Special IO and set an older build's saved IOH (a number) moves to (IOS_MigrateIOH)
+// TR+ flags (-DTRPLUS) and once without (the TR). Commands from stdin, one a line; masks and cfg bytes as numbers, handlers and
+// menu sets by name:
+//   board                    IOS_BoardBits
+//   fits MASK CFG            "fits" or "no" (CFG: the MIDI type, miocMIDIDatel..miocMIDINamesoftIRQ, and miocREU128)
+//   fitting CFG              every mask 0..511 that fits with CFG, space separated
+//   steprow MASK CFG ROW     "MASK CFG" after wRegMultiIOToggle is written with ROW (RegMultiIORows)
+//   map MASK CFG             "IO1|IO2 LO HI SERVICE" for each run of registers one service answers
+//   describe ON MASK CFG     the rsstMultiIO fields, each in quotes, space separated, then the bytes they take
+//   list                     the a/A list from IOH_None, stepping up until it wraps
+//   step OLD NEW             rwRegNextIOHndlr after the settings page writes NEW over OLD
+//   maskof IOH               "MASK CFG" the set a single-service or TDrive handler runs, from cfg 0
+//   menuset MIO              "MASK CFG" a menu program's own set (IOS_MenuSet), from cfg 0
+//   launch DEFMASK MIO       the set a menu program with that set runs with under the default set DEFMASK, and "fits" or "no"
+//   describesize             IOS_DescribeSize
+//   saved LO HI RAWCFG       "MASK CFG" the set and cfg that saved EEPROM bytes run (IOS_SavedMask, IOS_SavedCfg)
+//   migrate IOH VER MASK CFG "IOH MASK CFG" what an older build's saved IOH (a number), set and cfg move to (IOS_MigrateIOH)
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -42,6 +43,7 @@ static const Named Names[] =
    N(IOH_REU), N(IOH_KernalReplace), N(IOH_REU_TRPage), N(IOH_TDrive),
 #endif
    N(IOH_TDriveAgent), N(IOH_MultiIO), N(IOH_TeensyROM), N(IOH_EasyFlash),
+   N(MIO_SwiftLink), N(MIO_USBMouse), N(MIO_REU), N(MIO_MIDIDatel), N(MIO_MIDISequential), N(MIO_MIDIPassport), N(MIO_TDrive),
 #undef N
 };
 
@@ -61,6 +63,7 @@ static int IdOf(const char *Name)
 }
 
 static uint8_t Num(const char *s) { return (uint8_t)strtoul(s, nullptr, 0); }
+static IOSMask Mask16(const char *s) { return (IOSMask)strtoul(s, nullptr, 0); }
 
 static void PrintRuns(const char *Page, const uint8_t *Own)
 {
@@ -77,37 +80,42 @@ static void PrintRuns(const char *Page, const uint8_t *Own)
 
 int main()
 {
-   char Line[128], A[48], B[48], C[48];
+   char Line[160], A[48], B[48], C[48], D[48];
    while (fgets(Line, sizeof Line, stdin))
    {
       char Cmd[16] = "";
-      A[0] = B[0] = C[0] = 0;
-      if (sscanf(Line, "%15s %47s %47s %47s", Cmd, A, B, C) < 1) continue;
+      A[0] = B[0] = C[0] = D[0] = 0;
+      if (sscanf(Line, "%15s %47s %47s %47s %47s", Cmd, A, B, C, D) < 1) continue;
       std::string c = Cmd;
       if (c == "board") printf("%u\n", IOS_BoardBits);
-      else if (c == "fits") printf("%s\n", IOS_Fits(Num(A), Num(B)) ? "fits" : "no");
+      else if (c == "fits") printf("%s\n", IOS_Fits(Mask16(A), Num(B)) ? "fits" : "no");
       else if (c == "fitting")
       {
          std::string Out;
-         for (uint16_t m = 0; m < 256; m++)
-            if (IOS_Fits((uint8_t)m, Num(A))) { if (!Out.empty()) Out += ' '; Out += std::to_string(m); }
+         for (uint16_t m = 0; m < (1u << IOS_NumServices); m++)
+            if (IOS_Fits(m, Num(A))) { if (!Out.empty()) Out += ' '; Out += std::to_string(m); }
          printf("%s\n", Out.c_str());
       }
-      else if (c == "toggle") printf("%u\n", IOS_Toggle(Num(A), Num(B), Num(C)));
-      else if (c == "midinext") printf("%u\n", IOS_NextMIDIType(Num(A), Num(B)));
+      else if (c == "steprow")
+      {
+         IOSMask Mask = Mask16(A);
+         uint8_t Cfg = Num(B);
+         IOS_StepRow(&Mask, &Cfg, Num(C));
+         printf("%u %u\n", Mask, Cfg);
+      }
       else if (c == "map")
       {
          uint8_t Own1[256], Own2[256];
-         IOS_Map(Num(A), Num(B), Own1, Own2);
+         IOS_Map(Mask16(A), Num(B), Own1, Own2);
          PrintRuns("IO1", Own1);
          PrintRuns("IO2", Own2);
       }
       else if (c == "describe")
       {
          char Buf[IOS_DescribeSize];
-         IOS_Describe(Buf, Num(A), Num(B));
+         IOS_Describe(Buf, Num(A) != 0, Mask16(B), Num(C));
          const char *p = Buf;
-         for (uint8_t f = 0; f <= IOS_NumServices; f++) { printf(f ? " \"%s\"" : "\"%s\"", p); p += strlen(p) + 1; }
+         for (uint8_t f = 0; f <= mrowNum; f++) { printf(f ? " \"%s\"" : "\"%s\"", p); p += strlen(p) + 1; }
          printf(" %d\n", (int)(p - Buf));
       }
       else if (c == "list")
@@ -119,26 +127,33 @@ int main()
       else if (c == "maskof")
       {
          uint8_t Cfg = 0;
-         const uint8_t Mask = IOS_MaskOf((uint8_t)IdOf(A), &Cfg);
+         const IOSMask Mask = IOS_MaskOf((uint8_t)IdOf(A), &Cfg);
+         printf("%u %u\n", Mask, Cfg);
+      }
+      else if (c == "menuset")
+      {
+         uint8_t Cfg = 0;
+         const IOSMask Mask = IOS_MenuSet((uint8_t)IdOf(A), &Cfg);
          printf("%u %u\n", Mask, Cfg);
       }
       else if (c == "launch")
       {
          uint8_t Cfg = 0;
-         const uint8_t Mask = IOS_LaunchMask(Num(A), IOS_MaskOf((uint8_t)IdOf(B), &Cfg));
+         const IOSMask Mask = IOS_LaunchMask(Mask16(A), IOS_MenuSet((uint8_t)IdOf(B), &Cfg));
          printf("%u %s\n", Mask, IOS_Fits(Mask, Cfg) ? "fits" : "no");
       }
       else if (c == "describesize") printf("%d\n", (int)IOS_DescribeSize);
       else if (c == "saved")
       {
-         const uint8_t Cfg = IOS_SavedCfg(Num(B));
-         printf("%u %u\n", IOS_SavedMask(Num(A), Cfg), Cfg);
+         const uint8_t Cfg = IOS_SavedCfg(Num(C));
+         printf("%u %u\n", IOS_SavedMask(Num(A), Num(B), Cfg), Cfg);
       }
       else if (c == "migrate")
       {
-         uint8_t Mask = 0;
-         const uint8_t Ioh = IOS_MigrateIOH(Num(A), Num(B), &Mask);
-         printf("%s %u\n", NameOf(Ioh), Mask);
+         IOSMask Mask = Mask16(C);
+         uint8_t Cfg = Num(D);
+         const uint8_t Ioh = IOS_MigrateIOH(Num(A), Num(B), &Mask, &Cfg);
+         printf("%s %u %u\n", NameOf(Ioh), Mask, Cfg);
       }
       else { fprintf(stderr, "unknown command %s\n", Cmd); return 1; }
    }

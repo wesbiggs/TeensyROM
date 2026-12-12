@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
-// The Multi IO service sets (IO_Handlers/IOServices.h): which services each board runs together, the settings page switches
-// and their states, the a/A list without the TDrive handlers, menu launches that keep TDrive, and that the IO map agrees with
-// the handlers' own register splits.
+// The Multi IO service sets (IO_Handlers/IOServices.h): which services each board runs together, the settings page's rows and
+// their settings, the a/A list cut to Special IO Off / On, menu programs' sets and the default services they keep, older settings
+// moving over, and that the IO map agrees with the handlers' own register splits.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -36,32 +36,32 @@ function run(board, lines) {
   return ran.stdout.split(/\r?\n/).filter(Boolean);
 }
 
-const MIDI = 1, SWIFT = 2, REU = 4, GEORAM = 8, MOUSE = 16, KERNAL = 32, AGENT = 64, RESERVED = 128;
-const DATEL = 0, SEQUENTIAL = 1, PASSPORT = 2, NAMESOFT = 3;
+const MIDI = 1, SWIFT = 2, REU = 4, GEORAM = 8, MOUSE = 16, KERNAL = 32, AGENT = 64, KREPL = 128, DEBUG = 256;
+const DATEL = 0, SEQUENTIAL = 1, PASSPORT = 2, NAMESOFT = 3, REU128 = 4;
 const TYPES = [DATEL, SEQUENTIAL, PASSPORT, NAMESOFT];
+const ROW = { midi: 0, swift: 1, reu: 2, georam: 3, krepl: 4, tdrive: 5, debug: 6, mouse: 7 };
 
-const fits = (board, mask, type = DATEL) => run(board, [`fits ${mask} ${type}`])[0] === 'fits';
+const fits = (board, mask, cfg = DATEL) => run(board, [`fits ${mask} ${cfg}`])[0] === 'fits';
+const steps = (board, mask, cfg, row, n) => {
+  const out = [];
+  for (let i = 0; i < n; i++) {
+    [mask, cfg] = run(board, [`steprow ${mask} ${cfg} ${row}`])[0].split(' ').map(Number);
+    out.push(`${mask} ${cfg}`);
+  }
+  return out;
+};
 
-test('the REU and TDrive KERNAL are TR+ only, GeoRAM TR only; bit 7 is reserved', { skip }, () => {
-  assert.deepEqual(run('tr-plus', ['board']), [String(MIDI | SWIFT | REU | MOUSE | KERNAL | AGENT)]);
-  assert.deepEqual(run('tr', ['board']), [String(MIDI | SWIFT | GEORAM | MOUSE | AGENT)]);
-  for (const board of ['tr', 'tr-plus']) {
-    assert.ok(!fits(board, RESERVED));
-    assert.deepEqual(run(board, [`toggle 0 0 ${RESERVED}`]), ['0']);
-  }
-  for (const bit of [REU, KERNAL]) {
-    assert.ok(!fits('tr', bit), `bit ${bit} on the TR`);
-    assert.deepEqual(run('tr', [`toggle 0 0 ${bit}`]), ['0']);
-  }
-  assert.ok(!fits('tr-plus', GEORAM), 'the TR+ uses the REU instead');
-  assert.deepEqual(run('tr-plus', [`toggle 0 0 ${GEORAM}`, `toggle ${REU} 0 ${GEORAM}`]), ['0', String(REU)]);
+test('the REU, Kernal Replace and TDrive KERNAL are TR+ only; GeoRAM, Debug and the rest run on both', { skip }, () => {
+  assert.deepEqual(run('tr-plus', ['board']), [String(MIDI | SWIFT | REU | GEORAM | MOUSE | KERNAL | AGENT | KREPL | DEBUG)]);
+  assert.deepEqual(run('tr', ['board']), [String(MIDI | SWIFT | GEORAM | MOUSE | AGENT | DEBUG)]);
+  for (const bit of [REU, KERNAL, KREPL]) assert.ok(!fits('tr', bit), `bit ${bit} on the TR`);
+  assert.ok(!fits('tr', 512) && !fits('tr-plus', 512), 'no tenth service');
 });
 
-test('every service runs on its own, MIDI as each type', { skip }, () => {
-  for (const bit of [SWIFT, REU, MOUSE, KERNAL, AGENT]) assert.ok(fits('tr-plus', bit), `bit ${bit}`);
-  for (const bit of [SWIFT, GEORAM, MOUSE, AGENT]) assert.ok(fits('tr', bit), `bit ${bit}`);
-  assert.ok(fits('tr', GEORAM | MOUSE), 'GeoRAM and the mouse on the TR');
-  assert.ok(!fits('tr', GEORAM | AGENT), 'GeoRAM fills IO1 on the TR too');
+test('every service runs on its own, MIDI as each type and the REU at both sizes', { skip }, () => {
+  for (const bit of [SWIFT, REU, GEORAM, MOUSE, KERNAL, AGENT, KREPL, DEBUG]) assert.ok(fits('tr-plus', bit), `bit ${bit}`);
+  for (const bit of [SWIFT, GEORAM, MOUSE, AGENT, DEBUG]) assert.ok(fits('tr', bit), `bit ${bit}`);
+  assert.ok(fits('tr-plus', REU, REU128));
   for (const type of TYPES) {
     assert.ok(fits('tr-plus', MIDI, type));
     assert.ok(fits('tr', MIDI, type));
@@ -73,16 +73,19 @@ test('MIDI sits beside SwiftLink only as a Passport interface', { skip }, () => 
   assert.deepEqual(TYPES.map((t) => fits('tr', MIDI | SWIFT, t)), [false, false, true, false]);
 });
 
-test('TR+: sets that share a register or a resource are kept apart', { skip }, () => {
+test('sets that share a register or a resource are kept apart', { skip }, () => {
   for (const type of TYPES) assert.ok(!fits('tr-plus', MIDI | REU, type), 'MIDI and the REU both drive the IRQ');
   assert.ok(!fits('tr', GEORAM | SWIFT), 'GeoRAM fills IO1');
+  assert.ok(!fits('tr-plus', GEORAM | REU), 'GeoRAM and the REU both take the RAM banks');
   assert.ok(!fits('tr-plus', KERNAL | AGENT), 'one TDrive at a time');
+  assert.ok(!fits('tr-plus', KERNAL | KREPL), 'TDrive KERNAL and Kernal Replace both own the bus snoop');
+  assert.ok(fits('tr-plus', KREPL | REU | SWIFT), 'Kernal Replace shares the snoop with the REU, and answers no register');
+  assert.ok(fits('tr-plus', KREPL | AGENT), 'Kernal Replace beside the agent');
   assert.ok(fits('tr-plus', AGENT | MOUSE) && fits('tr', AGENT | MOUSE), 'the mouse alone fits below the agent, in IO1');
   assert.ok(!fits('tr-plus', AGENT | REU), 'both answer $DF00-$DF0A');
   assert.ok(!fits('tr-plus', REU | MOUSE | SWIFT), 'beside the REU the mouse moves to IO1');
   assert.ok(fits('tr-plus', REU | MOUSE | KERNAL), 'the mouse alone fits below the TDrive mailbox in IO1');
-  assert.ok(!fits('tr-plus', REU | MOUSE | KERNAL | SWIFT), 'SwiftLink and the mouse both want low IO1');
-  for (const set of [SWIFT | REU | KERNAL, REU | MOUSE, MOUSE | KERNAL | SWIFT, SWIFT | AGENT]) {
+  for (const set of [SWIFT | REU | KERNAL, REU | MOUSE, MOUSE | KERNAL | SWIFT, SWIFT | AGENT, GEORAM | MOUSE]) {
     assert.ok(fits('tr-plus', set), `set ${set}`);
   }
   assert.ok(fits('tr-plus', MIDI | SWIFT | MOUSE | KERNAL, PASSPORT));
@@ -90,91 +93,96 @@ test('TR+: sets that share a register or a resource are kept apart', { skip }, (
   assert.ok(!fits('tr-plus', MIDI | AGENT, PASSPORT));
 });
 
-test('a switch turns one service on or off, and on only when the set still fits', { skip }, () => {
-  assert.deepEqual(run('tr-plus', [
-    `toggle 0 0 ${KERNAL}`, `toggle ${KERNAL} 0 ${SWIFT}`, `toggle ${KERNAL | SWIFT} 0 ${REU}`,
-    `toggle ${KERNAL | SWIFT | REU} 0 ${SWIFT}`, `toggle ${SWIFT} ${DATEL} ${MIDI}`, `toggle ${SWIFT} ${PASSPORT} ${MIDI}`,
-    `toggle 0 0 ${MIDI | SWIFT}`,
-  ]), [KERNAL, KERNAL | SWIFT, KERNAL | SWIFT | REU, KERNAL | REU, SWIFT, MIDI | SWIFT, 0].map(String));
+test('Debug runs beside any set: it answers no register and holds nothing', { skip }, () => {
+  for (const board of ['tr', 'tr-plus']) {
+    const all = run(board, ['fitting 0'])[0].split(' ').map(Number);
+    for (const m of all.filter((m) => !(m & DEBUG))) assert.ok(all.includes(m | DEBUG), `${board} set ${m} with Debug`);
+  }
 });
 
-test('switching on one TDrive switches off the other', { skip }, () => {
-  assert.deepEqual(run('tr-plus', [
-    `toggle ${KERNAL | SWIFT} 0 ${AGENT}`, `toggle ${AGENT | SWIFT} 0 ${KERNAL}`, `toggle ${KERNAL | REU} 0 ${AGENT}`,
-  ]), [AGENT | SWIFT, KERNAL | SWIFT, KERNAL | REU].map(String));
+test('each row steps through its settings, skipping those that do not fit, and back to Off', { skip }, () => {
+  assert.deepEqual(steps('tr-plus', 0, 0, ROW.midi, 5), ['1 0', '1 1', '1 2', '1 3', '0 3']);
+  assert.deepEqual(steps('tr-plus', SWIFT, 0, ROW.midi, 2), [`${SWIFT | MIDI} ${PASSPORT}`, `${SWIFT} ${PASSPORT}`]);
+  assert.deepEqual(steps('tr-plus', 0, 0, ROW.reu, 3), [`${REU} ${REU128}`, `${REU} 0`, '0 0']);
+  assert.deepEqual(steps('tr-plus', 0, 0, ROW.tdrive, 3), [`${KERNAL} 0`, `${AGENT} 0`, '0 0']);
+  assert.deepEqual(steps('tr-plus', KREPL, 0, ROW.tdrive, 2), [`${KREPL | AGENT} 0`, `${KREPL} 0`],
+    'with Kernal Replace on, TDrive skips KERNAL');
+  assert.deepEqual(steps('tr-plus', KERNAL, 0, ROW.krepl, 1), [`${KERNAL} 0`], 'Kernal Replace cannot join TDrive KERNAL');
+  assert.deepEqual(steps('tr-plus', REU, 0, ROW.georam, 1), [`${REU} 0`], 'GeoRAM cannot join the REU');
+  assert.deepEqual(steps('tr-plus', 0, 0, ROW.georam, 2), [`${GEORAM} 0`, '0 0'], 'GeoRAM on the TR+');
+  assert.deepEqual(steps('tr', 0, 0, ROW.tdrive, 2), [`${AGENT} 0`, '0 0'], 'the TR: the agent only');
+  assert.deepEqual(steps('tr', 0, 0, ROW.reu, 1), ['0 0'], 'the TR: no REU');
+  assert.deepEqual(steps('tr-plus', MIDI | AGENT, DATEL, ROW.debug, 2), [`${MIDI | AGENT | DEBUG} ${DATEL}`, `${MIDI | AGENT} ${DATEL}`]);
+  assert.deepEqual(steps('tr-plus', 0, 0, 9, 1), ['0 0'], 'no row past the mouse');
 });
 
-test('the MIDI type key steps to the next type that fits the set', { skip }, () => {
-  assert.deepEqual(run('tr-plus', [
-    'midinext 0 0', 'midinext 0 3', `midinext ${MIDI | SWIFT} ${PASSPORT}`, `midinext ${MIDI | AGENT} ${SEQUENTIAL}`,
-    `midinext ${MIDI | AGENT} ${NAMESOFT}`, `midinext ${SWIFT} ${PASSPORT}`,
-  ]), ['1', '0', String(PASSPORT), String(NAMESOFT), String(DATEL), String(NAMESOFT)]);
-});
-
-test('the settings fields: a state per service in bit order, then the MIDI type, each a fixed width', { skip }, () => {
+test('the settings fields: Special IO On / Off, then each row in key order, each a fixed width', { skip }, () => {
   const size = Number(run('tr-plus', ['describesize'])[0]);
+  const widths = [3, 13, 3, 5, 3, 3, 6, 3, 3];
   const parse = (line) => {
     const fields = [...line.matchAll(/"([^"]*)"/g)].map((m) => m[1]);
-    const used = Number(line.split(' ').at(-1));
-    assert.equal(used, size, 'the fields fill IOS_DescribeSize');
-    assert.deepEqual(fields.slice(0, 7).map((f) => f.length), [3, 3, 3, 3, 3, 3, 3]);
-    assert.equal(fields[7].length, 12);
+    assert.equal(Number(line.split(' ').at(-1)), size, 'the fields fill IOS_DescribeSize');
+    assert.deepEqual(fields.map((f) => f.length), widths);
     return fields.map((f) => f.trimEnd());
   };
-  assert.deepEqual(parse(run('tr-plus', [`describe ${KERNAL | SWIFT} ${PASSPORT}`])[0]),
-    ['Off', 'On', 'Off', '--', 'Off', 'On', 'Off', 'Passport']);
-  assert.deepEqual(parse(run('tr-plus', [`describe ${KERNAL | SWIFT} ${DATEL}`])[0]),
-    ['--', 'On', 'Off', '--', 'Off', 'On', 'Off', 'Datel/Siel']);
-  assert.deepEqual(parse(run('tr', [`describe ${AGENT} ${NAMESOFT}`])[0]),
-    ['Off', 'Off', '--', '--', 'Off', '--', 'On', 'Namesoft IRQ']);
+  //                                                          a      h MIDI          i SwiftLink  j REU  k GeoRAM  l KRepl  m TDrive  n Debug  o Mouse
+  assert.deepEqual(parse(run('tr-plus', [`describe 1 ${KERNAL | SWIFT} ${PASSPORT}`])[0]),
+    ['On', 'Off', 'On', 'Off', '--', '--', 'KERNAL', 'Off', 'Off']);
+  assert.deepEqual(parse(run('tr-plus', [`describe 1 ${MIDI | SWIFT | MOUSE | KERNAL} ${PASSPORT | REU128}`])[0]),
+    ['On', 'Passport/Sent', 'On', '--', '--', '--', 'KERNAL', 'Off', 'On']);
+  assert.deepEqual(parse(run('tr-plus', [`describe 1 ${REU | KREPL | DEBUG} ${REU128}`])[0]),
+    ['On', '--', 'Off', '128KB', '--', 'On', '--', 'On', 'Off'], 'beside the REU only the TDrive KERNAL would fit, and Kernal Replace holds the snoop');
+  assert.deepEqual(parse(run('tr', [`describe 0 ${AGENT} ${NAMESOFT}`])[0]),
+    ['Off', 'Off', 'Off', '--', '--', '--', 'Agent', 'Off', 'Off']);
 });
 
-test('the settings page prints each field where it fits on the line', { skip }, () => {
+test('the settings page prints the nine fields where they fit on the line', { skip }, () => {
   const asm = fs.readFileSync(path.join(import.meta.dirname, '..', '..', 'C64', 'SettingsMenu', 'source', 'Pg_TRSettings.asm'),
     'utf8');
-  const calls = [...asm.matchAll(/^\s*\+MultiIOField\s+(\d+),\s*(\d+)/gm)].map((m) => [Number(m[1]), Number(m[2])]);
-  assert.equal(calls.length, 8);
-  calls.forEach(([, col], i) => assert.ok(col + (i === 7 ? 12 : 3) <= 40, `field ${i} at column ${col}`));
-});
-
-test('the a/A list leaves out the TDrive handlers and ends with Multi IO', { skip }, () => {
-  for (const board of ['tr', 'tr-plus']) {
-    const list = run(board, ['list']);
-    for (const h of ['IOH_TDrive', 'IOH_TDriveAgent']) {
-      assert.ok(!list.includes(h), `${h} in the ${board} list`);
+  const calls = [...asm.matchAll(/^(?:\+)?\s*\+MultiIOField\s+(\d+),\s*(\d+)/gm)].map((m) => [Number(m[1]), Number(m[2])]);
+  const widths = [3, 13, 3, 5, 3, 3, 6, 3, 3];
+  assert.equal(calls.length, widths.length);
+  calls.forEach(([, col], i) => assert.ok(col + widths[i] <= 40, `field ${i} at column ${col}`));
+  const seen = new Set();
+  calls.forEach(([row, col], i) => {
+    for (let c = col; c < col + widths[i]; c++) {
+      assert.ok(!seen.has(`${row}:${c}`), `field ${i} overlaps another at row ${row}, column ${c}`);
+      seen.add(`${row}:${c}`);
     }
-    assert.equal(list[0], 'IOH_None');
-    assert.equal(list.at(-1), 'IOH_MultiIO');
-    assert.equal(list.includes('IOH_GeoRAM'), board === 'tr', `GeoRAM in the ${board} list`);
-  }
-  assert.deepEqual(run('tr-plus', ['step IOH_USBMouse IOH_GeoRAM', 'step IOH_GeoRAM IOH_USBMouse']), ['IOH_REU_TRPage', 'IOH_USBMouse']);
-  assert.deepEqual(run('tr-plus', [
-    'step IOH_USBMouse IOH_TDrive', 'step IOH_MultiIO IOH_TeensyROM', 'step IOH_None IOH_None', 'step IOH_TDrive IOH_TDriveAgent',
-  ]), ['IOH_MultiIO', 'IOH_None', 'IOH_None', 'IOH_MultiIO']);
+  });
 });
 
-test('TR+: the TDrive handlers and single services read as sets that fit', { skip }, () => {
-  const sets = run('tr-plus', [
-    'maskof IOH_TDrive', 'maskof IOH_TDriveAgent',
-    'maskof IOH_REU_TRPage', 'maskof IOH_GeoRAM', 'maskof IOH_MIDI_Passport', 'maskof IOH_EasyFlash',
-  ]);
-  assert.deepEqual(sets, [
-    `${KERNAL} 0`, `${AGENT} 0`,
-    `${REU | MOUSE} 0`, `${GEORAM | MOUSE} 0`, `${MIDI} ${PASSPORT}`, '0 0',
-  ]);
-  for (const line of sets.filter((l) => l !== `${GEORAM | MOUSE} 0`)) {   // GeoRAM: the TR's, so a GeoRAM program runs as it asks
-    const [mask, type] = line.split(' ').map(Number);
-    assert.ok(fits('tr-plus', mask, type), line);
+test('the a/A list holds Special IO Off and On only', { skip }, () => {
+  for (const board of ['tr', 'tr-plus']) {
+    assert.deepEqual(run(board, ['list']), ['IOH_None', 'IOH_MultiIO']);
+    assert.deepEqual(run(board, ['step IOH_None IOH_Swiftlink', 'step IOH_MultiIO IOH_TeensyROM', 'step IOH_MultiIO IOH_TDriveAgent',
+      'step IOH_None IOH_None']), ['IOH_MultiIO', 'IOH_None', 'IOH_None', 'IOH_None']);
+  }
+  assert.deepEqual(run('tr-plus', ['step IOH_USBMouse IOH_TDrive']), ['IOH_MultiIO']);
+});
+
+test('menu programs have sets that fit on their own', { skip }, () => {
+  const sets = ['MIO_SwiftLink', 'MIO_USBMouse', 'MIO_REU', 'MIO_MIDIDatel', 'MIO_MIDISequential', 'MIO_MIDIPassport', 'MIO_TDrive'];
+  assert.deepEqual(run('tr-plus', sets.map((s) => `menuset ${s}`)),
+    [`${SWIFT} 0`, `${MOUSE} 0`, `${REU} 0`, `${MIDI} ${DATEL}`, `${MIDI} ${SEQUENTIAL}`, `${MIDI} ${PASSPORT}`, `${KERNAL} 0`]);
+  assert.deepEqual(run('tr', ['menuset MIO_TDrive', 'menuset MIO_REU']), [`${AGENT} 0`, '0 0']);
+  for (const board of ['tr', 'tr-plus']) {
+    for (const line of run(board, sets.map((s) => `menuset ${s}`)).filter((l) => l !== '0 0')) {
+      const [mask, cfg] = line.split(' ').map(Number);
+      assert.ok(fits(board, mask, cfg), `${board} ${line}`);
+    }
   }
 });
 
-// Programs the menu pairs with a Special IO keep the default set's TDrive, and a SwiftLink one its REU too (TDriveSwift_Remap).
-test('a menu program keeps TDrive, and a SwiftLink one the default REU too', { skip }, () => {
+// Programs the menu pairs with a set keep the default set's TDrive, Kernal Replace and Debug, and a SwiftLink one the REU too.
+test('a menu program keeps the default TDrive, Kernal Replace and Debug, and a SwiftLink one the default REU too', { skip }, () => {
   assert.deepEqual(run('tr-plus', [
-    `launch ${KERNAL | REU} IOH_Swiftlink`, `launch ${KERNAL | SWIFT | REU} IOH_REU`, `launch ${KERNAL} IOH_MIDI_Passport`,
-    `launch ${AGENT} IOH_MIDI_Passport`, `launch ${AGENT | MIDI} IOH_Swiftlink`,
-  ]), [`${KERNAL | SWIFT | REU} fits`, `${KERNAL | REU} fits`, `${KERNAL | MIDI} fits`, `${AGENT | MIDI} no`, `${AGENT | SWIFT} fits`]);
-  assert.deepEqual(run('tr', [`launch ${AGENT} IOH_Swiftlink`]), [`${AGENT | SWIFT} fits`]);
+    `launch ${KERNAL | REU} MIO_SwiftLink`, `launch ${KERNAL | SWIFT | REU} MIO_REU`, `launch ${KERNAL} MIO_MIDIPassport`,
+    `launch ${AGENT} MIO_MIDIPassport`, `launch ${AGENT | MIDI} MIO_SwiftLink`, `launch ${KREPL | DEBUG | GEORAM} MIO_MIDIDatel`,
+    `launch ${KREPL} MIO_TDrive`,
+  ]), [`${KERNAL | SWIFT | REU} fits`, `${KERNAL | REU} fits`, `${KERNAL | MIDI} fits`, `${AGENT | MIDI} no`,
+    `${AGENT | SWIFT} fits`, `${KREPL | DEBUG | MIDI} fits`, `${KREPL | KERNAL} no`]);
+  assert.deepEqual(run('tr', [`launch ${AGENT} MIO_SwiftLink`]), [`${AGENT | SWIFT} fits`]);
 });
 
 function sourceHex(file, name) {
@@ -213,23 +221,31 @@ test('the IO map agrees with the registers the handlers answer', { skip }, () =>
 
 test('saved bytes that were never written, or a set that cannot run here, run nothing', { skip }, () => {
   for (const board of ['tr', 'tr-plus']) {
-    assert.deepEqual(run(board, ['saved 255 255', 'saved 0 0', `saved ${RESERVED | MIDI} 2`]), ['0 3', '0 0', '0 2']);
+    assert.deepEqual(run(board, ['saved 255 255 255', 'saved 0 0 0', 'saved 0 2 0']), ['0 7', '0 0', '0 0'],
+      'unwritten bytes or bits past Debug');
+    assert.deepEqual(run(board, ['saved 0 1 0']), [`${DEBUG} 0`], 'Debug lives in the second byte');
   }
-  // the two TDrives collide on the TR+; the TR has only the agent, so it keeps that
-  assert.deepEqual(run('tr-plus', [`saved ${KERNAL | AGENT} 0`]), ['0 0']);
-  assert.deepEqual(run('tr', [`saved ${KERNAL | AGENT} 0`]), [`${AGENT} 0`]);
-  assert.deepEqual(run('tr-plus', [`saved ${REU | KERNAL} 1`, `saved ${GEORAM} 0`]), [`${REU | KERNAL} 1`, '0 0']);
-  assert.deepEqual(run('tr', [`saved ${GEORAM | MOUSE} 0`, `saved ${REU} 0`]), [`${GEORAM | MOUSE} 0`, '0 0']);
+  assert.deepEqual(run('tr-plus', [`saved ${KERNAL | AGENT} 0 0`, `saved ${KERNAL | KREPL} 0 0`]), ['0 0', '0 0']);
+  assert.deepEqual(run('tr-plus', [`saved ${REU | KERNAL} 0 ${REU128 | SEQUENTIAL}`, `saved ${GEORAM} 0 0`]),
+    [`${REU | KERNAL} ${REU128 | SEQUENTIAL}`, `${GEORAM} 0`]);
+  // the TR has only the agent, so it keeps that from a TR+ set
+  assert.deepEqual(run('tr', [`saved ${KERNAL | AGENT} 0 0`]), [`${AGENT} 0`]);
+  assert.deepEqual(run('tr', [`saved ${GEORAM | MOUSE} 0 0`, `saved ${REU} 0 0`]), [`${GEORAM | MOUSE} 0`, '0 0']);
 });
 
-test('a TR+ Special IO saved by TDrive 0.9.0.80/81 moves to the entry or Multi IO set that runs the same services', { skip }, () => {
-  // that build's TR+ list after USB Mouse (11): TDrive 12, +SwiftLink 13, +SwiftLink+REU 14, +REU 15, TDrive Agent 16, TeensyROM 17
-  const moved = run('tr-plus', ['migrate 11 0', 'migrate 12 0', 'migrate 13 0', 'migrate 14 0', 'migrate 15 0', 'migrate 16 0',
-    'migrate 17 0', `migrate 14 ${REU}`, `migrate 3 ${MIDI}`]);
-  assert.deepEqual(moved, ['IOH_USBMouse 0', 'IOH_TDrive 0', `IOH_MultiIO ${KERNAL | SWIFT}`, `IOH_MultiIO ${KERNAL | SWIFT | REU}`,
-    `IOH_MultiIO ${KERNAL | REU}`, 'IOH_TDriveAgent 0', 'IOH_None 0', `IOH_MultiIO ${REU}`, `IOH_MIDI_Sequential ${MIDI}`]);
-  for (const mask of [KERNAL | SWIFT, KERNAL | SWIFT | REU, KERNAL | REU]) assert.ok(fits('tr-plus', mask), `set ${mask}`);
-  // the TR's list did not change; only entries past it fall back
-  assert.deepEqual(run('tr', ['migrate 8 0', 'migrate 9 0', 'migrate 10 0', 'migrate 11 0']),
-    ['IOH_USBMouse 0', 'IOH_TDriveAgent 0', 'IOH_MultiIO 0', 'IOH_None 0']);
+test('an older a/A setting moves to Special IO On with the set that runs the same services', { skip }, () => {
+  // a TR+ setting from TDrive 0.9.0.80/81 (version 0): TDrive 12, +SwiftLink 13, +SwiftLink+REU 14, +REU 15, Agent 16, TeensyROM 17
+  assert.deepEqual(run('tr-plus', ['migrate 11 0 0 0', 'migrate 12 0 0 0', 'migrate 13 0 0 0', 'migrate 14 0 0 0', 'migrate 15 0 0 0',
+    'migrate 16 0 0 0', 'migrate 17 0 0 0']), [`IOH_MultiIO ${MOUSE} 0`, `IOH_MultiIO ${KERNAL} 0`, `IOH_MultiIO ${KERNAL | SWIFT} 0`,
+    `IOH_MultiIO ${KERNAL | SWIFT | REU} 0`, `IOH_MultiIO ${KERNAL | REU} 0`, `IOH_MultiIO ${AGENT} 0`, 'IOH_None 0 0']);
+  // the single services of the a/A list as it stood before (version 1)
+  assert.deepEqual(run('tr-plus', ['migrate 0 1 0 0', 'migrate 1 1 0 0', 'migrate 3 1 0 0', 'migrate 6 1 0 0', 'migrate 7 1 0 0',
+    'migrate 8 1 0 0', 'migrate 10 1 0 0', 'migrate 13 1 0 0']), ['IOH_None 0 0', `IOH_MultiIO ${SWIFT} 0`,
+    `IOH_MultiIO ${MIDI} ${SEQUENTIAL}`, `IOH_MultiIO ${REU} 0`, `IOH_MultiIO ${KREPL} 0`, `IOH_MultiIO ${DEBUG} 0`,
+    `IOH_MultiIO ${GEORAM | MOUSE} 0`, `IOH_MultiIO ${AGENT} 0`]);
+  // Multi IO keeps the set it had
+  assert.deepEqual(run('tr-plus', [`migrate 14 2 ${KERNAL | REU} ${REU128}`]), [`IOH_MultiIO ${KERNAL | REU} ${REU128}`]);
+  assert.deepEqual(run('tr', ['migrate 6 1 0 0', 'migrate 7 1 0 0', 'migrate 8 0 0 0', 'migrate 9 0 0 0', 'migrate 10 0 0 0',
+    'migrate 11 0 0 0']), [`IOH_MultiIO ${DEBUG} 0`, `IOH_MultiIO ${GEORAM | MOUSE} 0`, `IOH_MultiIO ${MOUSE} 0`,
+    `IOH_MultiIO ${AGENT} 0`, 'IOH_MultiIO 0 0', 'IOH_None 0 0']);
 });
