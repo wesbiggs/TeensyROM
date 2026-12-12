@@ -162,10 +162,11 @@ enum InternalEEPROMmap
    eepAdPwrUpDefaults3= 4234, // (1:uint8_t)    power up default reg3, see bit mask defs RegPowerUpDefaultMasks3
    
    eepAdTDriveDevs    = 4235, // (2:uint8_t x2)  TDrive KERNAL device numbers of the SD / USB units, 0 = default (TD_DEV0/1)
-   eepAdMultiIOMask   = 4237, // (1:uint8_t)    services run by the "Multi IO" Special IO, see RegMultiIOBits (0 on older settings: none; read through IOS_SavedMask)
-   eepAdMultiIOCfg    = 4238, // (1:uint8_t)    their settings, see RegMultiIOCfgMasks (0: MIDI type Datel)
+   eepAdMultiIOMask   = 4237, // (1:uint8_t)    services run by the "Multi IO" Special IO, RegMultiIOBits 0-7 (read through IOS_SavedMask)
+   eepAdMultiIOCfg    = 4238, // (1:uint8_t)    their settings, see RegMultiIOCfgMasks (0: MIDI type Datel, REU 512 KB)
    eepAdMultiIOVer    = 4239, // (1:uint8_t)    MultiIOEEPVer once MultiIOMigrateEEPROM() has moved older settings over (0 on older settings)
-   eepAdNext          = 4240, // Next address to be used
+   eepAdMultiIOMask2  = 4240, // (1:uint8_t)    RegMultiIOBits 8-15 (from MultiIOEEPVer 2)
+   eepAdNext          = 4241, // Next address to be used
    eepAdUnused        = eepAdNext, // Reserved for future use, initialized to 0
    eepAdUnusedSize    = (4284-eepAdUnused), //Max size = 4284 (emulated in flash)
 };

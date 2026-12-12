@@ -137,8 +137,8 @@ struct stcIOHandlers
    #endif
       #include "IO_Handlers/IOH_TR_BASIC.c" 
       #include "IO_Handlers/IOH_Swiftlink.c"
-   #if defined(Fab04_TDrive) && defined(Fab04_REU)
-      #include "IO_Handlers/IOH_TDriveREU.c"        //TDrive KERNAL and the REU sharing the bus snoop; needs IOH_TDrive.c and IOH_REU.c above
+   #ifdef Fab04_REU
+      #include "IO_Handlers/REUSnoopShare.c"        //the REU sharing the bus snoop with TDrive KERNAL or Kernal Replace in Multi IO; needs IOH_REU.c above
    #endif
       #include "IO_Handlers/IOH_MultiIO.c"   //needs every service's handler above
       #include "IO_Handlers/IOH_ASID.c"

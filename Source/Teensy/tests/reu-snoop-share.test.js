@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// The REU beside TDrive KERNAL in a Multi IO set: its $FF00 trigger shares the bus snoop with the replacement KERNAL's check.
+// The REU beside TDrive KERNAL or Kernal Replace in a Multi IO set: its $FF00 trigger shares the bus snoop with the KERNAL check.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -9,7 +9,7 @@ import { spawnSync } from 'node:child_process';
 
 import { commandExists } from '../../../tools/lib/toolchain.mjs';
 
-const HARNESS_SOURCE = path.join(import.meta.dirname, 'tdrive_reu_harness.cpp');
+const HARNESS_SOURCE = path.join(import.meta.dirname, 'reu_snoop_share_harness.cpp');
 
 const NOT_CI = ['', '0', 'false'];
 const inCi = !NOT_CI.includes(process.env.CI ?? '');
@@ -18,7 +18,7 @@ const skip = !commandExists('c++') && !inCi && 'c++ is not on PATH';
 let harnessPath;
 function harness() {
   if (harnessPath) return harnessPath;
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tdrive-reu-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'reu-snoop-share-'));
   harnessPath = path.join(dir, 'harness');
   // the REU's DMA loops spin on an empty body, which the firmware's own build allows
   const built = spawnSync('c++', ['-std=gnu++17', '-Wall', '-Wextra', '-Werror', '-Wno-empty-body', '-o', harnessPath,

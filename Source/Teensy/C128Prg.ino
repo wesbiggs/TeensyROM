@@ -85,6 +85,7 @@ FLASHMEM void LaunchC128BasicPrg(uint8_t *Prg, uint32_t Size)
    // The MMU ignores GAME and EXROM in 128 mode, so Kernal Replace would drive the bus against the C128's own KERNAL
 #ifdef Fab04_KernalReplace
    if (IO1[rwRegNextIOHndlr] == IOH_KernalReplace) IO1[rwRegNextIOHndlr] = IOH_None;
+   MultiIOLaunchDrop = mioKernalReplace; //and out of the Multi IO set, for this launch (TDriveSwift_Remap; back in the menu it runs again)
 #endif
 #ifdef TDrive_Agent
    const bool TDriveAgent = TDrive_C128Launch(); //teensyrom-tdrive: with a TDrive Special IO this launch runs the agent (IOH_TDriveAgent.c)

@@ -584,7 +584,8 @@ FLASHMEM void SetEEPDefaults()
    EEPROM.write(eepAdTDriveDevs+1, 0);
 #endif
 
-   EEPROM.write(eepAdMultiIOMask, 0);  //Multi IO: no services, MIDI type Datel, nothing to move over
+   EEPROM.write(eepAdMultiIOMask, 0);  //Multi IO: no services, MIDI type Datel, REU 512 KB, nothing to move over
+   EEPROM.write(eepAdMultiIOMask2, 0);
    EEPROM.write(eepAdMultiIOCfg, 0);
    EEPROM.write(eepAdMultiIOVer, MultiIOEEPVer);
 
