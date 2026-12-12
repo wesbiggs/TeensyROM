@@ -185,7 +185,7 @@
    mioMIDI = 0b00000001 ; MIDI interface, of the type in eepAdMultiIOCfg
    mioSwiftLink = 0b00000010 ; SwiftLink / Turbo232 modem
    mioREU = 0b00000100 ; REU (TR+ only)
-   mioGeoRAM = 0b00001000 ; GeoRAM
+   mioGeoRAM = 0b00001000 ; GeoRAM (TR only: the TR+ uses the REU)
    mioUSBMouse = 0b00010000 ; USB mouse, with the TR block device on the same page
    mioTDriveKernal = 0b00100000 ; TDrive with its replacement KERNAL (TR+ only)
    mioTDriveAgent = 0b01000000 ; TDrive through the agent in IO1 (not with TDrive KERNAL)
