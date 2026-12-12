@@ -5,7 +5,7 @@
  *                                                  +8: unused (reads 0; the BORDER register until 0.9.0.63). A gap on purpose: see the ID registers below
  *                                                  +9 ID0, +10 ID1 (R): VIO_ID0_VAL / VIO_ID1_VAL while the handler answers (the KERNAL's reset hook, see VIO_MENU)
  *   IO2 ($DF80): 128-byte window (RW): file name in, data blocks in/out. $DF00-$DF7F is not ours: the REU's registers live
- *                there in the "TDrive+REU" and "TDrive+Swift+REU" handlers (IOH_TDriveREU.c); the others leave it unanswered.
+ *                there when Multi IO runs TDrive KERNAL with the REU (IOH_TDriveREU.c); the others leave it unanswered.
  *   The agent's handler (IOH_TDriveAgent.c: the plain TR, TDrive Agent, a C128 in 128 mode) serves the agent from IO1 instead and
  *   answers the same registers at IO2 $DF00 (offsets as above); the window stays at $DF80.
  *

@@ -54,6 +54,12 @@ const unsigned char *HIROM_Image = NULL;
 const unsigned char *LOROM_Image = NULL;
 volatile uint8_t eepDataToWrite;
 volatile uint16_t eepAddrToWrite;
+#ifndef MinimumBuild
+#define MultiIOReqMIDINext 0x100
+volatile uint16_t MultiIORequest;   //wRegMultiIOToggle's bit, or MultiIOReqMIDINext, for MultiIOChange() (IOH_MultiIO.c)
+char MultiIODescr[IOS_DescribeSize] = "";   //rsstMultiIO
+void MultiIOLoadSaved();            //IOH_MultiIO.c
+#endif
 StructMenuItem *MenuSource;
 uint16_t SelItemFullIdx = 0;  //logical full index into menu for selected item
 uint16_t NumItemsFull;  //Num Items in Current Menu
@@ -545,6 +551,9 @@ void M2SOnPitchChange(uint8_t channel, int pitch)
 FLASHMEM void InitHndlr_TeensyROM()
 {
    IO1[rwRegNextIOHndlr] = EEPROM.read(eepAdNextIOHndlr);  //in case it was over-ridden by .crt
+#ifndef MinimumBuild
+   MultiIOLoadSaved();  //and the Multi IO set, in case a program launch changed it (TDriveSwift_Remap)
+#endif
    //MIDI handlers for MIDI2SID:
    if(IO1[rwRegMIDISettings] & rMIDISetNoteOffOnEn)
    {
@@ -720,13 +729,28 @@ void IO1Hndlr_TeensyROM(uint8_t Address, bool R_Wn)
             IO1[rRegNumItemsOnPage] = (NumItemsFull > Data*MaxItemsPerPage ? MaxItemsPerPage : NumItemsFull-(Data-1)*MaxItemsPerPage);
             break;
          case rwRegNextIOHndlr:
+#ifdef MinimumBuild
             if (Data & 0x80) Data = LastSelectableIOH; //wrap around to last item if negative
             else if (Data > LastSelectableIOH) Data = 0; //wrap around to first item if above max
+#else
+            //a/A step one entry, skipping the TDrive handlers (TDrive is in Multi IO), and wrap; other values are set as they are
+            Data = IOS_Step(IO1[rwRegNextIOHndlr], Data, LastSelectableIOH);
+#endif
             IO1[rwRegNextIOHndlr]= Data;
             eepAddrToWrite = eepAdNextIOHndlr;
             eepDataToWrite = Data;
             IO1[rwRegStatus] = rsWriteEEPROM; //work this in the main code
             break;
+#ifndef MinimumBuild
+         case wRegMultiIOToggle: //switch one service of the Multi IO set (worked in the main code: the IO map check is too slow here)
+            MultiIORequest = Data;
+            IO1[rwRegStatus] = rsMultiIOChange;
+            break;
+         case wRegMultiIOMIDINext: //the Multi IO set's MIDI type to the next one that fits
+            MultiIORequest = MultiIOReqMIDINext;
+            IO1[rwRegStatus] = rsMultiIOChange;
+            break;
+#endif
          case rWRegCurrMenuWAIT:
             IO1[rWRegCurrMenuWAIT]=Data;
             IO1[rwRegStatus] = rsChangeMenu; //work this in the main code
@@ -837,6 +861,11 @@ void IO1Hndlr_TeensyROM(uint8_t Address, bool R_Wn)
                      IOHandler[NextIOH]->Name : (char*)"?IOH";
                }
                   break;
+#ifndef MinimumBuild
+               case rsstMultiIO: //built in the main code whenever the set changes (MultiIOShowSet, IOH_MultiIO.c)
+                  ptrSerialString = MultiIODescr;
+                  break;
+#endif
                case rsstSerialStringBuf:
                   //assumes SerialStringBuf built first...(FWUpd msg or BuildInfo)
                   ptrSerialString = SerialStringBuf;

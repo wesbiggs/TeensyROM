@@ -74,6 +74,8 @@ enum IO1_Registers  //offset from 0xDE00
    wRegIRQNMITest      = 50 , // logs receipt of IRQ/DMA, and used for IO2 test via IO2Scratch
    wRegGameExROMCtl    = 51 , // Allows Exp Port test app to control Game and ExROM signals
    rwRegPwrUpDefaults3 = 52 , // EEPROM stored: power up default reg#3, see RegPowerUpDefaultMasks3
+   wRegMultiIOToggle   = 53 , // write one RegMultiIOBits bit: switch that service in the Multi IO set (eepAdMultiIOMask), if IOServices.h allows it; also selects Multi IO
+   wRegMultiIOMIDINext = 54 , // any write: the Multi IO set's MIDI interface to the next type that fits the set (eepAdMultiIOCfg, RegMultiIOCfgMasks)
   
    // These are used for the MIDI2SID app, keep in synch or make separate handler
    StartSIDRegs        = 64 , // start of SID Regs, matching SID Reg order ($D400)
@@ -181,6 +183,28 @@ enum RegSerialStringSelect // rwRegSerialString
    rsstBannerSettings  = 11, // row 0 of Settings: version + " Settings", centered; the word is left off if it won't fit
    rsstBannerHelp      = 12, // row 0 of Help: version + " Help", the same way
    rsstBannerTest      = 13, // row 0 of the port tests: version + " Test", the same way
+   rsstMultiIO         = 14, // the Multi IO set: eight 0-ended fields, each service On/Off/-- in bit order, then the MIDI type (IOServices.h)
+};
+
+enum RegMultiIOBits  // eepAdMultiIOMask: the services the "Multi IO" Special IO runs together (IOServices.h, IOH_MultiIO.c)
+{
+   mioMIDI             = 0b00000001, // MIDI interface, of the type in eepAdMultiIOCfg
+   mioSwiftLink        = 0b00000010, // SwiftLink / Turbo232 modem
+   mioREU              = 0b00000100, // REU (TR+ only)
+   mioGeoRAM           = 0b00001000, // GeoRAM (TR only: the TR+ uses the REU)
+   mioUSBMouse         = 0b00010000, // USB mouse, with the TR block device on the same page
+   mioTDriveKernal     = 0b00100000, // TDrive with its replacement KERNAL (TR+ only)
+   mioTDriveAgent      = 0b01000000, // TDrive through the agent in IO1 (not with TDrive KERNAL)
+   mioReserved         = 0b10000000,
+};
+
+enum RegMultiIOCfgMasks  // eepAdMultiIOCfg: settings of services in the Multi IO set
+{
+   miocMIDITypeMask    = 0b00000011, // MIDI interface type, the registers and IRQ of one of the MIDI Special IOs:
+   miocMIDIDatel       = 0,          //    Datel/Siel $DE04-$DE07
+   miocMIDISequential  = 1,          //    Sequential $DE00-$DE03
+   miocMIDIPassport    = 2,          //    Passport/Sentech $DE08-$DE09
+   miocMIDINamesoftIRQ = 3,          //    Namesoft $DE00-$DE03, IRQ
 };
 
 enum RegVidTODClksMasks
@@ -297,8 +321,9 @@ enum RegStatusTypes  //rwRegStatus, match StatusFunction order
    rsDeleteFileCheck    = 0x23, //the highlighted SD/USB file: show it, and in rwRegScratch whether it can go
    rsDeleteFile         = 0x24, //remove it and reload the listing; rwRegScratch reports success
    rsOpenInHost         = 0x25, //open the selected file in the installed extension host (today an SD .sid in SIDHost), or say why not
+   rsMultiIOChange      = 0x26, //switch a service of the Multi IO set or its MIDI type (wRegMultiIOToggle, wRegMultiIOMIDINext), save it, select Multi IO
 
-   rsNumStatusTypes     = 0x26,
+   rsNumStatusTypes     = 0x27,
 
    rsReady              = 0x5a, //FW->64 (Rd) update finished (done, abort, or otherwise)
    rsC64Message         = 0xa5, //FW->64 (Rd) message for the C64, set to continue when finished
@@ -456,15 +481,11 @@ enum enumIOHandlers //Synch order/qty with IOHandler[] (IOHandlers.h)
       IOH_USBMouse, //last manually selectable, see LastSelectableIOH
    #ifdef Fab04_TDrive
       IOH_TDrive,
-      IOH_TDriveSwift,
-   #ifdef Fab04_REU
-      IOH_TDriveSwiftREU,
-      IOH_TDriveREU,
-   #endif
    #endif  
    #ifdef TDrive_Agent
       IOH_TDriveAgent,
    #endif  
+      IOH_MultiIO,         //the services in eepAdMultiIOMask together (IOH_MultiIO.c); the TDrive handlers above run TDrive alone (TDrive Config, the C128), a/A skips them
 
    //*not* manually selectable, see LastSelectableIOH
       
@@ -499,7 +520,7 @@ enum enumIOHandlers //Synch order/qty with IOHandler[] (IOHandlers.h)
 };
 
 #define LastSelectableIOH  IOH_USBMouse  //127 max.  Used in IOH_TeensyROM.c for Special IO display/select
-#ifdef TDrive_Agent
+#ifndef MinimumBuild
    #undef LastSelectableIOH
-   #define LastSelectableIOH  IOH_TDriveAgent   //the TDrive entries follow upstream's; the agent is last on both boards
+   #define LastSelectableIOH  IOH_MultiIO   //a/A skips the TDrive handlers before it (IOS_InList, IOServices.h)
 #endif
