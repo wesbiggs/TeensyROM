@@ -17,10 +17,13 @@
 #define IOS_NumServices 7      // RegMultiIOBits bits 0-6; bit 7 is reserved
 #define IOS_Free        0xFF   // IOS_Map(): no service answers this register
 
-// The services this board can run: the REU and TDrive KERNAL need the TR+ (GeoRAM has no DMA, so it runs on every TR).
-static const uint8_t IOS_BoardBits = mioMIDI | mioSwiftLink | mioGeoRAM | mioUSBMouse
+// The services this board can run: the REU and TDrive KERNAL need the TR+. GeoRAM needs no DMA, so it is the TR's RAM
+// expansion; the TR+ uses the REU instead whenever it can (GeosIOHandler too).
+static const uint8_t IOS_BoardBits = mioMIDI | mioSwiftLink | mioUSBMouse
 #ifdef Fab04_REU
    | mioREU
+#else
+   | mioGeoRAM
 #endif
 #ifdef Fab04_TDrive
    | mioTDriveKernal
@@ -189,10 +192,14 @@ static inline uint8_t IOS_NextMIDIType(uint8_t Mask, uint8_t Cfg)
 // ---- The Special IO list ---------------------------------------------------------------------------------------------------
 // The single services keep their own entries (SwiftLink, the MIDI types, the REU, GeoRAM, USB Mouse...); the two TDrive handlers
 // are left out of the a/A list (TDrive is chosen in Multi IO) but still run TDrive alone: TDrive Config, the C128, older settings.
+// On the TR+ GeoRAM is left out too, as the REU stands in for it; a GeoRAM setting saved earlier still runs.
 static inline bool IOS_InList(uint8_t ioh)
 {
    switch (ioh)
    {
+#ifdef Fab04_REU
+      case IOH_GeoRAM:
+#endif
 #ifdef Fab04_TDrive
       case IOH_TDrive:
 #endif
