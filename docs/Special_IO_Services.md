@@ -12,7 +12,7 @@ Prototype. The Special IO setting picks one IO handler. This branch adds one mor
 | 1 | SwiftLink / Turbo232 | TR, TR+ | i |
 | 2 | REU | TR+ | j |
 | 3 | GeoRAM | TR | k |
-| 4 | USB Mouse (with the TR block device on the same page) | TR, TR+ | l |
+| 4 | USB Mouse, without the TR block device | TR, TR+ | l |
 | 5 | TDrive KERNAL | TR+ | m |
 | 6 | TDrive Agent (never with TDrive KERNAL) | TR, TR+ | n |
 | 7 | reserved | | |
@@ -50,7 +50,7 @@ IO map, offsets in IO1 ($DE00) and IO2 ($DF00):
 | SwiftLink | $00-$03 ACIA, $07 Turbo232 speed | none |
 | REU | none | $00-$0A, and repeats of them where nothing else answers |
 | GeoRAM | $00-$FF window | $80-$FF page registers |
-| USB Mouse | the TR page when the REU or the agent holds low IO2 | otherwise $00-$05, $08-$0E, $10-$12, $40-$7F |
+| USB Mouse | $00-$05 when the REU or the agent holds low IO2 | otherwise $00-$05, and the block device's ID at $10-$12 so drivers find the mouse there |
 | TDrive KERNAL | $10-$1A mailbox | $80-$FF window |
 | TDrive Agent | $08-$FF | $00-$0A mailbox, $80-$FF window |
 
@@ -61,8 +61,10 @@ What that gives:
 - MIDI beside SwiftLink only as Passport.
 - MIDI and the REU never together.
 - GeoRAM only on the TR, where it fits only with the mouse. The TR+ uses the REU instead, so its Special IO list leaves the GeoRAM entry out too (`IOS_InList`).
-- The REU with the mouse only when nothing else is in low IO1 (the old "REU+USB Mouse/Disk").
-- The agent with neither the mouse nor the REU.
+- The REU with the mouse only when nothing else is in IO1 $00-$05, so REU + mouse + TDrive KERNAL fits, but not with SwiftLink.
+- The agent with the mouse, but not with the REU.
+
+The mouse in Multi IO carries no block device: only GEOS uses that, and GEOS starts with a handler of its own ("REU+USB Mouse/Disk" or GeoRAM) that has it. Without the block device's registers and window the mouse fits beside TDrive KERNAL's mailbox and the agent.
 - TDrive KERNAL + SwiftLink + REU fits, as before.
 
 ## How Multi IO runs

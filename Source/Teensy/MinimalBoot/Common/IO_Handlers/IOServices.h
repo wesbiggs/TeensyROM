@@ -82,9 +82,9 @@ static const char *const IOSMIDITypes[4] = { "Datel/Siel", "Sequential", "Passpo
 //   SwiftLink  IO1 $00-$03 ACIA, $07 Turbo232 enhanced speed (IOH_Swiftlink.c)
 //   REU        IO2 $00-$0A registers; $0B-$FF only repeat them (a 1764/1750 decodes 5 address lines), so others may take them
 //   GeoRAM     IO1 $00-$FF the 256-byte window, IO2 $80-$FF the page registers (IOH_GeoRAM.c)
-//   USB Mouse  the TR page (TRPageIO): mouse $00-$05, block device $08-$0E, its ID $10-$12, its window $40-$7F. In IO2, as with
-//              GeoRAM; in IO1 when the REU or the agent holds the low half of IO2, as with "REU+USB Mouse/Disk". The GEOS driver
-//              looks at $DF10 first, then $DE10 (tools/geos/trmouse128.asm).
+//   USB Mouse  the mouse alone, without the block device (MIO_MouseIO): $00-$05. In IO2, as with GeoRAM, with the block device's
+//              ID at $10-$12 too, which drivers read at $DF10 to find the mouse there; in IO1, as the "USB Mouse" Special IO has it,
+//              when the REU or the agent holds the low half of IO2 (docs/TR_USB_Mouse.md).
 //   TDrive K.  IO1 $10-$1A mailbox (TD_MboxBase), IO2 $80-$FF window (VIO_WIN_OFS) (IOH_TDrive.c)
 //   Agent      IO1 $08-$FF the agent, IO2 $00-$0A mailbox, $80-$FF window (IOH_TDriveAgent.c)
 static inline bool IOS_MouseInIO1(uint8_t Mask) { return (Mask & (mioREU | mioTDriveAgent)) != 0; }
@@ -128,11 +128,9 @@ static inline bool IOS_Map(uint8_t Mask, uint8_t Cfg, uint8_t *Own1, uint8_t *Ow
    }
    if (Mask & mioUSBMouse)
    {
-      uint8_t *Own = IOS_MouseInIO1(Mask) ? Own1 : Own2;
-      Ok &= IOS_Take(Own, 0x00, 0x05, 4);
-      Ok &= IOS_Take(Own, 0x08, 0x0E, 4);
-      Ok &= IOS_Take(Own, 0x10, 0x12, 4);
-      Ok &= IOS_Take(Own, 0x40, 0x7F, 4);
+      const bool InIO1 = IOS_MouseInIO1(Mask);
+      Ok &= IOS_Take(InIO1 ? Own1 : Own2, 0x00, 0x05, 4);
+      if (!InIO1) Ok &= IOS_Take(Own2, 0x10, 0x12, 4);   // the ID that says the mouse is at $DF00
    }
    if (Mask & mioTDriveKernal)
    {
