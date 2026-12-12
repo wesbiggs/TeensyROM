@@ -210,3 +210,26 @@ test('the IO map agrees with the registers the handlers answer', { skip }, () =>
   assert.deepEqual(runs('tr-plus', SWIFT | MOUSE).filter((r) => r.service === 'USB Mouse'),
     [{ page: 'IO2', lo: 0, hi: 5, service: 'USB Mouse' }, { page: 'IO2', lo: 0x10, hi: 0x12, service: 'USB Mouse' }]);
 });
+
+test('saved bytes that were never written, or a set that cannot run here, run nothing', { skip }, () => {
+  for (const board of ['tr', 'tr-plus']) {
+    assert.deepEqual(run(board, ['saved 255 255', 'saved 0 0', `saved ${RESERVED | MIDI} 2`]), ['0 3', '0 0', '0 2']);
+  }
+  // the two TDrives collide on the TR+; the TR has only the agent, so it keeps that
+  assert.deepEqual(run('tr-plus', [`saved ${KERNAL | AGENT} 0`]), ['0 0']);
+  assert.deepEqual(run('tr', [`saved ${KERNAL | AGENT} 0`]), [`${AGENT} 0`]);
+  assert.deepEqual(run('tr-plus', [`saved ${REU | KERNAL} 1`, `saved ${GEORAM} 0`]), [`${REU | KERNAL} 1`, '0 0']);
+  assert.deepEqual(run('tr', [`saved ${GEORAM | MOUSE} 0`, `saved ${REU} 0`]), [`${GEORAM | MOUSE} 0`, '0 0']);
+});
+
+test('a TR+ Special IO saved by TDrive 0.9.0.80/81 moves to the entry or Multi IO set that runs the same services', { skip }, () => {
+  // that build's TR+ list after USB Mouse (11): TDrive 12, +SwiftLink 13, +SwiftLink+REU 14, +REU 15, TDrive Agent 16, TeensyROM 17
+  const moved = run('tr-plus', ['migrate 11 0', 'migrate 12 0', 'migrate 13 0', 'migrate 14 0', 'migrate 15 0', 'migrate 16 0',
+    'migrate 17 0', `migrate 14 ${REU}`, `migrate 3 ${MIDI}`]);
+  assert.deepEqual(moved, ['IOH_USBMouse 0', 'IOH_TDrive 0', `IOH_MultiIO ${KERNAL | SWIFT}`, `IOH_MultiIO ${KERNAL | SWIFT | REU}`,
+    `IOH_MultiIO ${KERNAL | REU}`, 'IOH_TDriveAgent 0', 'IOH_None 0', `IOH_MultiIO ${REU}`, `IOH_MIDI_Sequential ${MIDI}`]);
+  for (const mask of [KERNAL | SWIFT, KERNAL | SWIFT | REU, KERNAL | REU]) assert.ok(fits('tr-plus', mask), `set ${mask}`);
+  // the TR's list did not change; only entries past it fall back
+  assert.deepEqual(run('tr', ['migrate 8 0', 'migrate 9 0', 'migrate 10 0', 'migrate 11 0']),
+    ['IOH_USBMouse 0', 'IOH_TDriveAgent 0', 'IOH_MultiIO 0', 'IOH_None 0']);
+});

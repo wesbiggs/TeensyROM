@@ -13,6 +13,8 @@
 //   maskof IOH             "MASK TYPE" the set a single or older TDrive handler runs (TYPE only changes for a MIDI one)
 //   launch DEFMASK PROG    the set a menu program paired with PROG runs with under the default set DEFMASK, and "fits" or "no"
 //   describesize           IOS_DescribeSize
+//   saved RAWMASK RAWCFG   "MASK TYPE" the set and MIDI type that saved EEPROM bytes run (IOS_SavedMask, IOS_SavedCfg)
+//   migrate IOH MASK       "IOH MASK" the Special IO and set an older build's saved IOH (a number) moves to (IOS_MigrateIOH)
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -127,6 +129,17 @@ int main()
          printf("%u %s\n", Mask, IOS_Fits(Mask, Cfg) ? "fits" : "no");
       }
       else if (c == "describesize") printf("%d\n", (int)IOS_DescribeSize);
+      else if (c == "saved")
+      {
+         const uint8_t Cfg = IOS_SavedCfg(Num(B));
+         printf("%u %u\n", IOS_SavedMask(Num(A), Cfg), Cfg);
+      }
+      else if (c == "migrate")
+      {
+         uint8_t Mask = 0;
+         const uint8_t Ioh = IOS_MigrateIOH(Num(A), Num(B), &Mask);
+         printf("%s %u\n", NameOf(Ioh), Mask);
+      }
       else { fprintf(stderr, "unknown command %s\n", Cmd); return 1; }
    }
    return 0;

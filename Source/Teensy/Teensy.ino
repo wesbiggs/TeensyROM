@@ -172,6 +172,7 @@ void setup()
    uint32_t MagNumRead;
    EEPROM.get(eepAdMagicNum, MagNumRead);
    if (MagNumRead != eepMagicNum) SetEEPDefaults();
+   MultiIOMigrateEEPROM(); //once after an update: older Special IO numbers and unwritten Multi IO bytes (IOH_MultiIO.c)
 
    IO1 = (uint8_t*)calloc(IO1Size, sizeof(uint8_t)); //allocate IO1 space and init to 0
    IO1[rwRegStatus]        = rsReady;
@@ -582,6 +583,10 @@ FLASHMEM void SetEEPDefaults()
    EEPROM.write(eepAdTDriveDevs, 0);   //TDrive device numbers: 0 = defaults (8/9)
    EEPROM.write(eepAdTDriveDevs+1, 0);
 #endif
+
+   EEPROM.write(eepAdMultiIOMask, 0);  //Multi IO: no services, MIDI type Datel, nothing to move over
+   EEPROM.write(eepAdMultiIOCfg, 0);
+   EEPROM.write(eepAdMultiIOVer, MultiIOEEPVer);
 
    //future use:
    for(uint32_t EEPByteNum = 0; EEPByteNum<eepAdUnusedSize ; EEPByteNum++)

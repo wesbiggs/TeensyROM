@@ -19,7 +19,9 @@ Prototype. The Special IO setting picks one IO handler. This branch adds one mor
 
 `eepAdMultiIOCfg` (EEPROM 4238) holds the MIDI type in bits 0-1 (`RegMultiIOCfgMasks`): Datel/Siel, Sequential, Passport, Namesoft IRQ. The type decides which IO1 registers MIDI answers, and so what it can sit beside. The other six bits are free for later settings.
 
-Both bytes sit in EEPROM space that older builds left at 0, so no EEPROM version bump: an empty set and Datel.
+Both bytes sit in EEPROM space that older builds set to 0, so there is no EEPROM version bump: an empty set and Datel. They are read through `IOS_SavedMask` / `IOS_SavedCfg` all the same, so a byte that was never written (0xff) or a set that can't run on this board runs nothing.
+
+On the first start after an update, `MultiIOMigrateEEPROM()` (run once, marked by `eepAdMultiIOVer`, EEPROM 4239) moves the saved Special IO over (`IOS_MigrateIOH`). TDrive 0.9.0.80/81 had TDrive+SwiftLink, TDrive+SwiftLink+REU, TDrive+REU and TDrive Agent after TDrive in the TR+ list, where this build has TDrive Agent, Multi IO, TeensyROM and the first freezer. Read as they were, those numbers would start the wrong handler. The three combinations become the Multi IO sets with the same services, TDrive Agent keeps its entry, and any other number past the list falls back to None.
 
 ## On the settings page
 
