@@ -77,10 +77,11 @@ test('TR+: sets that share a register or a resource are kept apart', { skip }, (
   for (const type of TYPES) assert.ok(!fits('tr-plus', MIDI | REU, type), 'MIDI and the REU both drive the IRQ');
   assert.ok(!fits('tr', GEORAM | SWIFT), 'GeoRAM fills IO1');
   assert.ok(!fits('tr-plus', KERNAL | AGENT), 'one TDrive at a time');
-  assert.ok(!fits('tr-plus', AGENT | MOUSE), 'the agent holds IO1 above $DE07');
+  assert.ok(fits('tr-plus', AGENT | MOUSE) && fits('tr', AGENT | MOUSE), 'the mouse alone fits below the agent, in IO1');
   assert.ok(!fits('tr-plus', AGENT | REU), 'both answer $DF00-$DF0A');
   assert.ok(!fits('tr-plus', REU | MOUSE | SWIFT), 'beside the REU the mouse moves to IO1');
-  assert.ok(!fits('tr-plus', REU | MOUSE | KERNAL), 'beside the REU the mouse moves to IO1');
+  assert.ok(fits('tr-plus', REU | MOUSE | KERNAL), 'the mouse alone fits below the TDrive mailbox in IO1');
+  assert.ok(!fits('tr-plus', REU | MOUSE | KERNAL | SWIFT), 'SwiftLink and the mouse both want low IO1');
   for (const set of [SWIFT | REU | KERNAL, REU | MOUSE, MOUSE | KERNAL | SWIFT, SWIFT | AGENT]) {
     assert.ok(fits('tr-plus', set), `set ${set}`);
   }
@@ -125,7 +126,7 @@ test('the settings fields: a state per service in bit order, then the MIDI type,
   assert.deepEqual(parse(run('tr-plus', [`describe ${KERNAL | SWIFT} ${DATEL}`])[0]),
     ['--', 'On', 'Off', '--', 'Off', 'On', 'Off', 'Datel/Siel']);
   assert.deepEqual(parse(run('tr', [`describe ${AGENT} ${NAMESOFT}`])[0]),
-    ['Off', 'Off', '--', '--', '--', '--', 'On', 'Namesoft IRQ']);
+    ['Off', 'Off', '--', '--', 'Off', '--', 'On', 'Namesoft IRQ']);
 });
 
 test('the settings page prints each field where it fits on the line', { skip }, () => {
@@ -204,4 +205,8 @@ test('the IO map agrees with the registers the handlers answer', { skip }, () =>
   const mouse = runs('tr-plus', REU | MOUSE).filter((r) => r.service === 'USB Mouse');
   assert.ok(mouse.length > 0 && mouse.every((r) => r.page === 'IO1'), 'beside the REU the mouse answers in IO1');
   assert.ok(runs('tr', GEORAM | MOUSE).filter((r) => r.service === 'USB Mouse').every((r) => r.page === 'IO2' && r.hi < 0x80));
+  // the mouse alone: its six registers, and in IO2 the block device's ID that says it is there; no block device
+  assert.deepEqual(mouse, [{ page: 'IO1', lo: 0, hi: 5, service: 'USB Mouse' }]);
+  assert.deepEqual(runs('tr-plus', SWIFT | MOUSE).filter((r) => r.service === 'USB Mouse'),
+    [{ page: 'IO2', lo: 0, hi: 5, service: 'USB Mouse' }, { page: 'IO2', lo: 0x10, hi: 0x12, service: 'USB Mouse' }]);
 });

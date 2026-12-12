@@ -50,6 +50,15 @@ FASTRUN void IO2Hndlr_MultiIO(uint8_t Address, bool R_Wn)
    if (s != IOS_Free) MIO_IO2Fn[s](Address, R_Wn);
 }
 
+// The mouse alone, without the block device: its six registers, and where IOS_Map put it in IO2, the block device's ID too, as
+// drivers read $DF10 to tell that the mouse is at $DF00 (docs/TR_USB_Mouse.md). Nothing else in the TR page answers.
+FASTRUN static void MIO_MouseIO(uint8_t Address, bool R_Wn)
+{
+   if (!R_Wn) return;   // writes do nothing
+   if (Address < TRBlockCmd) USBMouseIORead(Address);
+   else if ((uint8_t)(Address - TRBlockId) < TRBLOCK_ID_SIZE) DataPortWriteWaitLog((uint8_t)TRBlockIdText[Address - TRBlockId]);
+}
+
 FLASHMEM static void MultiIOPrintSet(const char *Lead, uint8_t Mask, uint8_t Cfg)
 {
    Serial.printf("%s $%02x:", Lead, Mask);
@@ -91,8 +100,8 @@ FLASHMEM void InitHndlr_MultiIO()
    }
    if (Mask & mioUSBMouse)
    {
-      MIO_IO1Fn[4] = MIO_IO2Fn[4] = &TRPageIO;   // the page IOS_Map put it in
-      if (!(Mask & mioGeoRAM)) { InitUSBMouse(); InitTRBlock(); }   // GeoRAM's init does both
+      MIO_IO1Fn[4] = MIO_IO2Fn[4] = &MIO_MouseIO;   // the page IOS_Map put it in
+      if (!(Mask & mioGeoRAM)) InitUSBMouse();   // GeoRAM's init does it
    }
 #ifdef Fab04_REU
    if (Mask & mioREU)
@@ -139,7 +148,8 @@ FLASHMEM void PollingHndlr_MultiIO()
    const uint8_t Mask = MIO_Running;
    if (Mask & mioMIDI) PollingHndlr_MIDI();
    if (Mask & mioSwiftLink) PollingHndlr_SwiftLink();
-   if (Mask & (mioUSBMouse | mioGeoRAM)) { PollUSBMouse(); PollTRBlock(); }   // all PollingHndlr_GeoRAM does
+   if (Mask & mioGeoRAM) { PollUSBMouse(); PollTRBlock(); }   // all PollingHndlr_GeoRAM does
+   else if (Mask & mioUSBMouse) PollUSBMouse();
 #ifdef Fab04_REU
    if (Mask & mioREU) PollingHndlr_REU();
 #endif

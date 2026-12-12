@@ -12,6 +12,7 @@ Three Special IO settings carry them, at base `B`:
 | USB Mouse | `$DE00` |
 | GeoRAM | `$DF00`, beside the [block device](TR_Block_Device.md) |
 | REU+USB Mouse/Disk **(TR+ only)** | `$DE00`, beside the block device |
+| Multi IO with USB Mouse on | `$DF00`, with the block device's ID but not the block device; `$DE00` when the REU or the TDrive Agent is in the set |
 
 The TR menu's Minesweeper starts USB Mouse, and its GEOS launches start GeoRAM or REU+USB Mouse/Disk. No other Special IO or cartridge type carries the registers.
 
