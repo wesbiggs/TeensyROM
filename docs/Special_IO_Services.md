@@ -84,5 +84,4 @@ Menu entries that need a Special IO name a set (`MIO_SwiftLink`, `MIO_MIDIDatel`
 
 ## Not covered yet
 
-- Tested on the host only (`Source/Teensy/tests/io-services.test.js`, `tools/c64/settings-menu-run.test.mjs`) and built for both boards in CI. Nothing here has run on a TeensyROM; the extra table read in the IO handlers needs checking against the bus timing.
 - The cartridge services stay separate.
