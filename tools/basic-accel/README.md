@@ -321,6 +321,16 @@ and SHA/SHX/SHY/TAS; that a NOP with an address reads it is not checked, since t
 not record reads. `basic-emu.test.js` checks the banking, the bus, the hooks and the flush on
 made-up ROMs.
 
+Code the 6502 runs again and again is decoded once into blocks (`CPU6502_RUN_CACHE`): a straight
+run of up to 39 instructions, through JMP and JSR and past the branches not taken, which
+`Cpu6502Run` then steps through without fetching, decoding or checking for an interrupt before
+each instruction. A write onto decoded code, a change of the banking, or a trap patched into the
+ROM copy drops what it affects. Each instruction still checks the run's budget, so a run stops
+where it would without the cache; an IRQ that rises inside a block is taken at its end. It pays
+off most on machine code, whose straight runs are longer than BASIC's. `cpu6502-cache.test.js`
+runs random programs that rewrite themselves and switch banks, with and without it, and checks
+every register, count and byte matches.
+
 ### The model
 
 `emu-model.mjs` boots the real ROMs in `emu_model.c`, which stands in for the C64 on the other
@@ -530,18 +540,22 @@ cycles to PAL's 15,590, 2.9% more.
 
 | | Native | TDrive BASIC Emu | Speedup |
 |---|---|---|---|
-| BM1 | 79 | 2 | about 40× |
-| BM2 | 555 | 10 | 56× |
-| BM3 | 1048 | 20 | 52× |
-| BM4 | 1157 | 19 | 61× |
-| BM5 | 1249 | 22 | 57× |
-| BM6 | 1861 | 36 | 52× |
-| BM7 | 2941 | 60 | 49× |
-| BM8 | 6773 | 43 | 158× |
+| BM1 | 79 | 1 | 40× or more |
+| BM2 | 555 | 5 | 111× |
+| BM3 | 1048 | 9 | 116× |
+| BM4 | 1157 | 9 | 129× |
+| BM5 | 1249 | 10 | 125× |
+| BM6 | 1861 | 17 | 109× |
+| BM7 | 2941 | 29 | 101× |
+| BM8 | 6773 | 15 | 452× |
 
-A one-jiffy timer makes the short runs coarse: BM1 is 2 jiffies give or take one. BM8's
-profile (printed to USB serial for any command of 100 ms or more) puts 63% of its time in
-emulation and 33% in the hooks, at about 81 ARM cycles a 6502 instruction.
+A one-jiffy timer makes the short runs coarse: BM1 is 1 jiffy give or take one, and BM2's 5 could
+be 4 or 6. The first version took 2, 10, 20, 19, 22, 36, 60 and 43 jiffies; BM8's profile then
+(printed to USB serial for any command of 100 ms or more) put 63% of its time in emulation and
+33% in the hooks, at about 81 ARM cycles a 6502 instruction. Most of the difference since is the
+6502 core keeping N and Z as the last result and its state in registers, the float ports keeping
+the 6502's registers in locals, POLY, LOG, SIN and COS answered whole, and BASIC's PTRGET, MOVFM
+and MOVMF answered in C.
 
 Two things the speed depends on:
 
