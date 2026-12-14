@@ -130,6 +130,11 @@ int main(int argc, char **argv)
          return 2;
       }
    }
+#ifdef CPU6502_RUN_CACHE
+   if (getenv("CACHE_STATS"))
+      fprintf(stderr, "cache: ran %llu decodes %u flushes %u rewrites %u used %u\n", (unsigned long long)BasicEmu.Cache.Ran,
+              BasicEmu.Cache.Decodes, BasicEmu.Cache.Flushes, BasicEmu.Cache.Rewrites, BasicEmu.Cache.Used);
+#endif
    unsigned DirtyLeft = 0;
    for (unsigned i = 0; i < sizeof BasicEmu.Dirty; i++) DirtyLeft += (unsigned)__builtin_popcount(BasicEmu.Dirty[i]);
 

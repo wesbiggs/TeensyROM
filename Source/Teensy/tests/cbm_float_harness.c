@@ -2,17 +2,27 @@
 // cbm_float_harness: reads "ROUTINE A X Y P ZP [BYTES]" lines from stdin. ROUTINE is one of the
 // names in Routines; A to P are two hex digits each and ZP the whole zero page as 512 hex digits.
 // BYTES, in hex, is the five bytes at A/Y for fadd, fsub, fmult and fdiv, and the text from
-// TXTPTR on for fin. Runs that routine's port on each and prints "RESULT SET A X Y P ZP USED" in
+// TXTPTR on for fin. For poly1, poly2, log, sin and cos it is memory as "AAAA:HEX" regions,
+// apart by spaces, the rest of memory being zeros. Runs that routine's port on each and prints "RESULT SET A X Y P ZP USED" in
 // the same format, RESULT being "done", "native" or "more", SET the 4-digit hex mask of what the
 // call determined, and USED how many text bytes fin read. finmemo is fin through CbmFinMemoized,
 // with one memo kept from line to line; its lines end " 1" when the memo answered, " 0" when FIN
 // ran. Each result is flushed as it is printed, so a script can drive it a line at a time.
+#include <stdbool.h>
 #include <stdio.h>
 #include <string.h>
 
 #include "../BasicAccel/CbmFloat.h"
 
-enum Kind { ZeroPage, Operand, Text };
+enum Kind { ZeroPage, Operand, Text, Memory };
+
+static uint8_t Mem[0x10000];
+
+static bool PeekMem(uint16_t Addr, uint8_t *Value)
+{
+   *Value = Mem[Addr];
+   return true;
+}
 
 static const struct {
    const char *Name;
@@ -26,6 +36,8 @@ static const struct {
    { "fmult", Operand, NULL, CbmFMult }, { "fdiv", Operand, NULL, CbmFDiv },
    { "fin", Text, NULL, NULL }, { "finmemo", Text, NULL, NULL },
    { "qint", ZeroPage, CbmQint, NULL }, { "ayint", ZeroPage, CbmAyint, NULL },
+   { "poly1", Memory, CbmPoly1, NULL }, { "poly2", Memory, CbmPoly2, NULL },
+   { "log", Memory, CbmLog, NULL }, { "sin", Memory, CbmSin, NULL }, { "cos", Memory, CbmCos, NULL },
 };
 
 static int Hex(const char *s, uint8_t *Out, size_t Count)
@@ -39,6 +51,24 @@ static int Hex(const char *s, uint8_t *Out, size_t Count)
    return 1;
 }
 
+// "AAAA:HEX AAAA:HEX ..." into Mem, cleared first
+static int Regions(const char *s)
+{
+   memset(Mem, 0, sizeof Mem);
+   for (;;)
+   {
+      s += strspn(s, " ");
+      if (!*s || *s == '\r' || *s == '\n') return 1;
+      unsigned At;
+      if (sscanf(s, "%4x", &At) != 1 || s[4] != ':') return 0;
+      s += 5;
+      const size_t Len = strcspn(s, " \r\n") / 2;
+      for (size_t i = 0; i < Len; i++)
+         if (!Hex(s + 2 * i, &Mem[(At + i) & 0xffff], 1)) return 0;
+      s += 2 * Len;
+   }
+}
+
 static void PrintHex(const uint8_t *Data, size_t Count)
 {
    for (size_t i = 0; i < Count; i++) printf("%02x", Data[i]);
@@ -46,7 +76,7 @@ static void PrintHex(const uint8_t *Data, size_t Count)
 
 int main(void)
 {
-   static char Line[4096];
+   static char Line[1 << 16];
    static uint8_t Bytes[1024];
    static CbmFinMemo Memo;
    while (fgets(Line, sizeof Line, stdin))
@@ -65,8 +95,14 @@ int main(void)
          return 2;
       }
       Cpu.A = Regs[0]; Cpu.X = Regs[1]; Cpu.Y = Regs[2]; Cpu.P = Regs[3];
+      Cpu.Peek = PeekMem;
       size_t Len = 0;
-      if (Routines[R].Kind != ZeroPage)
+      if (Routines[R].Kind == Memory && !Regions(Args + 12 + 512))
+      {
+         fprintf(stderr, "bad regions: %s", Line);
+         return 2;
+      }
+      if (Routines[R].Kind == Operand || Routines[R].Kind == Text)
       {
          const char *Hexes = Args + 12 + 512 + 1;
          Len = strcspn(Hexes, " \r\n") / 2;
@@ -82,7 +118,8 @@ int main(void)
       const uint32_t Hits = Memo.Hits;
       switch (Routines[R].Kind)
       {
-         case ZeroPage: Result = Routines[R].Run(&Cpu); break;
+         case ZeroPage:
+         case Memory: Result = Routines[R].Run(&Cpu); break;
          case Operand: Result = Routines[R].RunOperand(&Cpu, Bytes); break;
          default: Result = Memoized ? CbmFinMemoized(&Cpu, &Text, &Memo) : CbmFin(&Cpu, &Text); break;
       }

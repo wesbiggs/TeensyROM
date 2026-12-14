@@ -55,7 +55,14 @@ stcIOHandlers IOHndlr_TDriveEmu =
 };
 
 #define TDE_SliceuS    1000     // the 6502's share of each main loop pass
-#define TDE_RunCycles  256      // between checks of the IRQ timer and the slice's end
+// While the 6502 has I set, a slice runs on to this. Code timed against a CIA or the raster sets
+// I, and the real chips count on through the main loop's pass, which the timed span then bills
+// to the 6502, as in MEGA65's instruction timing benchmark, which times each opcode. Longer would
+// stall USB, TCP and the drive's write-back for as long.
+#define TDE_SliceSEIuS 20000
+// Between checks of the IRQ timer and the slice's end, each a return from Cpu6502Run and two
+// micros(); an IRQ waits up to this many 6502 cycles, ~35 uS of code that touches no I/O.
+#define TDE_RunCycles  2048
 #define TDE_FlushuS    20000    // the screen as the C64 shows it, at 50 Hz
 #define TDE_CharCopy   0xc000   // where the menu copied the character ROM (MainMenu.asm, CharRomCopy)
 
@@ -102,7 +109,7 @@ static struct {
 
 static const char tdeHookNames[BasicEmuHook_Count][10] PROGMEM = {
    "FADDT", "FSUBT", "FMULTT", "FDIVT", "FADD", "FSUB", "FMULT", "FDIV",
-   "FIN", "QINT", "AYINT", "VarSearch", "AryScan", "UMULT", "CHRGET",
+   "FIN", "QINT", "AYINT", "POLY1", "POLY2", "LOG", "SIN", "COS", "VarSearch", "AryScan", "UMULT", "MOVFM", "MOVMF", "PTRGET", "CHRGET",
 };
 
 FLASHMEM static void TDE_Fail(const char *Why)
@@ -266,7 +273,7 @@ FLASHMEM bool TDriveEmu_RemoteMem(bool Write, uint16_t Addr, uint8_t *Buf, uint3
    return true;
 }
 
-FLASHMEM void TDriveEmu_Stop()
+FLASHMEM __attribute__((noinline)) void TDriveEmu_Stop()  // noinline: BasicEmu.h, BasicEmuHeapP
 {
    TDE_Phi2(true);
    TDEmuLive = false;
@@ -367,7 +374,7 @@ FLASHMEM static void TDE_CheckProgram()
 }
 
 // The C64 held: its BASIC ROM and the program the menu loaded, then the emulator from reset
-FLASHMEM static void TDE_Start()
+FLASHMEM static __attribute__((noinline)) void TDE_Start()  // noinline: BasicEmu.h, BasicEmuHeapP
 {
    if (vio == NULL || !vioReady || !KernalLoaded)
    {
@@ -507,8 +514,10 @@ FLASHMEM static void TDE_Slice()
    uint32_t SliceAt = ARM_DWT_CYCCNT;
    uint32_t Began = micros();
    TDE_Phi2(false);
-   while (tdeState == TDE_Running && micros() - Began < TDE_SliceuS)
+   while (tdeState == TDE_Running)
    {
+      const uint32_t Ran = micros() - Began;
+      if (Ran >= TDE_SliceuS && (!(tdeCpu.P & CPU6502_I) || Ran >= TDE_SliceSEIuS)) break;
       TDE_IrqUpdate();
       uint32_t RunAt = ARM_DWT_CYCCNT;
       tdeProf.In = TDE_InRun;

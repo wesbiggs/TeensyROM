@@ -167,6 +167,50 @@ static void Hooks(void)
          "a hook ran");
 }
 
+static bool PeekRam(uint16_t Addr, uint8_t *Value)
+{
+   *Value = BasicEmu.Ram[Addr];
+   return true;
+}
+
+static void KernalHooks(void)
+{
+   bool Same = true;
+   for (unsigned i = 0; i < BasicEmuHook_Count; i++)
+      Same &= !BasicEmuHookAddr[i] || BasicEmuHookAt(BasicEmuHookAddr[i]) == i;
+   Same &= BasicEmuHookAt(0xb86b) == BasicEmuHook_Count;
+   for (unsigned i = 0; i < BASIC_EMU_CHRGET_SITES; i++)
+      Same &= BasicEmuChrgetJmp(BasicEmuChrgetSites[i]) == (i >= BASIC_EMU_CHRGET_SITES - BASIC_EMU_CHRGET_JMPS);
+   Check("BasicEmuHookAt and BasicEmuChrgetJmp agree with the tables", Same, "a switch and its table differ");
+
+   // SIN(1), a hook in the KERNAL's copy
+   static const uint8_t Code[] = { 0x20, 0x6b, 0xe2 };  // JSR SIN
+   static const uint8_t One[] = { 0x81, 0x80, 0, 0, 0 };
+   Setup(1u << BasicEmuHook_Sin);
+   memcpy(&BasicEmu.Ram[0x61], One, 5);
+   BasicEmu.Ram[0x66] = 0;
+   static CbmCpu Want;
+   memcpy(Want.Zp, BasicEmu.Ram, 256);
+   Want.A = Want.X = Want.Y = 0;
+   Want.P = CPU6502_U | CPU6502_I;
+   Want.Peek = PeekRam;
+   const bool Done = CbmSin(&Want) == CbmFloat_Done;
+   Cpu6502 Cpu = Call(Code, sizeof Code);
+   Check("a hook in the KERNAL answers SIN and returns to the caller",
+         Done && Cpu.PC == 0x1000 + sizeof Code && Cpu.S == 0xff && BasicEmu.HookCalls[BasicEmuHook_Sin] == 1 &&
+            BasicEmu.HookNative[BasicEmuHook_Sin] == 0,
+         "did not return from the hook");
+   Check("SIN's zero page is CbmSin's, about .84", memcmp(&BasicEmu.Ram[2], &Want.Zp[2], 254) == 0 && BasicEmu.Ram[0x61] == 0x80 &&
+            BasicEmu.Ram[0x62] == 0xd7, "the result differs");
+
+   // BASIC banked out, the KERNAL in: SIN would call RAM, so the JAM stops the run
+   Setup(1u << BasicEmuHook_Sin);
+   Cpu6502Write(1, 0x36);
+   Cpu = Call(Code, sizeof Code);
+   Check("no KERNAL hook while BASIC is banked out", Cpu.PC == 0xe26b && BasicEmu.HookCalls[BasicEmuHook_Sin] == 0,
+         "the hook ran without BASIC");
+}
+
 static void Flush(void)
 {
    static const uint16_t Marked[] = { 0x0400, 0x07e7, 0x0800, 0x1800, 0x2000, 0x3f3f, 0x3f40, 0x4000, 0x5000 };
@@ -199,6 +243,30 @@ static void Flush(void)
          "wrong bytes flushed");
    Check("everything else waits for a full flush", BasicEmuFlushAll() == 2, "dirty bytes lost");
 
+   // double buffering: a flip to the other bank sends that bank's video before the flip itself
+   Setup(0);
+   BasicEmu.IoLast[0xd00] = 3;     // bank 0 shown
+   BasicEmu.IoLast[0x018] = 0x18;
+   BasicEmu.IoLast[0x011] = 0x3b;
+   Cpu6502Write(0x4400, 0xaa);
+   Cpu6502Write(0x6000, 0xaa);
+   Cpu6502Write(0x7f3f, 0xaa);
+   memset(&Bus, 0, sizeof Bus);
+   Cpu6502Write(0xdd00, 0x02);     // to bank 1
+   Check("a write that switches the bank sends the new bank's screen and bitmap first",
+         Bus.Writes == 4 && Bus.Addr[0] == 0x4400 && Bus.Addr[1] == 0x6000 && Bus.Addr[2] == 0x7f3f &&
+            Bus.Addr[3] == 0xdd00 && Bus.Value[3] == 0x02,
+         "the flip went out before the video, or not at all");
+   Cpu6502Write(0x6001, 0xaa);
+   memset(&Bus, 0, sizeof Bus);
+   Cpu6502Write(0xdd00, 0x0a);     // the serial lines, same bank
+   Check("a $DD00 write that keeps the bank waits for the frame's flush", Bus.Writes == 1 && Bus.Addr[0] == 0xdd00,
+         "flushed for the serial lines");
+   memset(&Bus, 0, sizeof Bus);
+   Cpu6502Write(0xd018, 0x08);     // screen to $4000
+   Check("moving the screen sends it first", Bus.Writes == 2 && Bus.Addr[0] == 0x6001 && Bus.Addr[1] == 0xd018,
+         "the move went out before the video");
+
    // RAM under I/O: DMA would reach the chip, not the RAM, so the byte stays dirty
    Setup(0);
    Cpu6502Write(1, 0x34);
@@ -220,6 +288,7 @@ int main(void)
    Banking();
    ModifyOnIo();
    Hooks();
+   KernalHooks();
    Flush();
    return Failed;
 }

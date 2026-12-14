@@ -13,6 +13,13 @@
 //             the same with ARG first unpacked (CONUPK) from the float at A/Y
 //   CbmQint   QINT  $BC9B  $62-$65 = FAC's integer part, signed 32-bit
 //   CbmAyint  AYINT $B1BF  QINT for -32768 to 32767
+//   CbmPoly1  POLY1 $E043  FAC = x * P(x^2), x = FAC, P's table at A/Y
+//   CbmPoly2  POLY2 $E059  FAC = P(x), x = FAC, P's table at A/Y
+//   CbmLog    LOG   $B9EA  FAC = LOG(FAC)
+//   CbmSin    SIN   $E26B  FAC = SIN(FAC)
+//   CbmCos    COS   $E264  FAC = COS(FAC)
+// The last five read the ROMs' constants from their own copy: the hook addresses assume the
+// stock BASIC 901226-01 and KERNAL 901227-03.
 //
 // Each entry is where the ROM's routes into the routine meet. Every caller of the arithmetic
 // leaves N/Z set from $61 (FIN's digit loop, $BD8E, does it with LDX $61, so A is not always
@@ -22,8 +29,10 @@
 // the registers and flags it determined. The rest keep whatever the caller had, exactly as the
 // ROM leaves them.
 //
-// The code follows the ROM instruction by instruction, with the flags, except FMULTT's
-// shift-and-add loop, which is done as five multiplies. Stack-page bytes the ROM writes below
+// The code follows the ROM instruction by instruction, with the flags, except where the outcome
+// is the same done at once: FMULTT's shift-and-add loop, as five multiplies; all but the last
+// step of NORMLZ's two loops and of MULSHF's bit loop, whose last step sets the registers and
+// flags; and CONUPK from memory outside the zero page. Stack-page bytes the ROM writes below
 // the stack pointer (return addresses, FDIVT's PHP) are not modeled.
 //
 // The firmware does not hook the ROM with it yet. IOH_Debug's float hand-off test runs it for
@@ -70,6 +79,9 @@ typedef struct {
    uint8_t Zp[256];
    uint8_t A, X, Y, P;
    uint16_t Set;  // CBM_SET_* and CBM_FLAG_* this call determined
+   // POLY reads its table through it, and POLY2 the byte at $57A2: false where a read is not
+   // plain memory, and the ROM must run
+   bool (*Peek)(uint16_t Addr, uint8_t *Value);
 } CbmCpu;
 
 // FIN's view of the text: Bytes[0] is at TXTPTR on entry. Used is how many it read.
@@ -94,10 +106,26 @@ static inline CBM_FLOAT_FN void CbmFlag(CbmCpu *Cpu, uint8_t Flag, bool On)
    Cpu->Set |= Flag;
 }
 
+// The flags in Mask to Bits, in one write: every byte of Zp a routine writes may alias P and Set,
+// so each separate write is a load and a store of both
+static inline CBM_FLOAT_FN void CbmFlags(CbmCpu *Cpu, uint8_t Mask, uint8_t Bits)
+{
+   Cpu->P = (uint8_t)((Cpu->P & ~Mask) | Bits);
+   Cpu->Set |= Mask;
+}
+
+static inline CBM_FLOAT_FN uint8_t CbmNZBits(uint8_t Value) { return (uint8_t)((Value & CBM_FLAG_N) | (Value ? 0 : CBM_FLAG_Z)); }
+
 static inline CBM_FLOAT_FN uint8_t CbmNZ(CbmCpu *Cpu, uint8_t Value)
 {
-   CbmFlag(Cpu, CBM_FLAG_Z, Value == 0);
-   CbmFlag(Cpu, CBM_FLAG_N, Value & 0x80);
+   CbmFlags(Cpu, CBM_FLAG_N | CBM_FLAG_Z, CbmNZBits(Value));
+   return Value;
+}
+
+// N, Z and C at once: the shifts and compares
+static inline CBM_FLOAT_FN uint8_t CbmNZC(CbmCpu *Cpu, uint8_t Value, bool Carry)
+{
+   CbmFlags(Cpu, CBM_FLAG_N | CBM_FLAG_Z | CBM_FLAG_C, (uint8_t)(CbmNZBits(Value) | (Carry ? CBM_FLAG_C : 0)));
    return Value;
 }
 
@@ -113,9 +141,9 @@ static inline CBM_FLOAT_FN uint8_t CbmAdc(CbmCpu *Cpu, uint8_t A, uint8_t B)
 {
    unsigned Sum = A + B + CbmC(Cpu);
    uint8_t R = (uint8_t)Sum;
-   CbmFlag(Cpu, CBM_FLAG_C, Sum > 0xff);
-   CbmFlag(Cpu, CBM_FLAG_V, ~(A ^ B) & (A ^ R) & 0x80);
-   return CbmNZ(Cpu, R);
+   CbmFlags(Cpu, CBM_FLAG_N | CBM_FLAG_Z | CBM_FLAG_C | CBM_FLAG_V,
+            (uint8_t)(CbmNZBits(R) | (Sum > 0xff ? CBM_FLAG_C : 0) | (~(A ^ B) & (A ^ R) & 0x80 ? CBM_FLAG_V : 0)));
+   return R;
 }
 
 static inline CBM_FLOAT_FN void CbmAdcA(CbmCpu *Cpu, uint8_t Value) { Cpu->A = CbmAdc(Cpu, Cpu->A, Value); Cpu->Set |= CBM_SET_A; }
@@ -124,34 +152,27 @@ static inline CBM_FLOAT_FN void CbmEorA(CbmCpu *Cpu, uint8_t Value) { CbmLda(Cpu
 
 static inline CBM_FLOAT_FN void CbmCmp(CbmCpu *Cpu, uint8_t Reg, uint8_t Value)
 {
-   CbmFlag(Cpu, CBM_FLAG_C, Reg >= Value);
-   CbmNZ(Cpu, (uint8_t)(Reg - Value));
+   CbmNZC(Cpu, (uint8_t)(Reg - Value), Reg >= Value);
 }
 
 static inline CBM_FLOAT_FN uint8_t CbmAsl(CbmCpu *Cpu, uint8_t Value)
 {
-   CbmFlag(Cpu, CBM_FLAG_C, Value & 0x80);
-   return CbmNZ(Cpu, (uint8_t)(Value << 1));
+   return CbmNZC(Cpu, (uint8_t)(Value << 1), Value & 0x80);
 }
 
 static inline CBM_FLOAT_FN uint8_t CbmLsr(CbmCpu *Cpu, uint8_t Value)
 {
-   CbmFlag(Cpu, CBM_FLAG_C, Value & 1);
-   return CbmNZ(Cpu, Value >> 1);
+   return CbmNZC(Cpu, Value >> 1, Value & 1);
 }
 
 static inline CBM_FLOAT_FN uint8_t CbmRol(CbmCpu *Cpu, uint8_t Value)
 {
-   bool In = CbmC(Cpu);
-   CbmFlag(Cpu, CBM_FLAG_C, Value & 0x80);
-   return CbmNZ(Cpu, (uint8_t)(Value << 1 | In));
+   return CbmNZC(Cpu, (uint8_t)(Value << 1 | CbmC(Cpu)), Value & 0x80);
 }
 
 static inline CBM_FLOAT_FN uint8_t CbmRor(CbmCpu *Cpu, uint8_t Value)
 {
-   bool In = CbmC(Cpu);
-   CbmFlag(Cpu, CBM_FLAG_C, Value & 1);
-   return CbmNZ(Cpu, (uint8_t)(Value >> 1 | In << 7));
+   return CbmNZC(Cpu, (uint8_t)(Value >> 1 | CbmC(Cpu) << 7), Value & 1);
 }
 
 static inline CBM_FLOAT_FN uint8_t CbmInc(CbmCpu *Cpu, uint8_t Value) { return CbmNZ(Cpu, Value + 1); }
@@ -159,9 +180,7 @@ static inline CBM_FLOAT_FN uint8_t CbmDec(CbmCpu *Cpu, uint8_t Value) { return C
 
 static inline CBM_FLOAT_FN void CbmBit(CbmCpu *Cpu, uint8_t Value)
 {
-   CbmFlag(Cpu, CBM_FLAG_N, Value & 0x80);
-   CbmFlag(Cpu, CBM_FLAG_V, Value & 0x40);
-   CbmFlag(Cpu, CBM_FLAG_Z, (Cpu->A & Value) == 0);
+   CbmFlags(Cpu, CBM_FLAG_N | CBM_FLAG_V | CBM_FLAG_Z, (uint8_t)((Value & 0xc0) | ((Cpu->A & Value) ? 0 : CBM_FLAG_Z)));
 }
 
 // ---- the ROM's shared pieces ----
@@ -190,55 +209,149 @@ static inline CBM_FLOAT_FN CbmFloatResult CbmCarryIntoFac(CbmCpu *Cpu)
    return CbmFloat_Done;
 }
 
+// FAC's mantissa and rounding byte, $62-$65:$70, as one number
+static inline CBM_FLOAT_FN uint64_t CbmGet40(const uint8_t *Zp)
+{
+   return (uint64_t)Zp[0x62] << 32 | (uint64_t)Zp[0x63] << 24 | (uint64_t)Zp[0x64] << 16 | (uint64_t)Zp[0x65] << 8 | Zp[0x70];
+}
+
+static inline CBM_FLOAT_FN void CbmPut40(uint8_t *Zp, uint64_t M)
+{
+   Zp[0x62] = (uint8_t)(M >> 32);
+   Zp[0x63] = (uint8_t)(M >> 24);
+   Zp[0x64] = (uint8_t)(M >> 16);
+   Zp[0x65] = (uint8_t)(M >> 8);
+   Zp[0x70] = (uint8_t)M;
+}
+
+// The registers and flags as locals, so that the compiler keeps them in registers: in CbmCpu
+// every byte stored to Zp may alias them, and each instruction loads and stores them again.
+// N and Z are those of Nz.
+typedef struct {
+   uint8_t A, X, Y, Nz;
+   bool C, V;
+} CbmRegs;
+
+static inline CBM_FLOAT_FN uint8_t CbmRNz(CbmRegs *R, uint8_t Value) { R->Nz = Value; return Value; }
+
+static inline CBM_FLOAT_FN uint8_t CbmRAdc(CbmRegs *R, uint8_t A, uint8_t B)
+{
+   unsigned Sum = A + B + R->C;
+   uint8_t Out = (uint8_t)Sum;
+   R->C = Sum > 0xff;
+   R->V = ~(A ^ B) & (A ^ Out) & 0x80;
+   return CbmRNz(R, Out);
+}
+
+static inline CBM_FLOAT_FN uint8_t CbmRRor(CbmRegs *R, uint8_t Value)
+{
+   uint8_t Out = (uint8_t)(Value >> 1 | R->C << 7);
+   R->C = Value & 1;
+   return CbmRNz(R, Out);
+}
+
+static inline CBM_FLOAT_FN uint8_t CbmRRol(CbmRegs *R, uint8_t Value)
+{
+   uint8_t Out = (uint8_t)(Value << 1 | R->C);
+   R->C = Value >> 7;
+   return CbmRNz(R, Out);
+}
+
+// R back into Cpu, every register and flag but I and D, as the routines that use R all set them
+static inline CBM_FLOAT_FN void CbmRPut(CbmCpu *Cpu, const CbmRegs *R)
+{
+   Cpu->A = R->A;
+   Cpu->X = R->X;
+   Cpu->Y = R->Y;
+   Cpu->P = (uint8_t)((Cpu->P & ~(CBM_FLAG_N | CBM_FLAG_V | CBM_FLAG_Z | CBM_FLAG_C)) | (R->Nz & CBM_FLAG_N) |
+                      (R->V ? CBM_FLAG_V : 0) | (R->Nz ? 0 : CBM_FLAG_Z) | (R->C ? CBM_FLAG_C : 0));
+   Cpu->Set |= CBM_SET_A | CBM_SET_X | CBM_SET_Y | CBM_FLAG_N | CBM_FLAG_V | CBM_FLAG_Z | CBM_FLAG_C;
+}
+
 // $B8D7 NORMLZ: whole bytes, then bits; FAC = 0 if it underflows
 static CBM_FLOAT_FN CbmFloatResult CbmNormalize(CbmCpu *Cpu)
 {
    uint8_t *Zp = Cpu->Zp;
-   CbmLdy(Cpu, 0);
-   CbmLda(Cpu, Cpu->Y);
-   CbmFlag(Cpu, CBM_FLAG_C, false);
+   CbmRegs R = { 0, 0, 0, 0, false, false };  // LDY #0, TYA, CLC; every path sets X and V
+   CbmFloatResult Result = CbmFloat_Done;
+   // All but the last of the steps of each loop at once: none of them carries anything into the
+   // next but the mantissa and A, and the last one, run below, sets the registers and flags.
+   unsigned Bytes = 0;
+   while (Bytes < 4 && Zp[0x62 + Bytes] == 0) Bytes++;
+   if (Bytes > 1) {
+      uint64_t M = CbmGet40(Zp);
+      CbmPut40(Zp, M << 8 * (Bytes - 1));
+      R.A = (uint8_t)(8 * (Bytes - 1));
+   }
    for (;;) {
-      CbmLdx(Cpu, Zp[0x62]);
-      if (!CbmZ(Cpu)) break;
-      CbmLdx(Cpu, Zp[0x63]); Zp[0x62] = Cpu->X;
-      CbmLdx(Cpu, Zp[0x64]); Zp[0x63] = Cpu->X;
-      CbmLdx(Cpu, Zp[0x65]); Zp[0x64] = Cpu->X;
-      CbmLdx(Cpu, Zp[0x70]); Zp[0x65] = Cpu->X;
-      Zp[0x70] = Cpu->Y;
-      CbmAdcA(Cpu, 8);
-      CbmCmp(Cpu, Cpu->A, 0x20);
-      if (CbmZ(Cpu)) return CbmZeroFac(Cpu);
+      R.X = CbmRNz(&R, Zp[0x62]);
+      if (R.Nz) break;
+      Zp[0x62] = Zp[0x63];
+      Zp[0x63] = Zp[0x64];
+      Zp[0x64] = Zp[0x65];
+      Zp[0x65] = R.X = Zp[0x70];
+      Zp[0x70] = R.Y;
+      R.A = CbmRAdc(&R, R.A, 8);
+      R.C = R.A >= 0x20;  // CMP #$20
+      if (!CbmRNz(&R, (uint8_t)(R.A - 0x20))) goto Zero;
    }
-   while (!CbmN(Cpu)) {
-      CbmAdcA(Cpu, 1);
-      Zp[0x70] = CbmAsl(Cpu, Zp[0x70]);
-      Zp[0x65] = CbmRol(Cpu, Zp[0x65]);
-      Zp[0x64] = CbmRol(Cpu, Zp[0x64]);
-      Zp[0x63] = CbmRol(Cpu, Zp[0x63]);
-      Zp[0x62] = CbmRol(Cpu, Zp[0x62]);
+   {
+      unsigned Bits = 0;
+      while (!(Zp[0x62] << Bits & 0x80)) Bits++;
+      if (Bits > 1) {
+         CbmPut40(Zp, CbmGet40(Zp) << (Bits - 1));
+         R.A = (uint8_t)(R.A + Bits - 1);
+         R.Nz = 1;
+      }
    }
-   CbmFlag(Cpu, CBM_FLAG_C, true);
-   CbmSbcA(Cpu, Zp[0x61]);
-   if (CbmC(Cpu)) return CbmZeroFac(Cpu);
-   CbmEorA(Cpu, 0xff);
-   CbmAdcA(Cpu, 1);
-   Zp[0x61] = Cpu->A;
-   return CbmCarryIntoFac(Cpu);
+   while (!(R.Nz & 0x80)) {
+      R.A = CbmRAdc(&R, R.A, 1);
+      R.C = Zp[0x70] >> 7;
+      Zp[0x70] = (uint8_t)(Zp[0x70] << 1);
+      Zp[0x65] = CbmRRol(&R, Zp[0x65]);
+      Zp[0x64] = CbmRRol(&R, Zp[0x64]);
+      Zp[0x63] = CbmRRol(&R, Zp[0x63]);
+      Zp[0x62] = CbmRRol(&R, Zp[0x62]);
+   }
+   R.C = true;
+   R.A = CbmRAdc(&R, R.A, (uint8_t)~Zp[0x61]);
+   if (R.C) goto Zero;
+   R.A = CbmRNz(&R, R.A ^ 0xff);
+   Zp[0x61] = R.A = CbmRAdc(&R, R.A, 1);
+   if (R.C) {  // $B936
+      if ((Zp[0x61] = CbmRNz(&R, (uint8_t)(Zp[0x61] + 1))) == 0) Result = CbmFloat_Native;  // ?OVERFLOW ERROR
+      else {
+         Zp[0x62] = CbmRRor(&R, Zp[0x62]);
+         Zp[0x63] = CbmRRor(&R, Zp[0x63]);
+         Zp[0x64] = CbmRRor(&R, Zp[0x64]);
+         Zp[0x65] = CbmRRor(&R, Zp[0x65]);
+         Zp[0x70] = CbmRRor(&R, Zp[0x70]);
+      }
+   }
+   CbmRPut(Cpu, &R);
+   return Result;
+Zero:  // $B8F7
+   R.A = CbmRNz(&R, 0);
+   Zp[0x61] = 0;
+   Zp[0x66] = 0;
+   CbmRPut(Cpu, &R);
+   return CbmFloat_Done;
 }
 
-// $B947: negate FAC, sign and mantissa; from $B94D, the mantissa only
+// $B947: negate FAC, sign and mantissa; from $B94D, the mantissa only. The ROM complements each
+// byte through A, $70 last, then INCs from $70 up until a byte is not 0, which leaves N and Z.
 static CBM_FLOAT_FN void CbmNegate(CbmCpu *Cpu, bool Sign)
 {
    uint8_t *Zp = Cpu->Zp;
-   static const uint8_t CBM_FLOAT_DATA Bytes[] = { 0x66, 0x62, 0x63, 0x64, 0x65, 0x70 };
-   for (unsigned i = Sign ? 0 : 1; i < sizeof Bytes; i++) {
-      CbmLda(Cpu, Zp[Bytes[i]]);
-      CbmEorA(Cpu, 0xff);
-      Zp[Bytes[i]] = Cpu->A;
-   }
-   static const uint8_t CBM_FLOAT_DATA Carry[] = { 0x70, 0x65, 0x64, 0x63, 0x62 };
-   for (unsigned i = 0; i < sizeof Carry; i++)
-      if ((Zp[Carry[i]] = CbmInc(Cpu, Zp[Carry[i]])) != 0) return;
+   if (Sign) Zp[0x66] = (uint8_t)~Zp[0x66];
+   const uint64_t M = CbmGet40(Zp);
+   const uint64_t Negated = (0 - M) & 0xffffffffffull;
+   CbmPut40(Zp, Negated);
+   unsigned Shift = 0;
+   while (Shift < 32 && !(uint8_t)(Negated >> Shift)) Shift += 8;
+   CbmNZ(Cpu, (uint8_t)(Negated >> Shift));
+   Cpu->A = (uint8_t)~M;
+   Cpu->Set |= CBM_SET_A;
 }
 
 static CBM_FLOAT_FN void CbmNegateFac(CbmCpu *Cpu) { CbmNegate(Cpu, true); }
@@ -249,6 +362,21 @@ static CBM_FLOAT_FN void CbmShiftBits(CbmCpu *Cpu, uint8_t X, bool AtB9B0)
 {
    uint8_t *Zp = Cpu->Zp;
    do {
+      // All but the last step at once, as in CbmNormalize. Each step outside $B9B0 is an
+      // arithmetic shift right: ASL, INC on a carry and ROR put the top byte back as it was.
+      unsigned Left = (uint8_t)(0 - Cpu->Y);
+      if (!AtB9B0 && (Left == 0 || Left > 1)) {
+         unsigned N = (Left ? Left : 256) - 1;
+         int64_t M = (int64_t)((uint64_t)Zp[X + 1] << 56 | (uint64_t)Zp[X + 2] << 48 | (uint64_t)Zp[X + 3] << 40 |
+                               (uint64_t)Zp[X + 4] << 32 | (uint64_t)Cpu->A << 24);
+         M >>= N < 40 ? N : 40;
+         Zp[X + 1] = (uint8_t)(M >> 56);
+         Zp[X + 2] = (uint8_t)(M >> 48);
+         Zp[X + 3] = (uint8_t)(M >> 40);
+         Zp[X + 4] = (uint8_t)(M >> 32);
+         Cpu->A = (uint8_t)(M >> 24);
+         Cpu->Y = (uint8_t)(Cpu->Y + N);
+      }
       if (!AtB9B0) {
          Zp[X + 1] = CbmAsl(Cpu, Zp[X + 1]);
          if (CbmC(Cpu)) Zp[X + 1] = CbmInc(Cpu, Zp[X + 1]);
@@ -349,68 +477,119 @@ static CBM_FLOAT_FN CbmFloatResult CbmFAddBody(CbmCpu *Cpu)
    return CbmFAddFromB877(Cpu);
 }
 
+// CbmShiftBits on R
+static inline CBM_FLOAT_FN void CbmRShiftBits(CbmRegs *R, uint8_t *Zp, uint8_t X, bool AtB9B0)
+{
+   do {
+      unsigned Left = (uint8_t)(0 - R->Y);
+      if (!AtB9B0 && (Left == 0 || Left > 1)) {
+         unsigned N = (Left ? Left : 256) - 1;
+         int64_t M = (int64_t)((uint64_t)Zp[X + 1] << 56 | (uint64_t)Zp[X + 2] << 48 | (uint64_t)Zp[X + 3] << 40 |
+                               (uint64_t)Zp[X + 4] << 32 | (uint64_t)R->A << 24);
+         M >>= N < 40 ? N : 40;
+         Zp[X + 1] = (uint8_t)(M >> 56);
+         Zp[X + 2] = (uint8_t)(M >> 48);
+         Zp[X + 3] = (uint8_t)(M >> 40);
+         Zp[X + 4] = (uint8_t)(M >> 32);
+         R->A = (uint8_t)(M >> 24);
+         R->Y = (uint8_t)(R->Y + N);
+      }
+      if (!AtB9B0) {  // ASL, INC on a carry, ROR, ROR: an arithmetic shift right
+         const uint8_t Top = Zp[X + 1];
+         R->C = Top & 1;
+         Zp[X + 1] = CbmRNz(R, (uint8_t)((Top & 0x80) | Top >> 1));
+      }
+      AtB9B0 = false;
+      Zp[X + 2] = CbmRRor(R, Zp[X + 2]);
+      Zp[X + 3] = CbmRRor(R, Zp[X + 3]);
+      Zp[X + 4] = CbmRRor(R, Zp[X + 4]);
+      R->A = CbmRRor(R, R->A);
+      R->Y = CbmRNz(R, (uint8_t)(R->Y + 1));
+   } while (R->Nz);
+   R->C = false;
+}
+
+// CbmShift on R
+static inline CBM_FLOAT_FN void CbmRShift(CbmRegs *R, uint8_t *Zp, uint8_t X)
+{
+   for (;;) {
+      R->A = CbmRAdc(R, R->A, 8);
+      if (R->Nz && !(R->Nz & 0x80)) break;
+      Zp[0x70] = Zp[X + 4];
+      Zp[X + 4] = Zp[X + 3];
+      Zp[X + 3] = Zp[X + 2];
+      Zp[X + 2] = Zp[X + 1];
+      Zp[X + 1] = R->Y = CbmRNz(R, Zp[0x68]);
+   }
+   R->A = CbmRAdc(R, R->A, (uint8_t)~8);
+   R->Y = R->A;
+   R->A = CbmRNz(R, Zp[0x70]);
+   if (R->C) R->C = false;
+   else CbmRShiftBits(R, Zp, X, false);
+}
+
 // $B877, FADDT from its TAY, with A as ARG's exponent and X = $69. MUL10 enters here too, with
 // A two more than FAC's own exponent: ARG + 4 * FAC.
 static CBM_FLOAT_FN CbmFloatResult CbmFAddFromB877(CbmCpu *Cpu)
 {
    uint8_t *Zp = Cpu->Zp;
-   CbmLdy(Cpu, Cpu->A);
-   if (CbmZ(Cpu)) return CbmFloat_Done;  // ARG = 0
-   CbmFlag(Cpu, CBM_FLAG_C, true);
-   CbmSbcA(Cpu, Zp[0x61]);
-   if (!CbmZ(Cpu)) {
-      if (CbmC(Cpu)) {  // ARG's exponent is larger: shift FAC instead, and take ARG's exponent and sign
-         Zp[0x61] = Cpu->Y;
-         CbmLdy(Cpu, Zp[0x6e]);
-         Zp[0x66] = Cpu->Y;
-         CbmEorA(Cpu, 0xff);
-         CbmAdcA(Cpu, 0);
-         CbmLdy(Cpu, 0);
+   if (Cpu->A == 0) {  // ARG = 0
+      CbmLdy(Cpu, 0);
+      return CbmFloat_Done;
+   }
+   CbmRegs R = { Cpu->A, Cpu->X, Cpu->A, 0, true, false };
+   R.A = CbmRAdc(&R, R.A, (uint8_t)~Zp[0x61]);
+   if (R.Nz) {
+      if (R.C) {  // ARG's exponent is larger: shift FAC instead, and take ARG's exponent and sign
+         Zp[0x61] = R.Y;
+         Zp[0x66] = Zp[0x6e];
+         R.A = CbmRAdc(&R, (uint8_t)~R.A, 0);
+         R.Y = 0;
          Zp[0x56] = 0;
-         CbmLdx(Cpu, 0x61);
+         R.X = CbmRNz(&R, 0x61);
       }
       else {
-         CbmLdy(Cpu, 0);
+         R.Y = CbmRNz(&R, 0);
          Zp[0x70] = 0;
       }
-      CbmCmp(Cpu, Cpu->A, 0xf9);
-      if (CbmN(Cpu)) CbmShift(Cpu, Cpu->X);
+      R.C = R.A >= 0xf9;  // CMP #$F9
+      if ((uint8_t)(R.A - 0xf9) & 0x80) {
+         CbmRNz(&R, (uint8_t)(R.A - 0xf9));
+         CbmRShift(&R, Zp, R.X);
+      }
       else {
-         CbmLdy(Cpu, Cpu->A);
-         CbmLda(Cpu, Zp[0x70]);
-         Zp[Cpu->X + 1] = CbmLsr(Cpu, Zp[Cpu->X + 1]);
-         CbmShiftBits(Cpu, Cpu->X, true);
+         R.Y = R.A;
+         R.A = Zp[0x70];
+         R.C = Zp[R.X + 1] & 1;
+         Zp[R.X + 1] = CbmRNz(&R, Zp[R.X + 1] >> 1);
+         CbmRShiftBits(&R, Zp, R.X, true);
       }
    }
 
-   // $B8A3: BIT $6F
-   CbmFlag(Cpu, CBM_FLAG_N, Zp[0x6f] & 0x80);
-   CbmFlag(Cpu, CBM_FLAG_V, Zp[0x6f] & 0x40);
-   CbmFlag(Cpu, CBM_FLAG_Z, (Cpu->A & Zp[0x6f]) == 0);
-   if (!CbmN(Cpu)) {  // same signs: add ($B8FE)
-      CbmAdcA(Cpu, Zp[0x56]);
-      Zp[0x70] = Cpu->A;
-      for (int i = 3; i >= 0; i--) {
-         CbmLda(Cpu, Zp[0x62 + i]);
-         CbmAdcA(Cpu, Zp[0x6a + i]);
-         Zp[0x62 + i] = Cpu->A;
+   CbmFloatResult Result = CbmFloat_Done;
+   if (!(Zp[0x6f] & 0x80)) {  // $B8A3 BIT $6F, same signs: add ($B8FE)
+      Zp[0x70] = R.A = CbmRAdc(&R, R.A, Zp[0x56]);
+      for (int i = 3; i >= 0; i--) Zp[0x62 + i] = R.A = CbmRAdc(&R, Zp[0x62 + i], Zp[0x6a + i]);
+      if (R.C) {  // $B936: a carry out shifts the mantissa right into a bumped exponent
+         if ((Zp[0x61] = CbmRNz(&R, (uint8_t)(Zp[0x61] + 1))) == 0) Result = CbmFloat_Native;  // ?OVERFLOW ERROR
+         else {
+            Zp[0x62] = CbmRRor(&R, Zp[0x62]);
+            Zp[0x63] = CbmRRor(&R, Zp[0x63]);
+            Zp[0x64] = CbmRRor(&R, Zp[0x64]);
+            Zp[0x65] = CbmRRor(&R, Zp[0x65]);
+            Zp[0x70] = CbmRRor(&R, Zp[0x70]);
+         }
       }
-      return CbmCarryIntoFac(Cpu);
    }
-   // opposite signs: subtract the shifted one from the other
-   CbmLdy(Cpu, 0x61);
-   CbmCmp(Cpu, Cpu->X, 0x69);
-   if (!CbmZ(Cpu)) CbmLdy(Cpu, 0x69);
-   CbmFlag(Cpu, CBM_FLAG_C, true);
-   CbmEorA(Cpu, 0xff);
-   CbmAdcA(Cpu, Zp[0x56]);
-   Zp[0x70] = Cpu->A;
-   for (int i = 4; i >= 1; i--) {
-      CbmLda(Cpu, Zp[Cpu->Y + i]);
-      CbmSbcA(Cpu, Zp[Cpu->X + i]);
-      Zp[0x61 + i] = Cpu->A;
+   else {  // opposite signs: subtract the shifted one from the other
+      R.Y = R.X == 0x69 ? 0x61 : 0x69;
+      R.C = true;
+      Zp[0x70] = R.A = CbmRAdc(&R, (uint8_t)~R.A, Zp[0x56]);
+      for (int i = 4; i >= 1; i--) Zp[0x61 + i] = R.A = CbmRAdc(&R, Zp[R.Y + i], (uint8_t)~Zp[R.X + i]);
    }
-   if (!CbmC(Cpu)) CbmNegateFac(Cpu);
+   CbmRPut(Cpu, &R);
+   if (!(Zp[0x6f] & 0x80) || Result != CbmFloat_Done) return Result;
+   if (!R.C) CbmNegateFac(Cpu);
    return CbmNormalize(Cpu);
 }
 
@@ -522,63 +701,39 @@ static CBM_FLOAT_FN CbmFloatResult CbmFDivBody(CbmCpu *Cpu)
    if (CbmZ(Cpu)) return CbmFloat_Native;
 
    // Long division of ARG's mantissa by FAC's, a quotient bit per step, into $26-$29 and then
-   // two bits of rounding byte. A holds the byte being built, with a 1 that falls out when
-   // it is full. Each step's compare result goes through the stack (PHP/PLP).
-   CbmLdx(Cpu, 0xfc);
-   CbmLda(Cpu, 1);
-   uint8_t SavedP = 0;
-   uint16_t SavedSet = 0;
-   enum { Compare, Push, Shift } Step = Compare;
+   // two bits of rounding byte. A holds the byte being built, with a 1 that falls out when it is
+   // full; X counts the bytes from $FC, so the fifth lands in $2A. Where ARG's top bit is clear
+   // after a shift the ROM skips the compare and takes the bit as 0, and a bit shifted out of ARG
+   // takes it as 1. $BB8F and NORMLZ replace every register and flag this leaves, so only the
+   // zero page is kept.
+   uint32_t Arg = CbmGet32(Zp, 0x6a);
+   const uint32_t Fac = CbmGet32(Zp, 0x62);
+   uint8_t A = 1, X = 0xfc;
+   bool Compare = true, Bit = false;
    for (;;) {
-      if (Step == Compare) {  // $BB29
-         static const uint8_t CBM_FLOAT_DATA Pairs[][2] = { { 0x6a, 0x62 }, { 0x6b, 0x63 }, { 0x6c, 0x64 }, { 0x6d, 0x65 } };
-         for (unsigned i = 0; i < 4; i++) {
-            CbmLdy(Cpu, Zp[Pairs[i][0]]);
-            CbmCmp(Cpu, Cpu->Y, Zp[Pairs[i][1]]);
-            if (!CbmZ(Cpu)) break;
-         }
-         Step = Push;
+      if (Compare) Bit = Arg >= Fac;  // $BB29
+      const bool Full = A & 0x80;     // $BB3F
+      A = (uint8_t)(A << 1 | Bit);
+      if (Full) {
+         X++;
+         Zp[(uint8_t)(0x29 + X)] = A;
+         if (X == 0) A = 0x40;
+         else if (!(X & 0x80)) break;  // $BB7E: the last two bits are the rounding byte
+         else A = 1;
       }
-      if (Step == Push) {  // $BB3F
-         SavedP = Cpu->P;
-         SavedSet = Cpu->Set & (CBM_FLAG_C | CBM_FLAG_Z | CBM_FLAG_V | CBM_FLAG_N);
-         Cpu->A = CbmRol(Cpu, Cpu->A);
-         if (CbmC(Cpu)) {
-            CbmLdx(Cpu, Cpu->X + 1);
-            Zp[(uint8_t)(0x29 + Cpu->X)] = Cpu->A;
-            if (CbmZ(Cpu)) CbmLda(Cpu, 0x40);
-            else if (!CbmN(Cpu)) {  // $BB7E: the last two bits are the rounding byte
-               for (int i = 0; i < 6; i++) Cpu->A = CbmAsl(Cpu, Cpu->A);
-               Zp[0x70] = Cpu->A;
-               Cpu->P = SavedP;
-               Cpu->Set = (Cpu->Set & ~(CBM_FLAG_C | CBM_FLAG_Z | CBM_FLAG_V | CBM_FLAG_N)) | SavedSet;
-               return CbmResultToFac(Cpu);
-            }
-            else CbmLda(Cpu, 1);
-         }
-         // $BB4C
-         Cpu->P = SavedP;
-         Cpu->Set = (Cpu->Set & ~(CBM_FLAG_C | CBM_FLAG_Z | CBM_FLAG_V | CBM_FLAG_N)) | SavedSet;
-         if (CbmC(Cpu)) {  // $BB5D: ARG -= FAC
-            CbmLdy(Cpu, Cpu->A);
-            for (int i = 3; i >= 0; i--) {
-               CbmLda(Cpu, Zp[0x6a + i]);
-               CbmSbcA(Cpu, Zp[0x62 + i]);
-               Zp[0x6a + i] = Cpu->A;
-            }
-            CbmLda(Cpu, Cpu->Y);
-         }
-         Step = Shift;
-      }
-      // $BB4F: ARG <<= 1
-      Zp[0x6d] = CbmAsl(Cpu, Zp[0x6d]);
-      Zp[0x6c] = CbmRol(Cpu, Zp[0x6c]);
-      Zp[0x6b] = CbmRol(Cpu, Zp[0x6b]);
-      Zp[0x6a] = CbmRol(Cpu, Zp[0x6a]);
-      if (CbmC(Cpu)) Step = Push;
-      else if (CbmN(Cpu)) Step = Compare;
-      else Step = Push;
+      if (Bit) Arg -= Fac;            // $BB5D
+      const bool Out = Arg >> 31;     // $BB4F: ARG <<= 1
+      Arg <<= 1;
+      Compare = !Out && (Arg >> 31);
+      Bit = Out;
    }
+   Zp[0x6a] = (uint8_t)(Arg >> 24);
+   Zp[0x6b] = (uint8_t)(Arg >> 16);
+   Zp[0x6c] = (uint8_t)(Arg >> 8);
+   Zp[0x6d] = (uint8_t)Arg;
+   Zp[0x70] = (uint8_t)(A << 6);
+   Cpu->Set |= CBM_SET_A | CBM_SET_X | CBM_SET_Y | CBM_FLAG_C | CBM_FLAG_Z | CBM_FLAG_V | CBM_FLAG_N;
+   return CbmResultToFac(Cpu);
 }
 
 static CBM_FLOAT_FN CbmFloatResult CbmFDivT(CbmCpu *Cpu)
@@ -593,12 +748,13 @@ static CBM_FLOAT_FN CbmFloatResult CbmFDivT(CbmCpu *Cpu)
 static CBM_FLOAT_FN CbmFloatResult CbmMovAF(CbmCpu *Cpu)
 {
    if (CbmRoundFac(Cpu) != CbmFloat_Done) return CbmFloat_Native;
-   for (uint8_t X = 6; X; X--) {
-      CbmLda(Cpu, Cpu->Zp[0x60 + X]);
-      Cpu->Zp[0x68 + X] = Cpu->A;
-      CbmLdx(Cpu, X - 1);
-   }
-   Cpu->Zp[0x70] = 0;
+   uint8_t *Zp = Cpu->Zp;
+   for (int X = 6; X; X--) Zp[0x68 + X] = Zp[0x60 + X];
+   Zp[0x70] = 0;
+   Cpu->A = Zp[0x61];
+   Cpu->X = 0;
+   CbmFlags(Cpu, CBM_FLAG_N | CBM_FLAG_Z, CBM_FLAG_Z);
+   Cpu->Set |= CBM_SET_A | CBM_SET_X;
    return CbmFloat_Done;
 }
 
@@ -955,11 +1111,23 @@ static CBM_FLOAT_FN void CbmConupk(CbmCpu *Cpu, const uint8_t Mem[5])
    Zp[0x22] = Cpu->A;
    Zp[0x23] = Cpu->Y;
    const uint16_t Ptr = Zp[0x22] | Zp[0x23] << 8;
-   static const uint8_t CBM_FLOAT_DATA To[5] = { 0x69, 0x6e, 0x6b, 0x6c, 0x6d };
+   if ((uint16_t)(Ptr + 4) >= 0x104) {  // none of it in the zero page: no byte read is one written
+      Zp[0x69] = Mem[0];
+      Zp[0x6e] = Mem[1];
+      Zp[0x6f] = Mem[1] ^ Zp[0x66];
+      Zp[0x6a] = Mem[1] | 0x80;
+      Zp[0x6b] = Mem[2];
+      Zp[0x6c] = Mem[3];
+      Zp[0x6d] = Mem[4];
+      Cpu->Y = 0;
+      CbmLda(Cpu, Zp[0x61]);
+      Cpu->Set |= CBM_SET_Y;
+      return;
+   }
    for (int Y = 4; Y >= 0; Y--) {
       CbmLdy(Cpu, Y);
       CbmLda(Cpu, CbmOperand(Cpu, Ptr, Mem, Y));
-      Zp[To[Y]] = Cpu->A;
+      Zp[Y == 0 ? 0x69 : Y == 1 ? 0x6e : 0x69 + Y] = Cpu->A;
       if (Y == 1) {
          CbmEorA(Cpu, Zp[0x66]);
          Zp[0x6f] = Cpu->A;
@@ -1122,6 +1290,313 @@ static CBM_FLOAT_FN CbmFloatResult CbmAyint(CbmCpu *Cpu)
    }
    CbmQintBody(Cpu);
    return CbmFloat_Done;
+}
+
+// ---- POLY, LOG, SIN and COS, and the moves and steps they take ----
+
+// The constants LOG and SIN take from the ROMs: BASIC's $B9BC-$B9E9 (1, LOG's table, SQR(.5),
+// SQR(2), -.5, LN 2) and the KERNAL's $E2E0-$E30D (pi/2, 2pi, .25, SIN's table)
+static const uint8_t CBM_FLOAT_DATA CbmLogConstants[46] = {
+   0x81, 0x00, 0x00, 0x00, 0x00, 0x03, 0x7f, 0x5e, 0x56, 0xcb, 0x79, 0x80, 0x13, 0x9b, 0x0b, 0x64,
+   0x80, 0x76, 0x38, 0x93, 0x16, 0x82, 0x38, 0xaa, 0x3b, 0x20, 0x80, 0x35, 0x04, 0xf3, 0x34, 0x81,
+   0x35, 0x04, 0xf3, 0x34, 0x80, 0x80, 0x00, 0x00, 0x00, 0x80, 0x31, 0x72, 0x17, 0xf8,
+};
+static const uint8_t CBM_FLOAT_DATA CbmSinConstants[46] = {
+   0x81, 0x49, 0x0f, 0xda, 0xa2, 0x83, 0x49, 0x0f, 0xda, 0xa2, 0x7f, 0x00, 0x00, 0x00, 0x00, 0x05,
+   0x84, 0xe6, 0x1a, 0x2d, 0x1b, 0x86, 0x28, 0x07, 0xfb, 0xf8, 0x87, 0x99, 0x68, 0x89, 0x01, 0x87,
+   0x23, 0x35, 0xdf, 0xe1, 0x86, 0xa5, 0x5d, 0xe7, 0x28, 0x83, 0x49, 0x0f, 0xda, 0xa2,
+};
+
+// A byte the ROM reads at Addr: the zero page as it now is, the constants above, else memory
+static inline CBM_FLOAT_FN bool CbmRead(const CbmCpu *Cpu, uint16_t Addr, uint8_t *Value)
+{
+   if (Addr < 0x100) *Value = Cpu->Zp[Addr];
+   else if ((uint16_t)(Addr - 0xb9bc) < sizeof CbmLogConstants) *Value = CbmLogConstants[Addr - 0xb9bc];
+   else if ((uint16_t)(Addr - 0xe2e0) < sizeof CbmSinConstants) *Value = CbmSinConstants[Addr - 0xe2e0];
+   else if ((uint16_t)(Addr - 0xbf11) < 5) *Value = Addr == 0xbf11 ? 0x80 : 0;  // FADDH's 0.5
+   else return Cpu->Peek && Cpu->Peek(Addr, Value);
+   return true;
+}
+
+// The five bytes at A/Y, as CbmConupk takes them: it reads those in the zero page itself
+static CBM_FLOAT_FN bool CbmFetch(const CbmCpu *Cpu, uint8_t Mem[5])
+{
+   const uint16_t At = (uint16_t)(Cpu->A | Cpu->Y << 8);
+   for (int i = 0; i < 5; i++) {
+      const uint16_t Addr = (uint16_t)(At + i);
+      Mem[i] = 0;
+      if (Addr >= 0x100 && !CbmRead(Cpu, Addr, &Mem[i])) return false;
+   }
+   return true;
+}
+
+typedef CbmFloatResult (*CbmBody)(CbmCpu *Cpu);
+
+// LDA #Lo, LDY #Hi, then CONUPK and Body: FADD, FSUB, FMULT or FDIV of the float there
+static CBM_FLOAT_FN CbmFloatResult CbmWithFloatAt(CbmCpu *Cpu, uint8_t Lo, uint8_t Hi, CbmBody Body)
+{
+   CbmLda(Cpu, Lo);
+   CbmLdy(Cpu, Hi);
+   uint8_t Mem[5];
+   if (!CbmFetch(Cpu, Mem)) return CbmFloat_Native;
+   CbmConupk(Cpu, Mem);
+   return Body(Cpu);
+}
+
+// $BBA2 MOVFM: FAC = the float at A/Y
+static CBM_FLOAT_FN CbmFloatResult CbmMovFM(CbmCpu *Cpu)
+{
+   uint8_t *Zp = Cpu->Zp;
+   static const uint8_t CBM_FLOAT_DATA To[5] = { 0x61, 0x66, 0x63, 0x64, 0x65 };
+   Zp[0x22] = Cpu->A;
+   Zp[0x23] = Cpu->Y;
+   const uint16_t Ptr = (uint16_t)(Zp[0x22] | Zp[0x23] << 8);
+   uint8_t Value = 0;
+   for (int Y = 4; Y >= 0; Y--) {
+      if (!CbmRead(Cpu, (uint16_t)(Ptr + Y), &Value)) return CbmFloat_Native;
+      Zp[To[Y]] = Value;
+      if (Y == 1) Zp[0x62] = Value | 0x80;
+   }
+   Zp[0x70] = 0;
+   Cpu->A = Value;
+   Cpu->Y = 0;
+   CbmFlags(Cpu, CBM_FLAG_N | CBM_FLAG_Z, CbmNZBits(Value));
+   Cpu->Set |= CBM_SET_A | CBM_SET_Y;
+   return CbmFloat_Done;
+}
+
+// $BBD4 MOVMF: the float at X/Y = FAC, rounded. POLY's stores are all to the zero page; one
+// anywhere else is left to the ROM.
+static CBM_FLOAT_FN CbmFloatResult CbmMovMF(CbmCpu *Cpu)
+{
+   uint8_t *Zp = Cpu->Zp;
+   const uint16_t Ptr = (uint16_t)(Cpu->X | Cpu->Y << 8);
+   if (Ptr > 0xfb) return CbmFloat_Native;
+   if (CbmRoundFac(Cpu) != CbmFloat_Done) return CbmFloat_Native;
+   Zp[0x22] = Cpu->X;
+   Zp[0x23] = Cpu->Y;
+   // In this order: Ptr may point into FAC
+   Zp[Ptr + 4] = Zp[0x65];
+   Zp[Ptr + 3] = Zp[0x64];
+   Zp[Ptr + 2] = Zp[0x63];
+   Zp[Ptr + 1] = (Zp[0x66] | 0x7f) & Zp[0x62];
+   const uint8_t A = Zp[Ptr] = Zp[0x61];
+   Zp[0x70] = 0;
+   Cpu->A = A;
+   Cpu->Y = 0;
+   CbmFlags(Cpu, CBM_FLAG_N | CBM_FLAG_Z, CbmNZBits(A));
+   Cpu->Set |= CBM_SET_A | CBM_SET_Y;
+   return CbmFloat_Done;
+}
+
+// $BBC7: MOVMF to $5C, past BIT $57A2, whose operand is $BBCA's LDX #$57 and whose V stays
+static CBM_FLOAT_FN CbmFloatResult CbmMovMF5C(CbmCpu *Cpu)
+{
+   CbmLdx(Cpu, 0x5c);
+   uint8_t Value;
+   if (!CbmRead(Cpu, 0x57a2, &Value)) return CbmFloat_Native;
+   CbmBit(Cpu, Value);
+   CbmLdy(Cpu, 0);
+   return CbmMovMF(Cpu);
+}
+
+// $BBCA: MOVMF to $57
+static CBM_FLOAT_FN CbmFloatResult CbmMovMF57(CbmCpu *Cpu)
+{
+   CbmLdx(Cpu, 0x57);
+   CbmLdy(Cpu, 0);
+   return CbmMovMF(Cpu);
+}
+
+// $BFB4 NEGOP: FAC = -FAC, unless it is 0
+static CBM_FLOAT_FN void CbmNegOp(CbmCpu *Cpu)
+{
+   CbmLda(Cpu, Cpu->Zp[0x61]);
+   if (CbmZ(Cpu)) return;
+   CbmLda(Cpu, Cpu->Zp[0x66]);
+   CbmEorA(Cpu, 0xff);
+   Cpu->Zp[0x66] = Cpu->A;
+}
+
+// $BCCC INT: FAC = INT(FAC)
+static CBM_FLOAT_FN CbmFloatResult CbmInt(CbmCpu *Cpu)
+{
+   uint8_t *Zp = Cpu->Zp;
+   CbmLda(Cpu, Zp[0x61]);
+   CbmCmp(Cpu, Cpu->A, 0xa0);
+   if (CbmC(Cpu)) return CbmFloat_Done;
+   CbmQintBody(Cpu);
+   Zp[0x70] = Cpu->Y;
+   CbmLda(Cpu, Zp[0x66]);
+   Zp[0x66] = Cpu->Y;
+   CbmEorA(Cpu, 0x80);
+   Cpu->A = CbmRol(Cpu, Cpu->A);
+   CbmLda(Cpu, 0xa0);
+   Zp[0x61] = Cpu->A;
+   CbmLda(Cpu, Zp[0x65]);
+   Zp[0x07] = Cpu->A;
+   if (!CbmC(Cpu)) CbmNegateFac(Cpu);  // $B8D2
+   return CbmNormalize(Cpu);
+}
+
+// $BD7E: FAC += A, an unsigned byte
+static CBM_FLOAT_FN CbmFloatResult CbmAddByte(CbmCpu *Cpu)
+{
+   uint8_t *Zp = Cpu->Zp;
+   const uint8_t Value = Cpu->A;  // PHA
+   if (CbmMovAF(Cpu) != CbmFloat_Done) return CbmFloat_Native;
+   CbmLda(Cpu, Value);  // PLA
+   CbmFloatByte(Cpu);
+   CbmLda(Cpu, Zp[0x6e]);
+   CbmEorA(Cpu, Zp[0x66]);
+   Zp[0x6f] = Cpu->A;
+   CbmLdx(Cpu, Zp[0x61]);
+   return CbmFAddBody(Cpu);
+}
+
+// $E05D, POLY2 past its STA $71, STY $72: Horner's rule in x = FAC on the table at ($71), its
+// count less one, then the coefficients, highest power first
+static CBM_FLOAT_FN CbmFloatResult CbmPoly2Body(CbmCpu *Cpu)
+{
+   uint8_t *Zp = Cpu->Zp;
+   if (CbmMovMF5C(Cpu) != CbmFloat_Done) return CbmFloat_Native;
+   uint8_t Value;
+   if (!CbmRead(Cpu, (uint16_t)((Zp[0x71] | Zp[0x72] << 8) + Cpu->Y), &Value)) return CbmFloat_Native;
+   CbmLda(Cpu, Value);
+   Zp[0x67] = Cpu->A;
+   CbmLdy(Cpu, Zp[0x71]);
+   CbmLdy(Cpu, Cpu->Y + 1);
+   CbmLda(Cpu, Cpu->Y);
+   if (CbmZ(Cpu)) Zp[0x72] = CbmInc(Cpu, Zp[0x72]);
+   Zp[0x71] = Cpu->A;
+   CbmLdy(Cpu, Zp[0x72]);
+   for (;;) {  // $E070
+      uint8_t Mem[5];
+      if (!CbmFetch(Cpu, Mem)) return CbmFloat_Native;
+      CbmConupk(Cpu, Mem);
+      if (CbmFMultBody(Cpu) != CbmFloat_Done) return CbmFloat_Native;
+      CbmLda(Cpu, Zp[0x71]);
+      CbmLdy(Cpu, Zp[0x72]);
+      CbmFlag(Cpu, CBM_FLAG_C, false);
+      CbmAdcA(Cpu, 5);
+      if (CbmC(Cpu)) CbmLdy(Cpu, Cpu->Y + 1);
+      Zp[0x71] = Cpu->A;
+      Zp[0x72] = Cpu->Y;
+      if (!CbmFetch(Cpu, Mem)) return CbmFloat_Native;
+      CbmConupk(Cpu, Mem);
+      if (CbmFAddBody(Cpu) != CbmFloat_Done) return CbmFloat_Native;
+      CbmLda(Cpu, 0x5c);
+      CbmLdy(Cpu, 0);
+      Zp[0x67] = CbmDec(Cpu, Zp[0x67]);
+      if (CbmZ(Cpu)) return CbmFloat_Done;
+   }
+}
+
+// $E043 POLY1: x * P(x^2), as POLY2 on x^2 times x
+static CBM_FLOAT_FN CbmFloatResult CbmPoly1Body(CbmCpu *Cpu)
+{
+   Cpu->Zp[0x71] = Cpu->A;
+   Cpu->Zp[0x72] = Cpu->Y;
+   if (CbmMovMF57(Cpu) != CbmFloat_Done) return CbmFloat_Native;
+   if (CbmWithFloatAt(Cpu, 0x57, 0x00, CbmFMultBody) != CbmFloat_Done) return CbmFloat_Native;
+   if (CbmPoly2Body(Cpu) != CbmFloat_Done) return CbmFloat_Native;
+   return CbmWithFloatAt(Cpu, 0x57, 0x00, CbmFMultBody);
+}
+
+static CBM_FLOAT_FN CbmFloatResult CbmPoly1(CbmCpu *Cpu)
+{
+   Cpu->Set = 0;
+   return CbmPoly1Body(Cpu);
+}
+
+static CBM_FLOAT_FN CbmFloatResult CbmPoly2(CbmCpu *Cpu)
+{
+   Cpu->Set = 0;
+   Cpu->Zp[0x71] = Cpu->A;
+   Cpu->Zp[0x72] = Cpu->Y;
+   return CbmPoly2Body(Cpu);
+}
+
+// $B9EA LOG: the exponent apart, the mantissa through POLY1, then times LN 2 by falling into
+// FMULT. FAC <= 0 is ?ILLEGAL QUANTITY ERROR, which the ROM raises.
+static CBM_FLOAT_FN CbmFloatResult CbmLog(CbmCpu *Cpu)
+{
+   uint8_t *Zp = Cpu->Zp;
+   Cpu->Set = 0;
+   CbmLda(Cpu, Zp[0x61]);  // $BC2B SIGN
+   if (CbmZ(Cpu)) return CbmFloat_Native;
+   CbmLda(Cpu, Zp[0x66]);
+   CbmSignOfCarry(Cpu);
+   if (CbmN(Cpu)) return CbmFloat_Native;
+   CbmLda(Cpu, Zp[0x61]);
+   CbmSbcA(Cpu, 0x7f);
+   const uint8_t Exponent = Cpu->A;  // PHA
+   CbmLda(Cpu, 0x80);
+   Zp[0x61] = Cpu->A;
+   if (CbmWithFloatAt(Cpu, 0xd6, 0xb9, CbmFAddBody) != CbmFloat_Done ||
+       CbmWithFloatAt(Cpu, 0xdb, 0xb9, CbmFDivBody) != CbmFloat_Done ||
+       CbmWithFloatAt(Cpu, 0xbc, 0xb9, CbmFSubBody) != CbmFloat_Done)
+      return CbmFloat_Native;
+   CbmLda(Cpu, 0xc1);
+   CbmLdy(Cpu, 0xb9);
+   if (CbmPoly1Body(Cpu) != CbmFloat_Done ||
+       CbmWithFloatAt(Cpu, 0xe0, 0xb9, CbmFAddBody) != CbmFloat_Done)
+      return CbmFloat_Native;
+   CbmLda(Cpu, Exponent);  // PLA
+   if (CbmAddByte(Cpu) != CbmFloat_Done) return CbmFloat_Native;
+   return CbmWithFloatAt(Cpu, 0xe5, 0xb9, CbmFMultBody);
+}
+
+// $E26B SIN: FAC / 2pi less its integer part, folded into a quarter turn, then POLY1
+static CBM_FLOAT_FN CbmFloatResult CbmSinBody(CbmCpu *Cpu)
+{
+   uint8_t *Zp = Cpu->Zp;
+   if (CbmMovAF(Cpu) != CbmFloat_Done) return CbmFloat_Native;
+   CbmLda(Cpu, 0xe5);  // $BB07: FAC = ARG / 2pi
+   CbmLdy(Cpu, 0xe2);
+   CbmLdx(Cpu, Zp[0x6e]);
+   Zp[0x6f] = Cpu->X;
+   if (CbmMovFM(Cpu) != CbmFloat_Done || CbmFDivBody(Cpu) != CbmFloat_Done) return CbmFloat_Native;
+   if (CbmMovAF(Cpu) != CbmFloat_Done || CbmInt(Cpu) != CbmFloat_Done) return CbmFloat_Native;
+   CbmLda(Cpu, 0);
+   Zp[0x6f] = Cpu->A;
+   if (CbmFSubBody(Cpu) != CbmFloat_Done ||
+       CbmWithFloatAt(Cpu, 0xea, 0xe2, CbmFSubBody) != CbmFloat_Done)
+      return CbmFloat_Native;
+   CbmLda(Cpu, Zp[0x66]);
+   const uint8_t Sign = Cpu->A;  // PHA
+   bool Negate = !CbmN(Cpu);
+   if (!Negate) {
+      if (CbmWithFloatAt(Cpu, 0x11, 0xbf, CbmFAddBody) != CbmFloat_Done) return CbmFloat_Native;  // $B849
+      CbmLda(Cpu, Zp[0x66]);
+      if (!CbmN(Cpu)) {
+         CbmLda(Cpu, Zp[0x12]);
+         CbmEorA(Cpu, 0xff);
+         Zp[0x12] = Cpu->A;
+         Negate = true;
+      }
+   }
+   if (Negate) CbmNegOp(Cpu);  // $E29D
+   if (CbmWithFloatAt(Cpu, 0xea, 0xe2, CbmFAddBody) != CbmFloat_Done) return CbmFloat_Native;
+   CbmLda(Cpu, Sign);  // PLA
+   if (CbmN(Cpu)) CbmNegOp(Cpu);
+   CbmLda(Cpu, 0xef);
+   CbmLdy(Cpu, 0xe2);
+   return CbmPoly1Body(Cpu);
+}
+
+static CBM_FLOAT_FN CbmFloatResult CbmSin(CbmCpu *Cpu)
+{
+   Cpu->Set = 0;
+   return CbmSinBody(Cpu);
+}
+
+// $E264 COS: SIN(FAC + pi/2)
+static CBM_FLOAT_FN CbmFloatResult CbmCos(CbmCpu *Cpu)
+{
+   Cpu->Set = 0;
+   if (CbmWithFloatAt(Cpu, 0xe0, 0xe2, CbmFAddBody) != CbmFloat_Done) return CbmFloat_Native;
+   return CbmSinBody(Cpu);
 }
 
 #endif

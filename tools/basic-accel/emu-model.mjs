@@ -20,7 +20,7 @@ import { tokenize } from './basic-tokenize.mjs';
 const HERE = import.meta.dirname;
 const MODEL_SOURCE = path.join(HERE, 'emu_model.c');
 export const SINE_PLOT = path.join(HERE, 'SinePlot.bas');
-export const ALL_HOOKS = (1 << 15) - 1;
+export const ALL_HOOKS = (1 << 23) - 1;
 
 export function findRoms() {
   const basic = findBasicRom();

@@ -5,7 +5,8 @@
 // bus. While it runs, the real 6510 is held, as the REU holds it.
 //
 //   - RAM is the copy here. Writes mark a dirty bitmap; BasicEmuFlushVideo writes the dirty bytes
-//     the VIC can see (screen, character set or bitmap, sprites) to the C64, about once a frame.
+//     the VIC can see (screen, character set or bitmap, sprites) to the C64, about once a frame,
+//     and before a write to $DD00 or $D018 that flips what it shows.
 //   - I/O ($D000-$DFFF while the 6510's port maps it in) goes to the bus, one access for each the
 //     6502 makes, through two functions the includer defines (DMA on the board):
 //
@@ -21,9 +22,10 @@
 //     from the cartridge, and returns from the routine; if the port declines (the ROM raises an
 //     error itself), the patched instruction runs and the ROM carries on.
 //   - The same way, BASIC's hottest loops outside the float routines are answered in C, leaving
-//     the 6502 as the ROM's loop would, cycle count included: PTRGET's search of the variables,
-//     the search of the arrays and the index multiply, and CHRGET, at each JSR or JMP to it from
-//     the BASIC ROM. CHRGET is answered only while $0073-$008A hold the KERNAL's copy of it.
+//     the 6502 as the ROM's loop would, cycle count included: PTRGET, which reads a name and
+//     finds its variable, the search of the variables alone for the names PTRGET leaves to the
+//     ROM, the search of the arrays and the index multiply, MOVFM and MOVMF, which copy a float
+//     between FAC and memory, and CHRGET, at each JSR or JMP to it from the BASIC ROM. CHRGET is answered only while $0073-$008A hold the KERNAL's copy of it.
 //     A program that PEEKs one of the patched ROM bytes reads the JAM.
 //
 // No cartridge is mapped (GAME and EXROM high). Nothing here keeps the C64's timing.
@@ -35,10 +37,14 @@
 #include <string.h>
 
 #include "CbmFloat.h"
+#ifndef BASIC_EMU_NO_RUN_CACHE
+#define CPU6502_RUN_CACHE
+#endif
 #include "Cpu6502.h"
 
-// Where the code and the tables go: FLASHMEM and PROGMEM on the board. The 92 KB of state is a
-// static, or with BASIC_EMU_ON_HEAP defined, wherever the includer points BasicEmuHeap.
+// Where the code and the tables go: FLASHMEM and PROGMEM on the board. The state, 92 KB and
+// 200 KB of Cpu6502.h's run cache, is a static, or with BASIC_EMU_ON_HEAP defined, wherever the
+// includer points BasicEmuHeap. BASIC_EMU_NO_RUN_CACHE leaves the cache out.
 #ifndef BASIC_EMU_FN
 #define BASIC_EMU_FN
 #endif
@@ -57,7 +63,10 @@ typedef enum {
    BasicEmuHook_FAddT, BasicEmuHook_FSubT, BasicEmuHook_FMultT, BasicEmuHook_FDivT,
    BasicEmuHook_FAdd, BasicEmuHook_FSub, BasicEmuHook_FMult, BasicEmuHook_FDiv,
    BasicEmuHook_Fin, BasicEmuHook_Qint, BasicEmuHook_Ayint,
-   BasicEmuHook_VarSearch, BasicEmuHook_AryScan, BasicEmuHook_Umult, BasicEmuHook_Chrget,
+   BasicEmuHook_Poly1, BasicEmuHook_Poly2, BasicEmuHook_Log, BasicEmuHook_Sin, BasicEmuHook_Cos,
+   BasicEmuHook_VarSearch, BasicEmuHook_AryScan, BasicEmuHook_Umult, BasicEmuHook_MovFM, BasicEmuHook_MovMF,
+   BasicEmuHook_PtrGet,
+   BasicEmuHook_Chrget,
    BasicEmuHook_Count
 } BasicEmuHookId;
 
@@ -65,7 +74,7 @@ typedef enum {
 // BasicEmuChrgetSites
 static const uint16_t BasicEmuHookAddr[BasicEmuHook_Count] BASIC_EMU_CONST = {
    0xb86a, 0xb853, 0xba2b, 0xbb12, 0xb867, 0xb850, 0xba28, 0xbb0f, 0xbcf3, 0xbc9b, 0xb1bf,
-   0xb0e7, 0xb218, 0xb355, 0,
+   0xe043, 0xe059, 0xb9ea, 0xe26b, 0xe264, 0xb0e7, 0xb218, 0xb355, 0xbba2, 0xbbd4, 0xb08b, 0,
 };
 
 // Every JSR $0073, JSR $0079, JMP $0073 and JMP $0079 in the BASIC ROM; the JMPs last
@@ -95,13 +104,21 @@ typedef struct {
    uint32_t HookCalls[BasicEmuHook_Count], HookNative[BasicEmuHook_Count];
    uint64_t HookTicks;  // BASIC_EMU_HOOK_CLOCK's ticks in the hooks
    uint64_t HookTicksBy[BasicEmuHook_Count];
-   CbmCpu Cbm;  // a hook's registers and zero page
    CbmFinMemo FinMemo;
+#ifdef CPU6502_RUN_CACHE
+   Cpu6502Cache Cache;
+#endif
 } BasicEmuState;
 
 #ifdef BASIC_EMU_ON_HEAP
 static BasicEmuState *BasicEmuHeap;
-#define BasicEmu (*BasicEmuHeap)
+// const lets the compiler keep the pointer in a register: read as a plain global, every byte the
+// 6502 stores might alias it, and Cpu6502Run reloaded it before every access. The compiler takes
+// one function's calls as one value, so a function that sets BasicEmuHeap is noinline and reads
+// BasicEmu only after setting it, or only before clearing it. always_inline would inline it
+// before the compiler uses the const, and the reloads come back.
+static inline __attribute__((const)) BasicEmuState *BasicEmuHeapP(void) { return BasicEmuHeap; }
+#define BasicEmu (*BasicEmuHeapP())
 #else
 static BasicEmuState BasicEmu;
 #endif
@@ -110,7 +127,29 @@ static BasicEmuState BasicEmu;
 CPU6502_INLINE uint8_t BasicEmuLines(void) { return (uint8_t)((BasicEmu.Port & BasicEmu.Ddr) | ~BasicEmu.Ddr); }
 CPU6502_INLINE bool BasicEmuIoVisible(uint8_t L) { return (L & 3) && (L & 4); }
 
-CPU6502_INLINE void BasicEmuMarkDirty(uint16_t Addr) { BasicEmu.Dirty[Addr >> 3] |= (uint8_t)(1 << (Addr & 7)); }
+#ifdef CPU6502_RUN_CACHE
+CPU6502_INLINE Cpu6502Cache *Cpu6502CacheOf(void) { return &BasicEmu.Cache; }
+CPU6502_INLINE const uint8_t *Cpu6502Page(unsigned Page) { return BasicEmu.ReadMap[Page]; }
+CPU6502_INLINE bool Cpu6502PageIsRam(unsigned Page) { return BasicEmu.ReadMap[Page] == &BasicEmu.Ram[Page << 8]; }
+#endif
+
+// A trap or its byte put back into BASIC's ROM copy, at Addr
+CPU6502_INLINE void BasicEmuPatchBasic(uint16_t Addr, uint8_t Value)
+{
+   BasicEmu.Basic[Addr - 0xa000] = Value;
+#ifdef CPU6502_RUN_CACHE
+   Cpu6502CacheFlush(&BasicEmu.Cache);
+#endif
+}
+
+// Every change to a RAM byte, the 6502's and DMA's, comes through here
+CPU6502_INLINE void BasicEmuMarkDirty(uint16_t Addr)
+{
+   BasicEmu.Dirty[Addr >> 3] |= (uint8_t)(1 << (Addr & 7));
+#ifdef CPU6502_RUN_CACHE
+   Cpu6502CacheWrote(Addr);
+#endif
+}
 
 // A page as the port's lines L map it for a read: RAM, a ROM, or NULL for I/O
 static BASIC_EMU_FN const uint8_t *BasicEmuPageMap(unsigned Page, uint8_t L)
@@ -131,6 +170,9 @@ static BASIC_EMU_FN void BasicEmuRemap(void)
    }
    BasicEmu.Ram[0] = BasicEmu.Ddr;
    BasicEmu.Ram[1] = (uint8_t)((BasicEmu.Port & BasicEmu.Ddr) | (~BasicEmu.Ddr & 0x17));
+#ifdef CPU6502_RUN_CACHE
+   Cpu6502CacheRemapped();
+#endif
 }
 
 // A read without side effects, for the hooks' operands: false where it would reach I/O
@@ -140,6 +182,12 @@ CPU6502_INLINE bool BasicEmuPeek(uint16_t Addr, uint8_t *Value)
    if (!Page) return false;
    *Value = Page[Addr & 0xff];
    return true;
+}
+
+// BasicEmuPeek for CbmCpu.Peek, which needs its address
+static BASIC_EMU_FN bool BasicEmuCbmPeek(uint16_t Addr, uint8_t *Value)
+{
+   return BasicEmuPeek(Addr, Value);
 }
 
 static BASIC_EMU_FN __attribute__((noinline)) uint8_t BasicEmuReadSlow(uint16_t Addr)
@@ -154,6 +202,27 @@ CPU6502_INLINE uint8_t Cpu6502Read(uint16_t Addr)
    return BasicEmuReadSlow(Addr);
 }
 
+// Code runs from I/O only through Cpu6502Read; its last two bytes in a page may sit on another
+// page's map
+CPU6502_INLINE const uint8_t *Cpu6502Code(uint16_t PC)
+{
+   const uint8_t *Page = BasicEmu.ReadMap[PC >> 8];
+   return Page && (PC & 0xff) <= 0xfd ? &Page[PC & 0xff] : NULL;
+}
+
+static BASIC_EMU_FN unsigned BasicEmuFlushVideo(void);
+
+// A flip: a write that shows the VIC another bank, or another screen, character set or bitmap
+// in its bank. The flush sends only what is shown, so until the next one the C64 would show that
+// RAM stale, and a program that draws into a hidden buffer and then flips to it would show the
+// frame before. A $D011 mode change waits for the frame's flush: BASIC's two-POKE switch to a
+// bitmap at $2000 passes through one at $0000, which would send the zero page and the program.
+CPU6502_INLINE bool BasicEmuFlips(uint16_t Addr, uint8_t Was, uint8_t Value)
+{
+   if (Addr == 0xdd00) return (Was ^ Value) & 3;
+   return Addr == 0xd018 && Was != Value;
+}
+
 // Writes to the port, and to $D000-$DFFF, which is I/O or RAM by the port
 static BASIC_EMU_FN __attribute__((noinline)) void BasicEmuWriteSlow(uint16_t Addr, uint8_t Value)
 {
@@ -166,7 +235,9 @@ static BASIC_EMU_FN __attribute__((noinline)) void BasicEmuWriteSlow(uint16_t Ad
    }
    if (!BasicEmu.ReadMap[Addr >> 8])
    {
+      uint8_t Was = BasicEmu.IoLast[Addr - 0xd000];
       BasicEmu.IoLast[Addr - 0xd000] = Value;
+      if (BasicEmuFlips(Addr, Was, Value)) BasicEmuFlushVideo();
       BasicEmuBusWrite(Addr, Value);
       return;
    }
@@ -211,11 +282,15 @@ static BASIC_EMU_FN __attribute__((unused)) void BasicEmuInit(const uint8_t Ram[
    memset(&BasicEmu.FinMemo, 0, sizeof BasicEmu.FinMemo);
    BasicEmu.Ddr = 0x2f;
    BasicEmu.Port = 0x37;
+#ifdef CPU6502_RUN_CACHE
+   Cpu6502CacheReset(&BasicEmu.Cache);
+#endif
    BasicEmuRemap();
    for (int i = 0; i < BasicEmuHook_Count; i++)
    {
       if (!BasicEmuHookAddr[i]) continue;
-      uint8_t *At = &BasicEmu.Basic[BasicEmuHookAddr[i] - 0xa000];
+      const uint16_t Addr = BasicEmuHookAddr[i];
+      uint8_t *At = Addr >= 0xe000 ? &BasicEmu.Kernal[Addr - 0xe000] : &BasicEmu.Basic[Addr - 0xa000];
       BasicEmu.Original[i] = *At;
       if (Hooks & (1u << i)) *At = 0x02;  // JAM
    }
@@ -224,9 +299,16 @@ static BASIC_EMU_FN __attribute__((unused)) void BasicEmuInit(const uint8_t Ram[
 }
 
 // The hooks' registers and zero page in and out
-static BASIC_EMU_FN void BasicEmuToCbm(const Cpu6502 *Cpu, CbmCpu *C)
+// The zero page CbmFloat.h's arithmetic, QINT and AYINT read and write, $22-$70, out to the
+// whole words BasicEmuFromCbm compares; an operand at A/Y elsewhere in the zero page needs all
+// of it. Copying 84 bytes instead of 256 is a large part of a float hook's time.
+#define BASIC_EMU_CBM_FIRST  0x20
+#define BASIC_EMU_CBM_END    0x74
+
+// The zero page from First up to End, and the registers, into C
+static BASIC_EMU_FN void BasicEmuToCbm(const Cpu6502 *Cpu, CbmCpu *C, unsigned First, unsigned End)
 {
-   memcpy(C->Zp, BasicEmu.Ram, 256);
+   memcpy(&C->Zp[First], &BasicEmu.Ram[First], End - First);
    C->A = Cpu->A;
    C->X = Cpu->X;
    C->Y = Cpu->Y;
@@ -234,16 +316,16 @@ static BASIC_EMU_FN void BasicEmuToCbm(const Cpu6502 *Cpu, CbmCpu *C)
    C->Set = 0;
 }
 
-static BASIC_EMU_FN void BasicEmuFromCbm(Cpu6502 *Cpu, const CbmCpu *C)
+static BASIC_EMU_FN void BasicEmuFromCbm(Cpu6502 *Cpu, const CbmCpu *C, unsigned First, unsigned End)
 {
    // a word at a time: byte by byte, the compare took most of a float hook's time on the TR+
-   for (int w = 0; w < 256; w += 4)
+   for (unsigned w = First; w < End; w += 4)
    {
       uint32_t Was, Now;
       memcpy(&Was, &BasicEmu.Ram[w], 4);
       memcpy(&Now, &C->Zp[w], 4);
       if (Was == Now) continue;
-      for (int i = w ? w : 2; i < w + 4; i++)
+      for (unsigned i = w < 2 ? 2 : w; i < w + 4; i++)
          if (BasicEmu.Ram[i] != C->Zp[i])
          {
             BasicEmu.Ram[i] = C->Zp[i];
@@ -442,48 +524,146 @@ static BASIC_EMU_FN bool BasicEmuUmult(Cpu6502 *Cpu)
    return true;
 }
 
-// CHRGET ($0073) or CHRGOT ($0079) as a JSR or JMP at PC reaches it. Not answered: CHRGET
-// changed, or TXTPTR reaching a byte the bus would read.
-static BASIC_EMU_FN bool BasicEmuChrget(Cpu6502 *Cpu, bool Jmp)
+// MOVFM, $BBA2-$BBC6: FAC = the five bytes at A/Y. Not answered: one of them the bus would read.
+static BASIC_EMU_FN bool BasicEmuMovFM(Cpu6502 *Cpu)
+{
+   static const uint8_t To[5] BASIC_EMU_CONST = { 0x61, 0x66, 0x63, 0x64, 0x65 };
+   const uint16_t Ptr = (uint16_t)(Cpu->A | Cpu->Y << 8);
+   for (int i = 0; i < 5; i++)
+      if (!BasicEmu.ReadMap[(uint16_t)(Ptr + i) >> 8]) return false;
+   uint32_t Cy = 3 + 3 + 2 + 6 * 3 + 4 * 2 + 2 + 3;
+   Cpu6502Write(0x22, Cpu->A);
+   Cpu6502Write(0x23, Cpu->Y);
+   uint8_t Value = 0;
+   for (int Y = 4; Y >= 0; Y--)
+   {
+      Value = Cpu6502Read((uint16_t)(Ptr + Y));
+      Cy += BASIC_EMU_INDY(Cpu->A, Y);
+      Cpu6502Write(To[Y], Value);
+      if (Y == 1) Cpu6502Write(0x62, Value | 0x80);
+   }
+   Cpu6502Write(0x70, 0);
+   Cpu->A = Value;
+   Cpu->Y = 0;
+   Cpu->P = (uint8_t)((Cpu->P & ~(CPU6502_N | CPU6502_Z)) | (Value & CPU6502_N) | (Value ? 0 : CPU6502_Z));
+   Cpu->Cycles += Cy;
+   Cpu6502Rts(Cpu);
+   return true;
+}
+
+// MOVMF, $BBD4-$BBFB: the five bytes at X/Y = FAC, rounded by $BC1B and $B96F. Not answered: a
+// rounding that carries out of the mantissa ($B938), or a store to the port, to I/O, or over
+// the pointer at $22/$23 that the stores go through.
+static BASIC_EMU_FN bool BasicEmuMovMF(Cpu6502 *Cpu)
 {
    const uint8_t *Zp = BasicEmu.Ram;
+   const uint16_t Ptr = (uint16_t)(Cpu->X | Cpu->Y << 8);
+   for (int i = 0; i < 5; i++)
+   {
+      const uint16_t At = (uint16_t)(Ptr + i);
+      if (At < 2 || At == 0x22 || At == 0x23 || ((uint16_t)(At - 0xd000) < 0x1000 && !BasicEmu.ReadMap[At >> 8])) return false;
+   }
+   unsigned Carry = 0;  // how many of $65, $64, $63, $62 the rounding INCs
+   if (Zp[0x61] && (Zp[0x70] & 0x80))
+   {
+      Carry = 1;
+      while (Carry < 4 && Zp[0x66 - Carry] == 0xff) Carry++;
+      if (Carry == 4 && Zp[0x62] == 0xff) return false;
+   }
+   const uint16_t Top = (uint16_t)(0x100 | Cpu->S), Next = (uint16_t)(0x100 | (uint8_t)(Cpu->S - 1));
+   Cpu6502Write(Top, 0xbb);  // JSR $BC1B's return, $BBD6
+   Cpu6502Write(Next, 0xd6);
+   uint32_t Cy = 6 + 3;
+   uint8_t P = Cpu->P;
+   if (!Zp[0x61]) Cy += 3 + 6;
+   else
+   {
+      const uint8_t Round = Zp[0x70];
+      Cy += 2 + 5;
+      P = (uint8_t)((P & ~CPU6502_C) | Round >> 7);
+      Cpu6502Write(0x70, (uint8_t)(Round << 1));
+      if (!Carry) Cy += 3 + 6;
+      else
+      {
+         Cpu6502Write((uint16_t)(0x100 | (uint8_t)(Cpu->S - 2)), 0xbc);  // JSR $B96F's from inside $BC1B, $BC25
+         Cpu6502Write((uint16_t)(0x100 | (uint8_t)(Cpu->S - 3)), 0x25);
+         for (unsigned i = 1; i <= Carry; i++) Cpu6502Write((uint16_t)(0x66 - i), (uint8_t)(Zp[0x66 - i] + 1));
+         Cy += 2 + 6 + 5 * Carry + 2 * (Carry - 1) + (Carry < 4 ? 3 : 0) + 6 + 3 + 6;
+      }
+   }
+   Cpu6502Write(0x22, Cpu->X);
+   Cpu6502Write(0x23, Cpu->Y);
+   Cpu6502Write((uint16_t)(Ptr + 4), Zp[0x65]);
+   Cpu6502Write((uint16_t)(Ptr + 3), Zp[0x64]);
+   Cpu6502Write((uint16_t)(Ptr + 2), Zp[0x63]);
+   Cpu6502Write((uint16_t)(Ptr + 1), (uint8_t)((Zp[0x66] | 0x7f) & Zp[0x62]));
+   const uint8_t A = Zp[0x61];
+   Cpu6502Write(Ptr, A);
+   Cpu6502Write(0x70, 0);
+   Cy += 3 + 3 + 2 + 3 * (3 + 6 + 2) + (3 + 2 + 3 + 6 + 2) + (3 + 6) + 3;
+   Cpu->A = A;
+   Cpu->Y = 0;
+   Cpu->P = (uint8_t)((P & ~(CPU6502_N | CPU6502_Z)) | (A & CPU6502_N) | (A ? 0 : CPU6502_Z));
+   Cpu->Cycles += Cy;
+   Cpu6502Rts(Cpu);
+   return true;
+}
+
+CPU6502_INLINE bool BasicEmuChrgetIntact(void)
+{
    for (int i = 0; i < 24; i++)
-      if (i != 7 && i != 8 && Zp[0x73 + i] != BasicEmuChrgetCode[i]) return false;
-   bool Get = BasicEmu.Basic[Cpu->PC + 1 - 0xa000] == 0x73;
-   uint16_t Ptr = (uint16_t)(Zp[0x7a] | Zp[0x7b] << 8);
-   uint32_t Cy = Jmp ? 3 : 6 + 6;
+      if (i != 7 && i != 8 && BasicEmu.Ram[0x73 + i] != BasicEmuChrgetCode[i]) return false;
+   return true;
+}
+
+// CHRGET's body (Get) or CHRGOT's from *Ptr, TXTPTR: A and its flags into Cpu, its cycles but for
+// the call's and RTS's onto *Cy. False where TXTPTR reaches a byte the bus would read.
+static BASIC_EMU_FN bool BasicEmuChrScan(Cpu6502 *Cpu, bool Get, uint16_t *Ptr, uint32_t *Cy)
+{
    uint8_t A;
    for (;;)
    {
       if (Get)
       {
-         Ptr++;
-         Cy += (Ptr & 0xff) ? 5 + 3 : 5 + 2 + 5;
+         ++*Ptr;
+         *Cy += (*Ptr & 0xff) ? 5 + 3 : 5 + 2 + 5;
       }
       Get = true;
-      if (!BasicEmuPeek(Ptr, &A)) return false;
-      Cy += 4 + 2;
+      if (!BasicEmuPeek(*Ptr, &A)) return false;
+      *Cy += 4 + 2;
       if (A >= 0x3a)
       {
-         Cy += 3;
+         *Cy += 3;
          Cpu->A = A;
          Cpu->P = BasicEmuSetNZC(Cpu->P, A, 0x3a);
-         break;
+         return true;
       }
-      Cy += 2 + 2;
+      *Cy += 2 + 2;
       if (A == 0x20)
       {
-         Cy += 3;
+         *Cy += 3;
          continue;
       }
-      Cy += 2 + 2 + 2 + 2 + 2;
+      *Cy += 2 + 2 + 2 + 2 + 2;
       Cpu->A = A;
       Cpu->P |= CPU6502_C;
       Cpu6502Sbc(Cpu, 0x30);
       Cpu->P |= CPU6502_C;
       Cpu6502Sbc(Cpu, 0xd0);
-      break;
+      return true;
    }
+}
+
+// CHRGET ($0073) or CHRGOT ($0079) as a JSR or JMP at PC reaches it. Not answered: CHRGET
+// changed, or TXTPTR reaching a byte the bus would read.
+static BASIC_EMU_FN bool BasicEmuChrget(Cpu6502 *Cpu, bool Jmp)
+{
+   const uint8_t *Zp = BasicEmu.Ram;
+   if (!BasicEmuChrgetIntact()) return false;
+   const bool Get = BasicEmu.Basic[Cpu->PC + 1 - 0xa000] == 0x73;
+   uint16_t Ptr = (uint16_t)(Zp[0x7a] | Zp[0x7b] << 8);
+   uint32_t Cy = Jmp ? 3 : 6 + 6;
+   if (!BasicEmuChrScan(Cpu, Get, &Ptr, &Cy)) return false;
    if (Ptr != (uint16_t)(Zp[0x7a] | Zp[0x7b] << 8))
    {
       Cpu6502Write(0x7a, (uint8_t)Ptr);
@@ -502,6 +682,162 @@ static BASIC_EMU_FN bool BasicEmuChrget(Cpu6502 *Cpu, bool Jmp)
    return true;
 }
 
+CPU6502_INLINE void BasicEmuNz(Cpu6502 *R, uint8_t V)
+{
+   R->P = (uint8_t)((R->P & ~(CPU6502_N | CPU6502_Z)) | (V & CPU6502_N) | (V ? 0 : CPU6502_Z));
+}
+
+// $B113 ISLETC, from its JSR: C set for A..Z
+CPU6502_INLINE void BasicEmuIsLetter(Cpu6502 *R, uint32_t *Cy)
+{
+   R->P = BasicEmuSetNZC(R->P, R->A, 0x41);
+   if (!(R->P & CPU6502_C))
+   {
+      *Cy += 6 + 2 + 3 + 6;
+      return;
+   }
+   *Cy += 6 + 2 + 2 + 2 + 2 + 2 + 6;
+   Cpu6502Sbc(R, 0x5b);
+   R->P |= CPU6502_C;
+   Cpu6502Sbc(R, 0xa5);
+}
+
+// $B08B PTRGET: the name at TXTPTR into $45/$46, then the variable's address into $47/$48 by the
+// search VarSearch answers. Back to the ROM for a variable not there yet ($B11D, from the
+// search) and for an array ($B1D1); not answered at all: decimal mode, CHRGET changed, a name
+// the ROM calls a syntax error, or text the bus would read.
+static BASIC_EMU_FN bool BasicEmuPtrGet(Cpu6502 *Cpu)
+{
+   if ((Cpu->P & CPU6502_D) || !BasicEmuChrgetIntact()) return false;
+   const uint8_t *Zp = BasicEmu.Ram;
+   Cpu6502 R = *Cpu;
+   const uint16_t TxtPtr = (uint16_t)(Zp[0x7a] | Zp[0x7b] << 8);
+   uint16_t Ptr = TxtPtr, Ret;  // Ret: what the last JSR from here pushed
+   uint8_t Type = 0, Int = 0, Name1;
+   uint32_t Cy = 2 + 12;
+   R.X = 0;
+   if (!BasicEmuChrScan(&R, false, &Ptr, &Cy)) return false;
+   Cy += 3 + 3 + 12;
+   Name1 = R.A;
+   BasicEmuChrScan(&R, false, &Ptr, &Cy);
+   BasicEmuIsLetter(&R, &Cy);
+   if (!(R.P & CPU6502_C)) return false;
+   Cy += 3 + 2 + 3 + 3 + 12;
+   R.X = 0;
+   if (!BasicEmuChrScan(&R, true, &Ptr, &Cy)) return false;
+   Ret = 0xb0a7;
+   bool Alnum = !(R.P & CPU6502_C);
+   if (Alnum) Cy += 3;
+   else
+   {
+      Cy += 2;
+      BasicEmuIsLetter(&R, &Cy);
+      Ret = 0xb0ac;
+      Alnum = R.P & CPU6502_C;
+      Cy += Alnum ? 2 : 3;
+   }
+   if (Alnum)
+   {
+      R.X = R.A;
+      Cy += 2;
+      for (;;)
+      {
+         Cy += 12;
+         if (!BasicEmuChrScan(&R, true, &Ptr, &Cy)) return false;
+         Ret = 0xb0b2;
+         if (!(R.P & CPU6502_C))
+         {
+            Cy += 3;
+            continue;
+         }
+         Cy += 2;
+         BasicEmuIsLetter(&R, &Cy);
+         Ret = 0xb0b7;
+         if (R.P & CPU6502_C)
+         {
+            Cy += 3;
+            continue;
+         }
+         Cy += 2;
+         break;
+      }
+   }
+   R.P = BasicEmuSetNZC(R.P, R.A, 0x24);
+   Cy += 2;
+   bool Suffix = true;
+   if (R.A == 0x24)
+   {
+      Type = 0xff;
+      Cy += 2 + 2 + 3 + 3;
+   }
+   else
+   {
+      Cy += 3;
+      R.P = BasicEmuSetNZC(R.P, R.A, 0x25);
+      Cy += 2;
+      if (R.A != 0x25)
+      {
+         Cy += 3;
+         Suffix = false;
+      }
+      else
+      {
+         if (Zp[0x10]) return false;
+         Int = 0x80;
+         Name1 |= 0x80;
+         Cy += 2 + 3 + 2 + 2 + 3 + 3 + 3;
+      }
+   }
+   if (Suffix)
+   {
+      R.X |= 0x80;
+      Cy += 2 + 2 + 2 + 12;
+      if (!BasicEmuChrScan(&R, true, &Ptr, &Cy)) return false;
+      Ret = 0xb0da;
+   }
+   const uint8_t Name2 = R.X;
+   R.A |= Zp[0x10];
+   R.P |= CPU6502_C;
+   Cpu6502Sbc(&R, 0x28);
+   Cy += 3 + 2 + 3 + 2;
+   const bool Array = !R.A;
+   Cy += Array ? 2 + 3 : 3;
+
+   Cpu6502Write(0x0c, 0);
+   Cpu6502Write(0x0d, Type);
+   Cpu6502Write(0x0e, Int);
+   Cpu6502Write(0x45, Name1);
+   Cpu6502Write(0x46, Name2);
+   Cpu6502Write((uint16_t)(0x100 | R.S), (uint8_t)(Ret >> 8));
+   Cpu6502Write((uint16_t)(0x100 | (uint8_t)(R.S - 1)), (uint8_t)Ret);
+   if (Ptr != TxtPtr)
+   {
+      Cpu6502Write(0x7a, (uint8_t)Ptr);
+      Cpu6502Write(0x7b, (uint8_t)(Ptr >> 8));
+   }
+   R.Cycles += Cy;
+   R.PC = Array ? 0xb1d1 : 0xb0e7;
+   *Cpu = R;
+   if (Array || !BasicEmuVarSearch(Cpu) || Cpu->PC != 0xb185) return true;
+
+   // $B185: VARPNT = the variable's value, past its name
+   Cpu->A = Zp[0x5f];
+   Cpu->P &= (uint8_t)~CPU6502_C;
+   Cpu6502Adc(Cpu, 2);
+   Cpu->Y = Zp[0x60];
+   Cpu->Cycles += 3 + 2 + 2 + 3 + 3 + 3 + 3;
+   if (Cpu->P & CPU6502_C)
+   {
+      Cpu->Y++;
+      Cpu->Cycles++;
+   }
+   BasicEmuNz(Cpu, Cpu->Y);
+   Cpu6502Write(0x47, Cpu->A);
+   Cpu6502Write(0x48, Cpu->Y);
+   Cpu6502Rts(Cpu);
+   return true;
+}
+
 CPU6502_INLINE void BasicEmuHookTime(unsigned Id, uint32_t Began)
 {
    uint32_t Ticks = (uint32_t)(BASIC_EMU_HOOK_CLOCK() - Began);
@@ -509,19 +845,56 @@ CPU6502_INLINE void BasicEmuHookTime(unsigned Id, uint32_t Began)
    BasicEmu.HookTicksBy[Id] += Ticks;
 }
 
+// BasicEmuHookAddr's index of PC, or BasicEmuHook_Count; by compares in code rather than a
+// search of the table, which the firmware keeps in flash
+static inline BASIC_EMU_FN unsigned BasicEmuHookAt(uint16_t PC)
+{
+   switch (PC)
+   {
+      case 0xb86a: return BasicEmuHook_FAddT;
+      case 0xb853: return BasicEmuHook_FSubT;
+      case 0xba2b: return BasicEmuHook_FMultT;
+      case 0xbb12: return BasicEmuHook_FDivT;
+      case 0xb867: return BasicEmuHook_FAdd;
+      case 0xb850: return BasicEmuHook_FSub;
+      case 0xba28: return BasicEmuHook_FMult;
+      case 0xbb0f: return BasicEmuHook_FDiv;
+      case 0xbcf3: return BasicEmuHook_Fin;
+      case 0xbc9b: return BasicEmuHook_Qint;
+      case 0xb1bf: return BasicEmuHook_Ayint;
+      case 0xe043: return BasicEmuHook_Poly1;
+      case 0xe059: return BasicEmuHook_Poly2;
+      case 0xb9ea: return BasicEmuHook_Log;
+      case 0xe26b: return BasicEmuHook_Sin;
+      case 0xe264: return BasicEmuHook_Cos;
+      case 0xb0e7: return BasicEmuHook_VarSearch;
+      case 0xb218: return BasicEmuHook_AryScan;
+      case 0xb355: return BasicEmuHook_Umult;
+      case 0xbba2: return BasicEmuHook_MovFM;
+      case 0xbbd4: return BasicEmuHook_MovMF;
+      case 0xb08b: return BasicEmuHook_PtrGet;
+      default: return BasicEmuHook_Count;
+   }
+}
+
+// Whether the CHRGET site at PC is one of BasicEmuChrgetSites' JMPs
+static inline BASIC_EMU_FN bool BasicEmuChrgetJmp(uint16_t PC)
+{
+   return PC == 0xa801 || PC == 0xaea5 || PC == 0xaf05 || PC == 0xb7aa;
+}
+
 // Answers the hook at PC, or runs the instruction it patched over. False if PC is not a hook.
 static BASIC_EMU_FN bool BasicEmuHook(Cpu6502 *Cpu)
 {
-   if (Cpu->PC < 0xa000 || Cpu->PC >= 0xc000 || (BasicEmuLines() & 3) != 3) return false;
-   const uint8_t *Op = &BasicEmu.Basic[Cpu->PC - 0xa000];
+   // the KERNAL's hooks, POLY, SIN and COS, call BASIC's routines, so they too need BASIC in
+   if (Cpu->PC < 0xa000 || (Cpu->PC >= 0xc000 && Cpu->PC < 0xe000) || (BasicEmuLines() & 3) != 3) return false;
+   const uint8_t *Op = Cpu->PC >= 0xe000 ? &BasicEmu.Kernal[Cpu->PC - 0xe000] : &BasicEmu.Basic[Cpu->PC - 0xa000];
    if (Op[0] != 0x02) return false;
    uint32_t Began = BASIC_EMU_HOOK_CLOCK();
    // only BasicEmuInit puts a JAM before $73 00 or $79 00: the ROM has none, nor do the other hooks
    if (Cpu->PC < 0xbffe && (Op[1] == 0x73 || Op[1] == 0x79) && Op[2] == 0)
    {
-      bool Jmp = false;
-      for (unsigned i = BASIC_EMU_CHRGET_SITES - BASIC_EMU_CHRGET_JMPS; i < BASIC_EMU_CHRGET_SITES; i++)
-         Jmp |= BasicEmuChrgetSites[i] == Cpu->PC;
+      const bool Jmp = BasicEmuChrgetJmp(Cpu->PC);
       BasicEmu.HookCalls[BasicEmuHook_Chrget]++;
       if (!BasicEmuChrget(Cpu, Jmp))
       {
@@ -531,14 +904,20 @@ static BASIC_EMU_FN bool BasicEmuHook(Cpu6502 *Cpu)
       BasicEmuHookTime(BasicEmuHook_Chrget, Began);
       return true;
    }
-   unsigned Id = 0;
-   while (Id < BasicEmuHook_Count && BasicEmuHookAddr[Id] != Cpu->PC) Id++;
+   const unsigned Id = BasicEmuHookAt(Cpu->PC);
    if (Id >= BasicEmuHook_Count) return false;
    if (Id >= BasicEmuHook_VarSearch)
    {
-      bool Done = Id == BasicEmuHook_VarSearch ? BasicEmuVarSearch(Cpu)
-                  : Id == BasicEmuHook_AryScan ? BasicEmuAryScan(Cpu)
-                                               : BasicEmuUmult(Cpu);
+      bool Done;
+      switch (Id)
+      {
+         case BasicEmuHook_VarSearch: Done = BasicEmuVarSearch(Cpu); break;
+         case BasicEmuHook_AryScan: Done = BasicEmuAryScan(Cpu); break;
+         case BasicEmuHook_Umult: Done = BasicEmuUmult(Cpu); break;
+         case BasicEmuHook_MovFM: Done = BasicEmuMovFM(Cpu); break;
+         case BasicEmuHook_PtrGet: Done = BasicEmuPtrGet(Cpu); break;
+         default: Done = BasicEmuMovMF(Cpu); break;
+      }
       BasicEmu.HookCalls[Id]++;
       if (!Done)
       {
@@ -549,11 +928,18 @@ static BASIC_EMU_FN bool BasicEmuHook(Cpu6502 *Cpu)
       return true;
    }
 
-   CbmCpu *C = &BasicEmu.Cbm;
-   BasicEmuToCbm(Cpu, C);
+   CbmCpu Cbm;  // on the stack, in DTCM on the Teensy: the 6502's run between hooks evicts RAM2 from the cache
+   CbmCpu *C = &Cbm;
+   C->Peek = BasicEmuCbmPeek;
    CbmFloatResult Result = CbmFloat_Native;
    uint8_t Operand[5];
    uint16_t At = (uint16_t)(Cpu->A | Cpu->Y << 8);
+   // FIN, the functions (SIN writes $12, INT $07, and POLY's table may be anywhere), and an operand
+   // with any of its 5 bytes in the zero page, $FFFF wrapping
+   const bool Whole = Id == BasicEmuHook_Fin || (Id >= BasicEmuHook_Poly1 && Id <= BasicEmuHook_Cos) ||
+                      (Id >= BasicEmuHook_FAdd && Id <= BasicEmuHook_FDiv && (uint16_t)(At + 4) < 0x104);
+   const unsigned First = Whole ? 0 : BASIC_EMU_CBM_FIRST, End = Whole ? 256 : BASIC_EMU_CBM_END;
+   BasicEmuToCbm(Cpu, C, First, End);
    bool OperandOk = true;
    if (Id >= BasicEmuHook_FAdd && Id <= BasicEmuHook_FDiv)
       for (int i = 0; i < 5; i++) OperandOk &= BasicEmuPeek((uint16_t)(At + i), &Operand[i]);
@@ -575,7 +961,7 @@ static BASIC_EMU_FN bool BasicEmuHook(Cpu6502 *Cpu)
          Result = CbmFinMemoized(C, &Text, &BasicEmu.FinMemo);
          if (Result == CbmFloat_MoreText && Text.Len == BASIC_EMU_FIN_WINDOW)
          {
-            BasicEmuToCbm(Cpu, C);
+            BasicEmuToCbm(Cpu, C, First, End);
             Text.Len = BasicEmuText(From, Bytes, sizeof Bytes);
             Text.Used = 0;
             Result = CbmFinMemoized(C, &Text, &BasicEmu.FinMemo);
@@ -584,11 +970,16 @@ static BASIC_EMU_FN bool BasicEmuHook(Cpu6502 *Cpu)
       }
       case BasicEmuHook_Qint: Result = CbmQint(C); break;
       case BasicEmuHook_Ayint: Result = CbmAyint(C); break;
+      case BasicEmuHook_Poly1: Result = CbmPoly1(C); break;
+      case BasicEmuHook_Poly2: Result = CbmPoly2(C); break;
+      case BasicEmuHook_Log: Result = CbmLog(C); break;
+      case BasicEmuHook_Sin: Result = CbmSin(C); break;
+      case BasicEmuHook_Cos: Result = CbmCos(C); break;
    }
    BasicEmu.HookCalls[Id]++;
    if (Result == CbmFloat_Done)
    {
-      BasicEmuFromCbm(Cpu, C);
+      BasicEmuFromCbm(Cpu, C, First, End);
       Cpu6502Rts(Cpu);
    }
    else

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // CbmFloat.h against the C64 BASIC ROM's float routines: through the committed vectors always,
-// and against the ROM itself, run in mos6502.mjs, where a copy is found (see findBasicRom).
+// and against the ROM itself, run in mos6502.mjs, where a copy is found (see findBasicRom and
+// findKernalRom).
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -11,7 +12,7 @@ import { spawnSync } from 'node:child_process';
 
 import { commandExists } from '../../../tools/lib/toolchain.mjs';
 import { FLAG } from '../../../tools/lib/mos6502.mjs';
-import { findBasicRom, casesFor, runRom, caseLine, resultLine, ROUTINES, TEXT_SLACK } from '../../../tools/basic-accel/float-cases.mjs';
+import { findBasicRom, findKernalRom, casesFor, runRom, caseLine, resultLine, ROUTINES, TEXT_SLACK } from '../../../tools/basic-accel/float-cases.mjs';
 
 const FIRMWARE_ROOT = path.resolve(import.meta.dirname, '..');
 const HARNESS_SOURCE = path.join(FIRMWARE_ROOT, 'tests/cbm_float_harness.c');
@@ -22,7 +23,9 @@ const NOT_CI = ['', '0', 'false'];
 const inCi = !NOT_CI.includes(process.env.CI ?? '');
 const skip = !commandExists('cc') && !inCi && 'cc is not on PATH';
 const rom = findBasicRom();
-const skipRom = skip || (!rom && 'no C64 BASIC ROM 901226-01 (install VICE with its ROMs, or set C64_BASIC_ROM)');
+const kernal = findKernalRom();
+const skipRom = skip || (!rom && 'no C64 BASIC ROM 901226-01 (install VICE with its ROMs, or set C64_BASIC_ROM)') ||
+  (!kernal && 'no C64 KERNAL ROM 901227-03 (install VICE with its ROMs, or set C64_KERNAL_ROM)');
 
 const SET = { A: 0x100, X: 0x200, Y: 0x400 };
 const FLAGS = FLAG.N | FLAG.V | FLAG.Z | FLAG.C;
@@ -47,6 +50,11 @@ const INTEGER = {
   writes: [0x24, 0x25, 0x62, 0x63, 0x64, 0x65, 0x68, 0x70],
   flip: { a: 0xff, x: 0xff, y: 0xff, p: FLAG.C | FLAG.V | FLAG.N | FLAG.Z },
 };
+const FUNCTION = {
+  reads: () => range(0x61, 0x70),
+  writes: [0x07, 0x12, 0x22, 0x23, 0x24, 0x25, ...ARITHMETIC_WRITES.slice(0, 5), ...range(0x56, 0x72)],
+  flip: { a: 0xff, x: 0xff, y: 0xff, p: FLAG.C | FLAG.V | FLAG.N | FLAG.Z },
+};
 const SPEC = {
   faddt: T_ENTRY,
   fsubt: T_ENTRY,
@@ -63,6 +71,12 @@ const SPEC = {
   },
   qint: INTEGER,
   ayint: INTEGER,
+  // POLY's table and $57A2 are in memory, which the scramble leaves alone; A/Y is the table
+  poly1: { ...FUNCTION, flip: { ...FUNCTION.flip, a: 0, y: 0 } },
+  poly2: { ...FUNCTION, flip: { ...FUNCTION.flip, a: 0, y: 0 } },
+  log: FUNCTION,
+  sin: { ...FUNCTION, reads: () => [0x12, ...range(0x61, 0x70)] },
+  cos: { ...FUNCTION, reads: () => [0x12, ...range(0x61, 0x70)] },
 };
 
 let harnessPath;
@@ -107,7 +121,7 @@ for (const routine of Object.keys(ROUTINES)) {
   test(`${routine}: the port gives the ROM's results on the committed vectors`, { skip }, () => {
     const want = vectors()[routine];
     assert.ok(want, `no vectors for ${routine}`);
-    const results = port(routine, casesFor(routine, want.count, SEED)).map(resultLine);
+    const results = port(routine, casesFor(routine, want.count, SEED)).map((r) => resultLine(r, routine));
     want.listed.forEach((line, i) => assert.equal(results[i], line, `case ${i}`));
     assert.equal(createHash('sha256').update(results.join('\n')).digest('hex'), want.hash, `the ${want.count} hashed cases`);
   });
@@ -136,7 +150,7 @@ for (const routine of Object.keys(ROUTINES)) {
   test(`${routine}: the port matches the ROM on every zero-page byte, register and flag`, { skip: skipRom }, () => {
     const cases = casesFor(routine, 10_000, 0x0801);
     port(routine, cases).forEach((r, i) => {
-      const want = runRom(rom, routine, cases[i]);
+      const want = runRom(rom, routine, cases[i], kernal);
       assert.equal(r.result, want.result, `case ${i}: ${caseLine(routine, cases[i])}`);
       if (r.result === 'native') return;
       assert.deepEqual([r.a, r.x, r.y, r.p], [want.a, want.x, want.y, want.p], `case ${i} registers`);
@@ -154,8 +168,8 @@ for (const routine of Object.keys(ROUTINES)) {
       const c = cases[i];
       const f = spec.flip;
       const flipped = { ...c, a: c.a ^ f.a, x: c.x ^ f.x, y: c.y ^ f.y, p: c.p ^ f.p };
-      const a = runRom(rom, routine, c);
-      const b = runRom(rom, routine, flipped);
+      const a = runRom(rom, routine, c, kernal);
+      const b = runRom(rom, routine, flipped, kernal);
       assert.deepEqual([...b.zp], [...a.zp], `case ${i}: the zero page depends on the caller's registers`);
       for (const [reg, bit] of [['a', SET.A], ['x', SET.X], ['y', SET.Y]]) {
         if (r.set & bit) assert.equal(b[reg], a[reg], `case ${i} ${reg} depends on the caller`);

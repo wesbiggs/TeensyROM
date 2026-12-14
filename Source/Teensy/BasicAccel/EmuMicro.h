@@ -60,6 +60,9 @@ static EMU_BENCH_FN void EmuMicroBuild(const EmuMicroCase *C)
    *P++ = 0xca;
    *P++ = 0xd0; *P = (uint8_t)(Body - (P + 1)); P++;
    *P = 0x02;
+#ifdef CPU6502_RUN_CACHE
+   Cpu6502CacheFlush(&BasicEmu.Cache);
+#endif
 }
 
 static EMU_BENCH_FN __attribute__((noinline)) bool EmuMicroCaseRun(const EmuMicroCase *C, uint64_t *Ns, uint64_t *Instructions)

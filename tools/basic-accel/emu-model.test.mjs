@@ -43,8 +43,11 @@ test('the sine plot is the same bitmap natively and on BasicEmu, hooked or not',
   assert.equal(plain.bitmap, native.bitmap);
   assert.equal(hooked.bitmap, native.bitmap);
   assert.equal(hooked.screen, native.screen);
-  // SinePlot has no arrays: the array search and the index multiply are ARRAYS's
-  assert.ok(hooked.hookCalls.filter((n, i) => i !== 12 && i !== 13).every((n) => n > 0), `a routine was never hooked: ${hooked.hookCalls}`);
+  // SinePlot has no arrays: the array search and the index multiply (17, 18) are ARRAYS's. Its
+  // FSUB and FDIV calls (5, 7) were SIN's, now SIN's own hook (14); it calls neither POLY1 (11) nor
+  // COS (15), but its 2^ calls LOG (13) and EXP, which calls POLY2 (12). PTRGET (21) runs the
+  // variable search (16) itself, which is left for the names PTRGET does not answer.
+  assert.ok(hooked.hookCalls.filter((n, i) => ![5, 7, 11, 15, 16, 17, 18].includes(i)).every((n) => n > 0), `a routine was never hooked: ${hooked.hookCalls}`);
   assert.deepEqual(hooked.hookNative, hooked.hookNative.map(() => 0));
   assert.ok(hooked.instructions < plain.instructions / 2);
 });
@@ -73,12 +76,13 @@ test('a program of arrays and many variables prints the same natively and hooked
   const hooked = run({ speed: 20, hooks: ALL_HOOKS });
   assert.equal(plain.screen, native.screen);
   assert.equal(hooked.screen, native.screen);
-  assert.ok(hooked.hookCalls.slice(11).every((n) => n > 0), `a loop was never hooked: ${hooked.hookCalls}`);
+  // the variable search (16) is PTRGET's (21) now
+  assert.ok(hooked.hookCalls.slice(17).every((n) => n > 0), `a loop was never hooked: ${hooked.hookCalls}`);
   assert.deepEqual(hooked.hookNative, hooked.hookNative.map(() => 0));
   assert.ok(hooked.instructions < plain.instructions / 2, `${hooked.instructions} instructions hooked, ${plain.instructions} not`);
 });
 
-test("BasicEmu.h's loop and CHRGET hooks leave the 6502 and RAM as the ROM does, cycle for cycle", { skip }, () => {
+test("BasicEmu.h's loop, MOVFM, MOVMF, PTRGET and CHRGET hooks leave the 6502 and RAM as the ROM does, cycle for cycle", { skip }, () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hook-equiv-'));
   const exe = path.join(dir, 'hook_equiv');
   const built = spawnSync('cc', ['-std=c99', '-O2', '-Wall', '-Wextra', '-Werror', '-o', exe, path.join(import.meta.dirname, 'hook_equiv.c')],
@@ -92,7 +96,7 @@ test("BasicEmu.h's loop and CHRGET hooks leave the 6502 and RAM as the ROM does,
   const ran = spawnSync(exe, files, { encoding: 'utf8' });
   const lines = ran.stdout.trim().split('\n');
   assert.deepEqual(lines.filter((l) => !l.startsWith('ok ')), []);
-  assert.equal(lines.length, 4);
+  assert.equal(lines.length, 7);
   assert.equal(ran.status, 0, ran.stderr);
 });
 

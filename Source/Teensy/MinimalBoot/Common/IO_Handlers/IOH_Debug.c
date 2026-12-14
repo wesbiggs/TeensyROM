@@ -608,7 +608,7 @@ static FLASHMEM uint16_t FTBenchSum(const uint8_t *Data, uint32_t Len)
 }
 
 // EmuMicro.h's split of the ITCM emulator's time per instruction, to USB serial
-static FLASHMEM void FTMicro(const uint8_t *Roms)
+static FLASHMEM __attribute__((noinline)) void FTMicro(const uint8_t *Roms)  // noinline: BasicEmu.h, BasicEmuHeapP
 {
    using namespace FTBenchItcm;
    BasicEmuHeap = (BasicEmuState *)malloc(sizeof(BasicEmuState));

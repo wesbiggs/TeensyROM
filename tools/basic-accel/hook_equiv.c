@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// hook_equiv: BasicEmu.h's loop and CHRGET hooks against the C64's own ROM. Each case runs a
+// hook_equiv: BasicEmu.h's loop, MOVFM, MOVMF, PTRGET and CHRGET hooks against the C64's own ROM. Each case runs a
 // random state through the ROM unhooked, then through the hook, and compares the registers, the
 // cycle count and all 64K. Prints "ok NAME" or "FAIL NAME: case N, what differed"; the exit
 // status is the number that failed.
@@ -208,6 +208,86 @@ static int Umult(void)
    return R.Failed != 0;
 }
 
+// A float's address: in a variable, in the zero page (FAC's own and MOVFM's $22/$23 among them), in the
+// ROMs where no hook's JAM is, under I/O, or wrapping $FFFF
+static uint16_t FloatAt(void)
+{
+   switch (Below(8))
+   {
+      case 0: return (uint16_t)(0x50 + Below(0x30));
+      case 1: return (uint16_t)(0x1e + Below(8));
+      case 2: return (uint16_t)(0xa000 + Below(0x80));
+      case 3: return (uint16_t)(0xcffc + Below(0x1008));
+      case 4: return (uint16_t)(0xfffb + Below(5));
+      case 5: return (uint16_t)(0xe000 + Below(0x3c));
+      default: return (uint16_t)(0x0800 + Below(0x8000));
+   }
+}
+
+// FAC with the rounding byte's carry running into each of the mantissa's bytes, and out of all
+static void Fac(void)
+{
+   if (Below(4)) Ram[0x61] = (uint8_t)(Below(8) ? 0x70 + Below(0x30) : Below(2) ? 0 : 0xff);
+   for (unsigned i = 0x62; i <= 0x65; i++)
+      if (Below(2)) Ram[i] = 0xff;
+   if (Below(2)) Ram[0x70] |= 0x80;
+   if (Ram[0x61] == 0xff && (Ram[0x70] & 0x80) && (Ram[0x62] & Ram[0x63] & Ram[0x64] & Ram[0x65]) == 0xff)
+      Ram[0x61] = 0xfe;  // not ?OVERFLOW ERROR, which would not come back
+}
+
+static int MovFM(void)
+{
+   Routine R = { "MOVFM", BasicEmuHook_MovFM, 0, 0, 0 };
+   static const uint16_t Stops[] = { 0x1003 };
+   for (unsigned Case = 0; Case < 6000; Case++)
+   {
+      Fill();
+      Ram[0x1000] = 0x20, Ram[0x1001] = 0xa2, Ram[0x1002] = 0xbb;  // JSR $BBA2
+      Cpu6502 Cpu = RandomCpu(0x1000);
+      uint16_t At = FloatAt();
+      Cpu.A = (uint8_t)At, Cpu.Y = (uint8_t)(At >> 8);
+      Check(&R, Cpu, Stops, 1, Case);
+   }
+   Report(&R);
+   return R.Failed != 0;
+}
+
+// Five bytes stored at At would bank out the ROM ($00/$01), overwrite the pointer the stores go
+// through ($22/$23), or the JSR or the return addresses on the stack, and the ROM would not come
+// back to $1003. The hook declines the first two itself.
+static bool Clobbers(uint16_t At, uint8_t S)
+{
+   for (unsigned i = 0; i < 5; i++)
+   {
+      const uint16_t A = (uint16_t)(At + i);
+      if (A < 2 || A == 0x22 || A == 0x23 || (A >= 0x1000 && A < 0x1003) || (A >= 0x100 + S - 6 && A <= 0x100 + S)) return true;
+   }
+   return false;
+}
+
+static int MovMF(void)
+{
+   Routine R = { "MOVMF", BasicEmuHook_MovMF, 0, 0, 0 };
+   static const uint16_t Stops[] = { 0x1003 };
+   static const uint16_t Entries[] = { 0xbbd4, 0xbbd0, 0xbbc7, 0xbbca };
+   for (unsigned Case = 0; Case < 8000; Case++)
+   {
+      Fill();
+      Fac();
+      uint16_t Entry = Entries[Case % 4];
+      Ram[0x1000] = 0x20, Ram[0x1001] = (uint8_t)Entry, Ram[0x1002] = (uint8_t)(Entry >> 8);
+      Cpu6502 Cpu = RandomCpu(0x1000);
+      uint16_t At;
+      do At = FloatAt();
+      while (Clobbers(At, Cpu.S));
+      Cpu.X = (uint8_t)At, Cpu.Y = (uint8_t)(At >> 8);
+      Ram[0x49] = (uint8_t)At, Ram[0x4a] = (uint8_t)(At >> 8);
+      Check(&R, Cpu, Stops, 1, Case);
+   }
+   Report(&R);
+   return R.Failed != 0;
+}
+
 // Text at TXTPTR CHRGET treats each way: spaces, digits, a colon, letters, tokens and the end
 static uint8_t TextByte(void)
 {
@@ -237,6 +317,70 @@ static int Chrget(void)
          Stop = 0x1000;
       }
       Check(&R, Cpu, &Stop, 1, Case);
+   }
+   Report(&R);
+   return R.Failed != 0;
+}
+
+// A name at TXTPTR as PTRGET meets it: a letter (now and then not, a syntax error), letters and
+// digits with spaces between, then $, %, ( or other text; in the variable table or not
+static int PtrGet(void)
+{
+   Routine R = { "PTRGET", BasicEmuHook_PtrGet, 0, 0, 0 };
+   static const uint16_t Stops[] = { 0x1000, 0xb11d, 0xb1d1, 0xaf08 };
+   static const uint8_t Alnum[] = "ABCZ0129";
+   for (unsigned Case = 0; Case < 8000; Case++)
+   {
+      Fill();
+      uint16_t Ptr = (uint16_t)(Case % 11 == 0 ? 0x08fc + Below(4) + 0x100 * Below(0x80) : Case % 53 == 0 ? 0xcffc + Below(4) : 0x0800 + Below(0x7000));
+      Ram[0x7a] = (uint8_t)Ptr, Ram[0x7b] = (uint8_t)(Ptr >> 8);
+      uint8_t Text[16];
+      unsigned Len = 0;
+      Text[Len++] = Below(20) ? (uint8_t)(0x41 + Below(26)) : TextByte();
+      for (unsigned i = Below(4); i; i--)
+      {
+         if (!Below(4)) Text[Len++] = 0x20;
+         Text[Len++] = Alnum[Below(sizeof Alnum - 1)];
+      }
+      if (!Below(5)) Text[Len++] = 0x20;
+      static const uint8_t After[] = { 0x24, 0x25, 0x28, 0x3a, 0x00, 0xb2, 0x2c };
+      Text[Len++] = Below(4) ? After[Below(sizeof After)] : TextByte();
+      if (!Below(3)) Text[Len++] = 0x28;
+      while (Len < sizeof Text) Text[Len++] = TextByte();
+      for (unsigned i = 0; i < Len; i++) Ram[(uint16_t)(Ptr + i)] = Text[i];
+      Ram[0x10] = Below(6) ? 0 : (uint8_t)Rand();
+
+      // the name as PTRGET encodes it, to put in the table
+      uint8_t Key[2] = { Text[0], 0 };
+      unsigned At = 1;
+      while (At < Len && Text[At] == 0x20) At++;
+      bool Second = false;
+      while (At < Len && ((Text[At] >= 0x30 && Text[At] <= 0x39) || (Text[At] >= 0x41 && Text[At] <= 0x5a) || Text[At] == 0x20))
+      {
+         if (Text[At] != 0x20 && !Second) Key[1] = Text[At], Second = true;
+         At++;
+      }
+      if (At < Len && Text[At] == 0x24) Key[1] |= 0x80;
+      if (At < Len && Text[At] == 0x25) Key[0] |= 0x80, Key[1] |= 0x80;
+
+      unsigned Count = Below(4) ? Below(30) : 0;
+      uint16_t Vartab = (uint16_t)(0x0800 + Below(0x8000));
+      for (unsigned i = 0; i < Count; i++) Name(&Ram[(uint16_t)(Vartab + 7 * i)]);
+      if (Count && Below(2))
+      {
+         uint16_t Pick = (uint16_t)(Vartab + 7 * Below(Count));
+         Ram[Pick] = Key[0], Ram[(uint16_t)(Pick + 1)] = Key[1];
+      }
+      uint16_t Arytab = (uint16_t)(Vartab + 7 * Count);
+      Ram[0x2d] = (uint8_t)Vartab, Ram[0x2e] = (uint8_t)(Vartab >> 8);
+      Ram[0x2f] = (uint8_t)Arytab, Ram[0x30] = (uint8_t)(Arytab >> 8);
+      if (Case % 97 == 0) Ram[Below(2) ? 0x7d : 0x81]++;  // a program's own CHRGET: the hook declines it
+
+      Cpu6502 Cpu = RandomCpu(0xb08b);
+      Ram[0x100 | Cpu.S] = 0x0f;  // as a JSR from $0FFD left it
+      Ram[0x100 | (uint8_t)(Cpu.S - 1)] = 0xff;
+      Cpu.S -= 2;
+      Check(&R, Cpu, Stops, 4, Case);
    }
    Report(&R);
    return R.Failed != 0;
@@ -272,5 +416,5 @@ int main(int argc, char **argv)
          return 1;
       }
    }
-   return VarSearch() + AryScan() + Umult() + Chrget();
+   return VarSearch() + AryScan() + Umult() + MovFM() + MovMF() + PtrGet() + Chrget();
 }

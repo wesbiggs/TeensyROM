@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Test cases for the float routines in Source/Teensy/BasicAccel/CbmFloat.h, and the ROM's own
-// routines run on them in mos6502.mjs. The ROM is not in this repository: findBasicRom() looks
-// for the image VICE uses (basic-901226-01.bin), or the file C64_BASIC_ROM names.
+// routines run on them in mos6502.mjs. The ROMs are not in this repository: findBasicRom() and
+// findKernalRom() look for the images VICE uses (basic-901226-01.bin, kernal-901227-03.bin), or
+// the files C64_BASIC_ROM and C64_KERNAL_ROM name.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -9,6 +10,7 @@ import { createHash } from 'node:crypto';
 import { Mos6502, FLAG } from '../lib/mos6502.mjs';
 
 export const BASIC_ROM_SHA1 = '79015323128650c742a3694c9429aa91f355905e';  // 901226-01
+export const KERNAL_ROM_SHA1 = '1d503e56df85a62fee696e7618dc5b4e781df1bb';  // 901227-03
 
 // Where each routine is entered. The T entries are where their routes in meet, with both
 // operands in zero page; the others take a float in memory at A/Y and unpack it first.
@@ -16,6 +18,7 @@ export const ROUTINES = {
   faddt: 0xb86a, fsubt: 0xb853, fmultt: 0xba2b, fdivt: 0xbb12,
   fadd: 0xb867, fsub: 0xb850, fmult: 0xba28, fdiv: 0xbb0f,
   fin: 0xbcf3, qint: 0xbc9b, ayint: 0xb1bf,
+  poly1: 0xe043, poly2: 0xe059, log: 0xb9ea, sin: 0xe26b, cos: 0xe264,
 };
 
 const ERROR = 0xa437;  // every BASIC error, ?OVERFLOW and ?DIVISION BY ZERO among them
@@ -39,6 +42,10 @@ export function findC64Rom(file, sha1, env, size) {
 
 export function findBasicRom() {
   return findC64Rom('basic-901226-01.bin', BASIC_ROM_SHA1, 'C64_BASIC_ROM', 0x2000);
+}
+
+export function findKernalRom() {
+  return findC64Rom('kernal-901227-03.bin', KERNAL_ROM_SHA1, 'C64_KERNAL_ROM', 0x2000);
 }
 
 // xorshift32, so a case list is the same on every host
@@ -186,8 +193,58 @@ export function makeFinCases(count, seed = 0x6502) {
   return cases;
 }
 
+// A float as the ROM stores it: exponent, then the mantissa with the sign in its top bit
+function storedFloat(next, exponent) {
+  const m = [next() & 0xff, next() & 0xff, next() & 0xff, next() & 0xff];
+  if (next() % 4 === 0) m[3] = 0;
+  return [exponent, ...m];
+}
+
+// Two of the tables the ROM hands POLY, LOG's ($B9C1) and SIN's ($E2EF), the ones CbmFloat.h
+// holds a copy of: the harness has no ROM for EXP's or ATN's
+const ROM_POLY_TABLES = [0xb9c1, 0xe2ef];
+
+// Cases for POLY1, POLY2, LOG, SIN and COS: FAC mostly near 1 (exponents $60 to $A0), now and then
+// 0, tiny or huge, so the folds, the ROM's error paths and the overflows are all reached; the
+// rest of the zero page random. POLY's table is the ROM's own or one of random coefficients in RAM,
+// its count rarely 0, which the ROM takes as 256. Memory also holds a random byte at $57A2, which
+// POLY2's BIT reads.
+export function makeFunctionCases(routine, count, seed = 0x6502) {
+  const next = random(seed ^ 0x3c3c3c3c);
+  const byte = () => next() & 0xff;
+  const chance = (n) => next() % n === 0;
+  const cases = [];
+  for (let i = 0; i < count; i++) {
+    const zp = new Uint8Array(256);
+    for (let j = 0; j < 256; j++) zp[j] = byte();
+    zp[0x61] = chance(25) ? 0 : chance(10) ? byte() : chance(8) ? EXPONENTS[next() % EXPONENTS.length] : 0x60 + (next() % 0x41);
+    for (const at of [0x62, 0x63, 0x64, 0x65, 0x70]) zp[at] = chance(5) ? 0 : byte();
+    if (!chance(10)) zp[0x62] |= 0x80;
+    if (chance(2)) zp[0x68] = chance(2) ? 0 : 0xff;
+    const regions = [[0x57a2, [byte()]]];
+    let a = byte(), y = byte();
+    if (routine === 'poly1' || routine === 'poly2') {
+      let at;
+      if (chance(4)) at = ROM_POLY_TABLES[next() % ROM_POLY_TABLES.length];
+      else {
+        at = 0x0200 + (next() % 0x9000);
+        const n = chance(30) ? 0 : 1 + (next() % 8);
+        const table = [n];
+        for (let k = 0; k < (n || 256) + 1; k++) table.push(...storedFloat(next, chance(6) ? byte() : 0x70 + (next() % 0x20)));
+        regions.push([at, table]);
+      }
+      a = at & 0xff;
+      y = at >> 8;
+    }
+    cases.push({ a, x: byte(), y, p: (byte() & ~FLAG.D & ~FLAG.B) | FLAG.U, zp, regions });
+  }
+  return cases;
+}
+
 const OPERAND_ENTRIES = new Set(['fadd', 'fsub', 'fmult', 'fdiv']);
+export const FUNCTIONS = new Set(['poly1', 'poly2', 'log', 'sin', 'cos']);
 export function casesFor(routine, count, seed) {
+  if (FUNCTIONS.has(routine)) return makeFunctionCases(routine, count, seed);
   if (routine === 'fin') return makeFinCases(count, seed);
   if (routine === 'qint' || routine === 'ayint') return makeIntCases(count, seed);
   if (OPERAND_ENTRIES.has(routine)) return makeOperandCases(count, seed);
@@ -197,14 +254,15 @@ export function casesFor(routine, count, seed) {
 // Runs the ROM's routine on one case. result is 'done' when it returned, or 'native' when it
 // raised a BASIC error, which the ports hand back to the ROM; FIN also hands back when CHRGET
 // is not the ROM's, so the ROM is not run then.
-export function runRom(rom, routine, c) {
+export function runRom(rom, routine, c, kernal) {
   if (routine === 'fin' && !stockChrget(c.zp)) return { result: 'native' };
   const ram = new Uint8Array(0x10000);
   ram.set(c.zp, 0);
   if (c.text) ram.set(c.text, c.textAt);
   if (c.mem) c.mem.forEach((v, i) => { if (c.memAt + i >= 0x100) ram[c.memAt + i] = v; });
+  if (c.regions) for (const [at, bytes] of c.regions) bytes.forEach((v, i) => { ram[(at + i) & 0xffff] = v; });
   const cpu = new Mos6502({
-    read: (a) => (a >= 0xa000 && a < 0xc000 ? rom[a - 0xa000] : ram[a]),
+    read: (a) => (a >= 0xa000 && a < 0xc000 ? rom[a - 0xa000] : a >= 0xe000 && kernal ? kernal[a - 0xe000] : ram[a]),
     write: (a, v) => { ram[a] = v; },
   });
   Object.assign(cpu, { a: c.a, x: c.x, y: c.y, p: c.p, s: 0xff, pc: ROUTINES[routine] });
@@ -219,7 +277,8 @@ export const TEXT_SLACK = 16;
 const hex = (bytes) => Buffer.from(bytes).toString('hex');
 export const caseLine = (routine, c) =>
   `${routine} ${hex([c.a])} ${hex([c.x])} ${hex([c.y])} ${hex([c.p])} ${hex(c.zp)}` +
-  (c.text ? ` ${hex(c.text)}${'00'.repeat(TEXT_SLACK)}` : c.mem ? ` ${hex(c.mem)}` : '');
+  (c.text ? ` ${hex(c.text)}${'00'.repeat(TEXT_SLACK)}` : c.mem ? ` ${hex(c.mem)}` :
+    c.regions ? c.regions.map(([at, bytes]) => ` ${at.toString(16).padStart(4, '0')}:${hex(bytes)}`).join('') : '');
 
 // A result as the vectors file lists it: the registers and the zero page the routines write, or
 // only 'native', since what the ROM then does is the ROM's
@@ -227,5 +286,8 @@ export const OUTPUT_ZP = [
   0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28, 0x29, 0x2a, 0x56, 0x5d, 0x5e, 0x5f, 0x60,
   0x61, 0x62, 0x63, 0x64, 0x65, 0x66, 0x67, 0x68, 0x69, 0x6a, 0x6b, 0x6c, 0x6d, 0x6e, 0x6f, 0x70, 0x7a, 0x7b,
 ];
-export const resultLine = (r) =>
-  r.result === 'native' ? 'native' : `done ${hex([r.a, r.x, r.y, r.p])} ${hex(OUTPUT_ZP.map((at) => r.zp[at]))}`;
+// and for POLY, LOG, SIN and COS, also their temporaries, and SIN's sign at $12 and INT's $07
+export const FUNCTION_ZP = [0x07, 0x12, 0x57, 0x58, 0x59, 0x5a, 0x5b, 0x5c, 0x71, 0x72];
+export const resultLine = (r, routine) =>
+  r.result === 'native' ? 'native' : `done ${hex([r.a, r.x, r.y, r.p])} ${hex(OUTPUT_ZP.map((at) => r.zp[at]))}` +
+    (FUNCTIONS.has(routine) ? ` ${hex(FUNCTION_ZP.map((at) => r.zp[at]))}` : '');

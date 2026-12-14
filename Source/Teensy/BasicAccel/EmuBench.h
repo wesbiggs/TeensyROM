@@ -263,7 +263,7 @@ static EMU_BENCH_FN __attribute__((unused)) EmuBenchStatus EmuBenchRun(const uin
    // BASIC's main loop, where it asks for a line: the first time, the program goes in
    const uint16_t Main = 0xa480;
    uint8_t MainByte = BasicEmu.Basic[Main - 0xa000];
-   BasicEmu.Basic[Main - 0xa000] = 0x02;
+   BasicEmuPatchBasic(Main, 0x02);
 
    Cpu6502 Cpu;
    memset(&Cpu, 0, sizeof Cpu);
@@ -286,9 +286,9 @@ static EMU_BENCH_FN __attribute__((unused)) EmuBenchStatus EmuBenchRun(const uin
       EmuBenchAdvance(Ran);
       if (Stop == Cpu6502_Jam && Cpu.PC == Main && RunAt < 0)
       {
-         BasicEmu.Basic[Main - 0xa000] = MainByte;
+         BasicEmuPatchBasic(Main, MainByte);
          uint16_t Load = (uint16_t)(Prg[0] | Prg[1] << 8), End = (uint16_t)(Load + PrgLen - 2);
-         memcpy(&BasicEmu.Ram[Load], Prg + 2, PrgLen - 2);
+         memcpy(&BasicEmu.Ram[Load], Prg + 2, PrgLen - 2);  // the patch above flushed the run cache
          BasicEmu.Ram[0x2d] = (uint8_t)End;  // VARTAB, as LOAD sets it
          BasicEmu.Ram[0x2e] = (uint8_t)(End >> 8);
          memcpy(&BasicEmu.Ram[0x277], "RUN\r", 4);
@@ -345,7 +345,7 @@ static EMU_BENCH_FN __attribute__((unused)) EmuBenchStatus EmuBenchRun(const uin
    R->HookNative = EmuBenchHookCalls(BasicEmu.HookNative);
    R->Bitmap = EmuBenchChecksum(0x2000, 0x3f3f);
    R->Screen = EmuBenchChecksum(0x0400, 0x07e7);
-   BasicEmu.Basic[Main - 0xa000] = MainByte;
+   BasicEmuPatchBasic(Main, MainByte);
    return R->Status;
 }
 

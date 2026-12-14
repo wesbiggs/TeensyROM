@@ -30,6 +30,16 @@ static inline uint8_t Cpu6502Read(uint16_t Addr)
    return Written[Addr] ? Mem[Addr] : Cpu6502TestByte(Seed, Addr);
 }
 
+// The bytes Cpu6502Read gives, but NULL where the three would wrap past $FFFF, so both of the
+// core's operand paths run
+static inline const uint8_t *Cpu6502Code(uint16_t PC)
+{
+   static uint8_t Code[3];
+   if (PC > 0xfffd) return NULL;
+   for (int i = 0; i < 3; i++) Code[i] = Cpu6502Read((uint16_t)(PC + i));
+   return Code;
+}
+
 static inline void Cpu6502Write(uint16_t Addr, uint8_t Value)
 {
    Mem[Addr] = Value;

@@ -112,7 +112,7 @@ static BASIC_EMU_FN __attribute__((unused)) void TDriveEmuReset(Cpu6502 *Cpu)
    TDriveEmu.Booted = false;
    TDriveEmu.LineTrap = false;
    TDriveEmu.MainByte = BasicEmu.Basic[TDRIVE_EMU_MAIN - 0xa000];
-   BasicEmu.Basic[TDRIVE_EMU_MAIN - 0xa000] = 0x02;
+   BasicEmuPatchBasic(TDRIVE_EMU_MAIN, 0x02);
    memset(Cpu, 0, sizeof *Cpu);
    Cpu6502Reset(Cpu);
 }
@@ -150,22 +150,22 @@ static BASIC_EMU_FN __attribute__((unused)) bool TDriveEmuPutProgram(const uint8
 static BASIC_EMU_FN __attribute__((unused)) void TDriveEmuTrapLine(void)
 {
    TDriveEmu.LineByte = BasicEmu.Basic[TDRIVE_EMU_LINE - 0xa000];
-   BasicEmu.Basic[TDRIVE_EMU_LINE - 0xa000] = 0x02;
+   BasicEmuPatchBasic(TDRIVE_EMU_LINE, 0x02);
    TDriveEmu.LineTrap = true;
 }
 
 // Runs the instruction the trap at PC covers, and sets the trap again
 static BASIC_EMU_FN __attribute__((unused)) void TDriveEmuStep(Cpu6502 *Cpu)
 {
-   uint8_t *At = &BasicEmu.Basic[Cpu->PC - 0xa000];
-   if (Cpu->PC == TDRIVE_EMU_MAIN)
+   const uint16_t At = Cpu->PC;
+   if (At == TDRIVE_EMU_MAIN)
    {
       TDriveEmu.Booted = true;
-      *At = TDriveEmu.MainByte;
+      BasicEmuPatchBasic(At, TDriveEmu.MainByte);
    }
-   else *At = TDriveEmu.LineByte;
+   else BasicEmuPatchBasic(At, TDriveEmu.LineByte);
    BasicEmuRun(Cpu, Cpu->Cycles + 1);
-   *At = 0x02;
+   BasicEmuPatchBasic(At, 0x02);
 }
 
 #endif
