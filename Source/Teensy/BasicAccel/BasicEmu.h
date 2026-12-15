@@ -119,6 +119,7 @@ typedef struct {
    uint32_t HookCalls[BasicEmuHook_Count], HookNative[BasicEmuHook_Count];
    uint64_t HookTicks;  // BASIC_EMU_HOOK_CLOCK's ticks in the hooks
    uint64_t HookTicksBy[BasicEmuHook_Count];
+   uint64_t HookEnd;    // the 6502's Cycles as the last hook answered left them
    CbmFinMemo FinMemo;
 #ifdef CPU6502_RUN_CACHE
    BasicEmuVarSlot VarSlot[BASIC_EMU_VAR_SLOTS];
@@ -1050,6 +1051,7 @@ static BASIC_EMU_FN __attribute__((unused)) Cpu6502Stop BasicEmuRun(Cpu6502 *Cpu
    {
       Cpu6502Stop Stop = Cpu6502Run(Cpu, Until);
       if (Stop != Cpu6502_Jam || !BasicEmuHook(Cpu)) return Stop;
+      BasicEmu.HookEnd = Cpu->Cycles;
    }
 }
 

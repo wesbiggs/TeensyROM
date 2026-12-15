@@ -79,7 +79,14 @@ for is the emulated 6502's, which no bus snoop sees.
 
 A command of 100 ms or more (from the line typed to the next `READY.`) prints a profile to USB
 serial: the speed against a C64, and how the time split between emulation, hooks, flushes and DMA,
-with the calls and time of each hook.
+with the calls and time of each hook. Its last lines sample the 6502's PC every 2048 emulated
+cycles or so, leaving out the cycles the hooks answered, and list each PC with 0.1% of the samples
+or more: the ROMs by 4 bytes, RAM by page. `pc-profile.mjs` names them by the routines in VICE's
+symbol file and sums them by routine:
+
+```bash
+node tools/basic-accel/pc-profile.mjs serial.log
+```
 
 ## Raw 6510 acceleration: the core and the run cache
 

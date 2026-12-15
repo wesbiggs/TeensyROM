@@ -110,6 +110,23 @@ static struct {
    uint32_t Reads, Writes, Batches, BatchBytes, Irqs, IrqsLate;
 } tcpuProf;
 
+// Where the 6502's cycles go, by PC: a sample at each stop on the run budget, every TCPU_RunCycles
+// or so of them, so a PC's samples count the cycles of the code just before it. A stop a hook's
+// cycles caused (none ran since) is left out: those are the hooks' time, timed above. Printed
+// with the profile, for tools/basic-accel/pc-profile.mjs to name: the ROMs by 4 bytes, the rest
+// by page. Not kept if there is no room for it.
+#define TCPU_PcRoms     0x1000                   // $A000-$BFFF, then $E000-$FFFF, by 4 bytes
+#define TCPU_PcBuckets  (TCPU_PcRoms + 0x100)
+static uint32_t *tcpuPcHist = NULL;
+static uint32_t  tcpuPcSamples, tcpuPcJitter;
+
+static inline unsigned TCPU_PcBucket(uint16_t Pc)
+{
+   if (Pc >= 0xa000 && Pc < 0xc000) return (Pc - 0xa000u) >> 2;
+   if (Pc >= 0xe000) return 0x800 + ((Pc - 0xe000u) >> 2);
+   return TCPU_PcRoms + (Pc >> 8);
+}
+
 static const char tcpuHookNames[BasicEmuHook_Count][10] PROGMEM = {
    "FADDT", "FSUBT", "FMULTT", "FDIVT", "FADD", "FSUB", "FMULT", "FDIV",
    "FIN", "QINT", "AYINT", "POLY1", "POLY2", "LOG", "SIN", "COS", "VarSearch", "AryScan", "UMULT", "MOVFM", "MOVMF", "PTRGET", "CHRGET",
@@ -284,6 +301,8 @@ FLASHMEM __attribute__((noinline)) void TeensyCPU_Stop()  // noinline: BasicEmu.
    tcpuRunLen = 0;
    free(BasicEmuHeap);
    BasicEmuHeap = NULL;
+   free(tcpuPcHist);
+   tcpuPcHist = NULL;
    free(tcpuProgram);
    tcpuProgram = NULL;
    if (tcpuHeld) DMA_State = DMA_S_DisableReady;   // SetUpMainMenuROM dropped /DMA itself
@@ -426,6 +445,7 @@ FLASHMEM static __attribute__((noinline)) void TCPU_Start()  // noinline: BasicE
    if (!Chargen) Serial.println("TeensyCPU: the program covers the character ROM's copy; the emulator's is blank");
    BasicEmuInit(NULL, Basic, KernalBin, Chargen, (1u << BasicEmuHook_Count) - 1);
    free(Basic);
+   tcpuPcHist = (uint32_t *)malloc(TCPU_PcBuckets * sizeof *tcpuPcHist);
    if (!TeensyCPUSetPal(BasicEmu.Kernal, MeasuredVidStd != rvtcNTSC))
       Serial.println("TeensyCPU: the KERNAL's PAL test is not the stock one; left as it is");
 #ifdef Fab04_TDriveDMALoad
@@ -453,6 +473,8 @@ FLASHMEM static void TCPU_ProfBegin()
    BasicEmu.HookTicks = 0;
    BasicEmu.FinMemo.Hits = 0;
    BasicEmu.VarHits = 0;
+   if (tcpuPcHist) memset(tcpuPcHist, 0, TCPU_PcBuckets * sizeof *tcpuPcHist);
+   tcpuPcSamples = 0;
    tcpuProf.On = true;
    tcpuProf.StartuS = micros();
    tcpuProf.Cycles = tcpuCpu.Cycles;
@@ -513,6 +535,23 @@ FLASHMEM static void TCPU_ProfEnd()
       Serial.printf(PSTR("  FIN remembered: %lu of %lu calls\n"), BasicEmu.FinMemo.Hits, BasicEmu.HookCalls[BasicEmuHook_Fin]);
    const uint32_t Searches = BasicEmu.HookCalls[BasicEmuHook_PtrGet] + BasicEmu.HookCalls[BasicEmuHook_VarSearch];
    if (Searches) Serial.printf(PSTR("  variables remembered: %lu of %lu searches\n"), BasicEmu.VarHits, Searches);
+   if (!tcpuPcHist || !tcpuPcSamples) return;
+   // each PC with 0.1% of the samples or more; the rest summed
+   uint32_t Rest = tcpuPcSamples;
+   Serial.printf(PSTR("  6502 PCs: %lu samples, one each %u cycles emulated\n"), tcpuPcSamples, TCPU_RunCycles);
+   for (unsigned i = 0; i < TCPU_PcBuckets; i++)
+   {
+      const uint32_t N = tcpuPcHist[i];
+      if ((uint64_t)N * 1000 < tcpuPcSamples) continue;
+      Rest -= N;
+      if (i >= TCPU_PcRoms) Serial.printf(PSTR("  pc $%02x00-$%02xff %lu\n"), i - TCPU_PcRoms, i - TCPU_PcRoms, N);
+      else
+      {
+         const unsigned At = i < 0x800 ? 0xa000 + (i << 2) : 0xe000 + ((i - 0x800) << 2);
+         Serial.printf(PSTR("  pc $%04x-$%04x %lu\n"), At, At + 3, N);
+      }
+   }
+   Serial.printf(PSTR("  pc other %lu\n"), Rest);
 }
 
 FLASHMEM static void TCPU_Slice()
@@ -527,9 +566,16 @@ FLASHMEM static void TCPU_Slice()
       TCPU_IrqUpdate();
       uint32_t RunAt = ARM_DWT_CYCCNT;
       tcpuProf.In = TCPU_InRun;
-      Cpu6502Stop Stop = BasicEmuRun(&tcpuCpu, tcpuCpu.Cycles + TCPU_RunCycles);
+      // the budget varies by up to 127 cycles, so a loop of 2048 cycles is not sampled at one PC
+      tcpuPcJitter = tcpuPcJitter * 1103515245u + 12345u;
+      Cpu6502Stop Stop = BasicEmuRun(&tcpuCpu, tcpuCpu.Cycles + TCPU_RunCycles - 64 + (tcpuPcJitter >> 25));
       tcpuProf.In = TCPU_InSlice;
       tcpuProf.Run += ARM_DWT_CYCCNT - RunAt;
+      if (Stop == Cpu6502_Budget && tcpuProf.On && tcpuPcHist && tcpuCpu.Cycles != BasicEmu.HookEnd)
+      {
+         tcpuPcHist[TCPU_PcBucket(tcpuCpu.PC)]++;
+         tcpuPcSamples++;
+      }
       if (Stop == Cpu6502_Jam && tcpuCpu.PC == TEENSY_CPU_LINE)
       {
          TCPU_ProfBegin();
