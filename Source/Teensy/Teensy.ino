@@ -452,8 +452,8 @@ FLASHMEM void SetUpMainMenuROM()
    FnetPollHold = FnetLoopPoll = false; //the PIT is re-enabled below
 #endif
    SetDMADeassert;
-#ifdef Fab04_TDriveEmu
-   TDriveEmu_Stop();  //the emulator held the C64 by DMA, released just above
+#ifdef Fab04_TeensyCPU
+   TeensyCPU_Stop();  //the emulator held the C64 by DMA, released just above
 #endif
    SetIRQDeassert;
    SetNMIDeassert;

@@ -52,8 +52,8 @@ stcIOHandlers IOHndlr_TDrive =
 
 // The TDrive Special IOs: the remote control and the listings while a program runs treat them all alike. TD_IsKernalHandler: the
 // ones that serve a KERNAL (PreStart loads it).
-#ifdef Fab04_TDriveEmu
-   #define TD_IsEmuHandler(h) ((h) == IOH_TDriveEmu)   // IOH_TDriveEmu.c: the same KERNAL and drive, run on the Teensy's 6502
+#ifdef Fab04_TeensyCPU
+   #define TD_IsEmuHandler(h) ((h) == IOH_TeensyCPU)   // IOH_TeensyCPU.c: the same KERNAL and drive, run on the Teensy's 6502
 #else
    #define TD_IsEmuHandler(h) false
 #endif

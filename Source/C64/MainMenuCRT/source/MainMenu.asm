@@ -996,7 +996,7 @@ PrgLoaderSize
    ;rts ;SelectItem never returns
 
 CharRomCopy:
-   ;TDrive BASIC Emu (IOH_TDriveEmu.c): its 6502 needs the character ROM, which DMA cannot read
+   ;TeensyCPU (IOH_TeensyCPU.c): its 6502 needs the character ROM, which DMA cannot read
    ;  (the held 6510's own port decides what $D000 shows), so the copy is made here, where it reads it
    lda rRegCharRomCopy+IO1Port
    beq CharRomCopyDone

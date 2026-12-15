@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: MIT
-// emu_tdrive: the boot-to-emulation mode (BasicAccel/TDriveEmu.h, which IOH_TDriveEmu.c runs on the
-// TR+) on the host: BasicEmu.h boots the TDrive KERNAL, and TDrive's drive answers the mailbox from
-// C. The rest of the C64 is EmuBench.h's model, at --speed native cycles per C64 cycle from reset;
+// emu_teensycpu: TeensyCPU (BasicAccel/TeensyCPU.h, which IOH_TeensyCPU.c runs on the TR+) on the
+// host: BasicEmu.h boots the TDrive KERNAL, and TDrive's drive answers the mailbox from C. The rest of the C64 is EmuBench.h's model, at --speed native cycles per C64 cycle from reset;
 // the KERNAL's PAL test answers PAL, as the firmware's does on a PAL machine (--no-pal-fix: the
 // ROM's own test).
 //
-//   emu_tdrive BASIC KERNAL CHARGEN PROGRAM.prg [--speed N] [--dma] [--no-pal-fix] [--put] [--line TEXT]...
+//   emu_teensycpu BASIC KERNAL CHARGEN PROGRAM.prg [--speed N] [--dma] [--no-pal-fix] [--put] [--line TEXT]...
 //
 // PROGRAM.prg goes on a D64 held in memory as SINE, on device 8. At each READY. the next --line
 // is typed (a CR is added; ten keys at most, the size of the keyboard buffer); the default lines
@@ -31,7 +30,7 @@
 #define PROGMEM
 #include "../../Source/Teensy/MinimalBoot/Common/tdrive/td_kpatch.h"
 
-#include "../../Source/Teensy/BasicAccel/TDriveEmu.h"
+#include "../../Source/Teensy/BasicAccel/TeensyCPU.h"
 
 static vio_t V;
 static vio_hot_t H;
@@ -40,12 +39,12 @@ static uint64_t CommandsBy[32], DmaBytes;
 CPU6502_INLINE uint8_t BasicEmuBusRead(uint16_t Addr)
 {
    uint8_t Value;
-   return TDriveEmuRead(Addr, &Value) ? Value : EmuBenchRead(Addr);
+   return TeensyCPURead(Addr, &Value) ? Value : EmuBenchRead(Addr);
 }
 
 CPU6502_INLINE void BasicEmuBusWrite(uint16_t Addr, uint8_t Value)
 {
-   int Ours = TDriveEmuWrite(Addr, Value);
+   int Ours = TeensyCPUWrite(Addr, Value);
    if (Ours == 2) CommandsBy[Value & 31]++;
    else if (!Ours) EmuBenchWrite(Addr, Value);
 }
@@ -63,7 +62,7 @@ static inline uint64_t EmuBenchNowNs(void)
 static int DmaWrite(void *Ctx, uint16_t Addr, const uint8_t *Buf, uint16_t Len)
 {
    DmaBytes += Len;
-   return TDriveEmuDmaWrite(Ctx, Addr, Buf, Len);
+   return TeensyCPUDmaWrite(Ctx, Addr, Buf, Len);
 }
 
 // TD_KernalPatchApply (IOH_TDrive.c)
@@ -148,7 +147,7 @@ int main(int argc, char **argv)
    int NLines = 0;
    if (argc < 5)
    {
-      fprintf(stderr, "usage: emu_tdrive BASIC KERNAL CHARGEN PROGRAM.prg [--speed N] [--dma] [--no-pal-fix] [--put] [--line TEXT]...\n");
+      fprintf(stderr, "usage: emu_teensycpu BASIC KERNAL CHARGEN PROGRAM.prg [--speed N] [--dma] [--no-pal-fix] [--put] [--line TEXT]...\n");
       return 2;
    }
    for (int i = 5; i < argc; i++)
@@ -187,11 +186,11 @@ int main(int argc, char **argv)
       return 2;
    }
    MountWith(Prg, PrgLen);
-   TDriveEmu.V = &V;
+   TeensyCPU.V = &V;
    static uint8_t DmaBuf[2048];
-   if (Dma) vio_set_dma(&V, DmaWrite, TDriveEmuDmaRead, NULL, DmaBuf, sizeof DmaBuf);
+   if (Dma) vio_set_dma(&V, DmaWrite, TeensyCPUDmaRead, NULL, DmaBuf, sizeof DmaBuf);
    BasicEmuInit(NULL, Basic, Kernal, Chargen, (1u << BasicEmuHook_Count) - 1);
-   if (PalFix && !TDriveEmuSetPal(BasicEmu.Kernal, true))
+   if (PalFix && !TeensyCPUSetPal(BasicEmu.Kernal, true))
    {
       fprintf(stderr, "the KERNAL's PAL test is not where it was expected\n");
       return 2;
@@ -201,7 +200,7 @@ int main(int argc, char **argv)
    EmuBenchC64.WriteCost = 1;
 
    Cpu6502 Cpu;
-   TDriveEmuReset(&Cpu);
+   TeensyCPUReset(&Cpu);
    double NextFrame = EMU_BENCH_PAL_FRAME, BootedAt = 0;
    int Typed = 0;
    const char *Why = NULL;
@@ -211,15 +210,15 @@ int main(int argc, char **argv)
       uint64_t Cycles = Cpu.Cycles;
       Cpu6502Stop Stop = BasicEmuRun(&Cpu, Cpu.Cycles + 64);
       EmuBenchAdvance((double)(uint32_t)(Cpu.Cycles - Cycles) / Speed);
-      if (Stop == Cpu6502_Jam && Cpu.PC == TDRIVE_EMU_MAIN)
+      if (Stop == Cpu6502_Jam && Cpu.PC == TEENSY_CPU_MAIN)
       {
-         if (!TDriveEmu.Booted) BootedAt = EmuBenchC64.Time;
-         if (TDriveEmuWaiting())
+         if (!TeensyCPU.Booted) BootedAt = EmuBenchC64.Time;
+         if (TeensyCPUWaiting())
          {
             if (Put)
             {
                Put = false;
-               if (!TDriveEmuPutProgram(Prg + 2, (uint16_t)(PrgLen - 2)))
+               if (!TeensyCPUPutProgram(Prg + 2, (uint16_t)(PrgLen - 2)))
                {
                   fprintf(stderr, "the program does not fit below $A000\n");
                   return 2;
@@ -230,9 +229,9 @@ int main(int argc, char **argv)
                Why = "ready";
                break;
             }
-            TDriveEmuType(Lines[Typed++]);
+            TeensyCPUType(Lines[Typed++]);
          }
-         TDriveEmuStep(&Cpu);
+         TeensyCPUStep(&Cpu);
          continue;
       }
       if (Stop != Cpu6502_Budget) Why = "stopped";
@@ -251,7 +250,7 @@ int main(int argc, char **argv)
    PrintScreen();
    printf(",\"speed\":%g,\"dma\":%s,\"bootCycles\":%.0f,\"runCycles\":%.0f,\"jiffies\":%u,", Speed, Dma ? "true" : "false",
           BootedAt, EmuBenchC64.Time - BootedAt, BasicEmu.Ram[830] | BasicEmu.Ram[831] << 8);
-   printf("\"pal\":%u,\"commands\":%llu,\"commandsBy\":{", BasicEmu.Ram[0x2a6], (unsigned long long)TDriveEmu.Commands);
+   printf("\"pal\":%u,\"commands\":%llu,\"commandsBy\":{", BasicEmu.Ram[0x2a6], (unsigned long long)TeensyCPU.Commands);
    for (int i = 0, n = 0; i < 32; i++)
       if (CommandsBy[i]) printf("%s\"%d\":%llu", n++ ? "," : "", i, (unsigned long long)CommandsBy[i]);
    printf("},\"dmaBytes\":%llu,\"busReads\":%llu,\"busWrites\":%llu,", (unsigned long long)DmaBytes,

@@ -309,7 +309,7 @@ static FLASHMEM bool FTTransfer(DMA_Trans_RnW RnW, uint16_t First, uint8_t *Buff
 #define FTBenchRoutine  6
 #define FTBenchLive     10
 // $DEF1 = FTHoldRoutine + N, then command 3: hold the C64 for N seconds with nothing on the bus,
-// then let it go. The TDrive BASIC Emu holds it for seconds at a time, and the C64's RAM lost
+// then let it go. TeensyCPU's first version held it for seconds at a time, and the C64's RAM lost
 // bits doing so, on a C64 and a C128; a bare hold of 2 s does it too. FTHoldFixed + N holds as
 // long reading one address all the while, so the bus never floats; FTHoldSweep + N reads through
 // 4 KB, which also refreshes every DRAM row. N is 1 to 63.
@@ -483,13 +483,13 @@ static_assert(sizeof(struct FTBench) == 32, "the C64 reads 32 bytes a run");
 #define BASIC_EMU_ON_HEAP
 #define BASIC_EMU_HOOK_CLOCK() ARM_DWT_CYCCNT
 
-#ifdef Fab04_TDriveEmu
-// IOH_TDriveEmu.c runs FTBenchItcm's 6502 against the real C64. The firmware is one translation
+#ifdef Fab04_TeensyCPU
+// IOH_TeensyCPU.c runs FTBenchItcm's 6502 against the real C64. The firmware is one translation
 // unit, so that copy has one bus, and it asks which of the two is running.
-static bool TDEmuLive = false;
-static bool TDEmuIrq = false;   // CIA1 timer A's IRQ, timed by IOH_TDriveEmu.c
-uint8_t TDEmu_BusRead(uint16_t Addr);
-void TDEmu_BusWrite(uint16_t Addr, uint8_t Value);
+static bool TCPULive = false;
+static bool TCPUIrq = false;   // CIA1 timer A's IRQ, timed by IOH_TeensyCPU.c
+uint8_t TCPU_BusRead(uint16_t Addr);
+void TCPU_BusWrite(uint16_t Addr, uint8_t Value);
 #endif
 #include "../../../BasicAccel/SinePlotPrg.h"
 
@@ -529,18 +529,18 @@ namespace FTBenchItcm
 #define BASIC_EMU_FN     FASTRUN
 #define BASIC_EMU_CONST
 #define EMU_BENCH_FN     FASTRUN
-#ifdef Fab04_TDriveEmu
+#ifdef Fab04_TeensyCPU
 #define EMU_BENCH_OWN_BUS
 #endif
 #include "../../../BasicAccel/EmuBench.h"
-#ifdef Fab04_TDriveEmu
-CPU6502_INLINE uint8_t BasicEmuBusRead(uint16_t Addr) { return TDEmuLive ? TDEmu_BusRead(Addr) : EmuBenchRead(Addr); }
+#ifdef Fab04_TeensyCPU
+CPU6502_INLINE uint8_t BasicEmuBusRead(uint16_t Addr) { return TCPULive ? TCPU_BusRead(Addr) : EmuBenchRead(Addr); }
 CPU6502_INLINE void BasicEmuBusWrite(uint16_t Addr, uint8_t Value)
 {
-   if (TDEmuLive) TDEmu_BusWrite(Addr, Value);
+   if (TCPULive) TCPU_BusWrite(Addr, Value);
    else EmuBenchWrite(Addr, Value);
 }
-CPU6502_INLINE bool Cpu6502IrqLine(void) { return TDEmuLive ? TDEmuIrq : EmuBenchIrqLine(); }
+CPU6502_INLINE bool Cpu6502IrqLine(void) { return TCPULive ? TCPUIrq : EmuBenchIrqLine(); }
 CPU6502_INLINE bool Cpu6502TakeNmi(void) { return false; }
 #endif
 #include "DebugEmuBench.h"
@@ -664,7 +664,7 @@ static FLASHMEM uint8_t FTEmuBench(uint8_t Run)
       bool Hooks = Run & 1 || Run == 4;
       FTLiveFailed = 0;
       // IRQ, % above is what isrPHI2 takes while it runs. The runs that send nothing to the
-      // C64 mask it, as TDrive BASIC Emu's slices do, so they time the emulator alone; the live
+      // C64 mask it, as TeensyCPU's slices do, so they time the emulator alone; the live
       // run's writes need it for their DMA.
       if (Run == 4) FTBenchItcm::FTBenchRun(Roms, Hooks, FTLiveWrite, &Out);
       else

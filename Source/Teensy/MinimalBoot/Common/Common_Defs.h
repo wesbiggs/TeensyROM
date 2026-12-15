@@ -16,7 +16,7 @@
    #define Fab04_KernalReplace        //include Kernal Replacement support
    #define Fab04_TDrive               //virtual IEC drive for the replacement KERNAL (needs Fab04_KernalReplace)
    #define Fab04_TDriveDMALoad        //TDrive LOAD writes C64 RAM by DMA (needs Fab04_FullDMACapable); off: the 128-byte window only
-   #define Fab04_TDriveEmu            //experimental: BASIC and the TDrive KERNAL run on the Teensy's 6502, the C64 held by DMA (needs Fab04_TDrive)
+   #define Fab04_TeensyCPU            //experimental: the C64 runs on the Teensy (BASIC, the TDrive KERNAL and programs on its 6502), the 6510 parked (needs Fab04_TDrive)
    //#define Fab04_GlobalKernalReplace  //force kernal enable on all PRG launches, regardless of Special IO settings
    #define Fab04_DebugSignals         //For debug only
 #endif
@@ -196,7 +196,7 @@ enum DMA_States  //used with DMA_State
    //used by REU and CRT pause/bank swap:
    DMA_S_StartImmediate,        //activate immediately (current cycle)            -> DMA_S_ActiveReady
 
-   //used by the TDrive BASIC Emu, with the 6510 in a loop that only reads:
+   //used by TeensyCPU, with the 6510 in a loop that only reads:
    DMA_S_StartDriven,           //activate now, transfer, release: no held cycle left undriven -> DMA_S_DisableReady
 };
 

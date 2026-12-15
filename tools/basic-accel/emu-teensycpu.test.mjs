@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-// emu_tdrive.c on the C64's ROMs, where they are installed: the TDrive KERNAL boots on BasicEmu.h,
-// and its drive answers from C, so a LOAD from device 8 never leaves the emulator.
+// emu_teensycpu.c on the C64's ROMs, where they are installed: the TDrive KERNAL boots on
+// BasicEmu.h, and its drive answers from C, so a LOAD from device 8 never leaves the emulator.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -23,9 +23,9 @@ const prg = tokenize(listing);
 let files;
 function setup() {
   if (files) return files;
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'emu-tdrive-'));
-  const exe = path.join(dir, 'emu_tdrive');
-  const built = spawnSync('cc', ['-std=c99', '-O2', '-Wall', '-Wextra', '-Werror', '-o', exe, path.join(import.meta.dirname, 'emu_tdrive.c')],
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'emu-teensycpu-'));
+  const exe = path.join(dir, 'emu_teensycpu');
+  const built = spawnSync('cc', ['-std=c99', '-O2', '-Wall', '-Wextra', '-Werror', '-o', exe, path.join(import.meta.dirname, 'emu_teensycpu.c')],
     { encoding: 'utf8' });
   assert.equal(built.status, 0, built.stderr);
   const args = ['basic', 'kernal', 'chargen'].map((name) => {
@@ -88,8 +88,8 @@ test('the directory lists the disk', { skip }, () => {
 });
 
 // The ROM's PAL test reads whether the VIC passed line 311 since CINT set its compare; at 20 times the C64's speed CINT
-// ends in the same frame. The firmware stores what the TR measured instead (TDriveEmuSetPal), here PAL as the model is.
-test('a boot faster than the C64 finds PAL through TDriveEmuSetPal, where the ROM\'s own test finds NTSC', { skip }, () => {
+// ends in the same frame. The firmware stores what the TR measured instead (TeensyCPUSetPal), here PAL as the model is.
+test('a boot faster than the C64 finds PAL through TeensyCPUSetPal, where the ROM\'s own test finds NTSC', { skip }, () => {
   assert.equal(run('--line', 'PRINT').pal, 1);
   assert.equal(run('--line', 'PRINT', '--no-pal-fix').pal, 0);
 });

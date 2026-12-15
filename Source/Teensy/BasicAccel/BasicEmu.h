@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT
 //
-// A C64 run on the Teensy rather than by its own CPU: the BASIC and KERNAL ROMs run in
-// Cpu6502.h against a copy of the C64's RAM, and only what the C64's chips must see crosses the
-// bus. While it runs, the real 6510 is held, as the REU holds it.
+// A C64 run on the Teensy rather than by its own CPU, as TeensyCPU (IOH_TeensyCPU.c) runs it: the
+// BASIC and KERNAL ROMs and the programs they load run in Cpu6502.h against a copy of the C64's
+// RAM, and only what the C64's chips must see crosses the bus. While it runs, the real 6510 is
+// held, as the REU holds it, or parked in a loop of its own.
 //
 //   - RAM is the copy here. Writes mark a dirty bitmap; BasicEmuFlushVideo writes the dirty bytes
 //     the VIC can see (screen, character set or bitmap, sprites) to the C64, about once a frame,
@@ -14,19 +15,20 @@
 //       static inline void BasicEmuBusWrite(uint16_t Addr, uint8_t Value);
 //
 //     The includer also defines Cpu6502IrqLine and Cpu6502TakeNmi (see Cpu6502.h): with the
-//     6510 held, nothing else answers the CIAs' and VIC's interrupts.
+//     6510 held or parked, nothing else answers the CIAs' and VIC's interrupts.
 //   - The 6510's own port, $00/$01, is inside the CPU, where DMA cannot reach it, so it is
 //     modeled here and decides the banking.
 //   - BasicEmuInit patches a JAM over the first byte of each float routine CbmFloat.h ports, in
-//     the copy of the ROM. Reaching one calls the C port with the registers it could not see
-//     from the cartridge, and returns from the routine; if the port declines (the ROM raises an
+//     the copy of the ROM. Reaching one calls the C port with the 6502's registers, and returns
+//     from the routine; if the port declines (the ROM raises an
 //     error itself), the patched instruction runs and the ROM carries on.
 //   - The same way, BASIC's hottest loops outside the float routines are answered in C, leaving
 //     the 6502 as the ROM's loop would, cycle count included: PTRGET, which reads a name and
 //     finds its variable, the search of the variables alone for the names PTRGET leaves to the
 //     ROM, the search of the arrays and the index multiply, MOVFM and MOVMF, which copy a float
-//     between FAC and memory, and CHRGET, at each JSR or JMP to it from the BASIC ROM. CHRGET is answered only while $0073-$008A hold the KERNAL's copy of it.
-//     A program that PEEKs one of the patched ROM bytes reads the JAM.
+//     between FAC and memory, and CHRGET, at each JSR or JMP to it from the BASIC ROM. CHRGET is
+//     answered only while $0073-$008A hold the KERNAL's copy of it. A program that PEEKs one of
+//     the patched ROM bytes reads the JAM.
 //
 // No cartridge is mapped (GAME and EXROM high). Nothing here keeps the C64's timing.
 #ifndef BASIC_EMU_H

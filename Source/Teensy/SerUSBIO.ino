@@ -1422,13 +1422,13 @@ struct DMAStage
    ~DMAStage() { free(Buf); }
 };
 
-// WriteC64Mem's and ReadC64Mem's transfer: the emulator's copy of the C64 while TDrive BASIC Emu
+// WriteC64Mem's and ReadC64Mem's transfer: the emulator's copy of the C64 while TeensyCPU
 // runs, so that what lands there is what the emulated 6502 reads; else DMA
 FLASHMEM static bool C64MemTransfer(DMA_Trans_RnW RnW, uint32_t Addr, uint8_t *Buf, uint32_t Len)
 {
-#ifdef Fab04_TDriveEmu
+#ifdef Fab04_TeensyCPU
    bool Ok;
-   if (TDriveEmu_RemoteMem(RnW == DMA_WRITE, (uint16_t)Addr, Buf, Len, &Ok)) return Ok;
+   if (TeensyCPU_RemoteMem(RnW == DMA_WRITE, (uint16_t)Addr, Buf, Len, &Ok)) return Ok;
 #endif
    return PerformDMA(RnW, Addr, Buf, Len, DMA_ADDR_INCREMENT) && CloseDMA();
 }
@@ -1592,9 +1592,9 @@ FLASHMEM void WriteC64SpansCommand()
    // WriteC64Mem's reach.
    const C64SpansCheck Check = CheckC64Spans(Spans + First, Count - First, Head[1], 0x10000, &Total);
    if (Check != C64SpansCheck::OK) return RefuseSpans(Why[(int)Check], 0, Began);
-#ifdef Fab04_TDriveEmu
+#ifdef Fab04_TeensyCPU
    // its stores are the emulated 6502's, which no bus snoop sees
-   if (Locked && TDriveEmu_Running()) return RefuseSpans("Not while BASIC runs in the emulator", 0, Began);
+   if (Locked && TeensyCPU_Running()) return RefuseSpans("Not while BASIC runs in the emulator", 0, Began);
 #endif
    if (Locked) SampleWatchStart(Spans[0].Addr);
    DMAStage Stage(Total);
@@ -1602,15 +1602,15 @@ FLASHMEM void WriteC64SpansCommand()
    SendU16(AckToken);
    if (!ReceiveSpanBytes(Stage.Buf, Total, 0, Began, sizeof List + Total)) return;
 
-#ifdef Fab04_TDriveEmu
-   if (TDriveEmu_Running())
+#ifdef Fab04_TeensyCPU
+   if (TeensyCPU_Running())
    {
       bool Ok = true;
       Landed = 0;
       for (uint32_t Num = First; Num < Count; Num++)
          for (uint32_t i = 0; i < Spans[Num].Len; i++, Landed++)
          {
-            TDriveEmu_RemoteMem(true, (uint16_t)(Spans[Num].Addr + i), Stage.Buf + Landed, 1, &Ok);
+            TeensyCPU_RemoteMem(true, (uint16_t)(Spans[Num].Addr + i), Stage.Buf + Landed, 1, &Ok);
             if (!Ok)
             {
                SendU16(FailToken);
