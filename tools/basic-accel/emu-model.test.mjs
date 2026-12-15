@@ -96,7 +96,7 @@ test("BasicEmu.h's loop, MOVFM, MOVMF, PTRGET and CHRGET hooks leave the 6502 an
   const ran = spawnSync(exe, files, { encoding: 'utf8' });
   const lines = ran.stdout.trim().split('\n');
   assert.deepEqual(lines.filter((l) => !l.startsWith('ok ')), []);
-  assert.equal(lines.length, 7);
+  assert.equal(lines.length, 8);
   assert.equal(ran.status, 0, ran.stderr);
 });
 

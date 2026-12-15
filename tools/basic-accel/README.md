@@ -126,6 +126,13 @@ A program that PEEKs a patched ROM byte reads the JAM.
 | MOVFM, MOVMF | `$BBA2`, `$BBD4` | copy a float between FAC and memory |
 | CHRGET | at each JSR or JMP to it from the BASIC ROM | reads the next character of program text, while `$0073-$008A` hold the KERNAL's copy of it |
 
+PTRGET and the search it leaves to the ROM remember each variable they find, so the next search
+for it skips the walk through the variables before it. What they remember holds while VARTAB and
+ARYTAB stay where they were and no name the walk read is written: those bytes are marked in the
+run cache's bitmap of decoded code, whose check on every write flushes the run cache, and the
+remembered variables with it. `hook_equiv.c` runs searches in one session, with writes to values,
+names and the tables between them, against the same search with nothing remembered.
+
 The float ports hand back to the ROM only where the ROM would raise an error: `?OVERFLOW ERROR`,
 `?DIVISION BY ZERO ERROR` or (AYINT) `?ILLEGAL QUANTITY ERROR`.
 

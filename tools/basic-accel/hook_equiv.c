@@ -156,6 +156,95 @@ static int VarSearch(void)
    return R.Failed != 0;
 }
 
+// The search's memory of found variables, over a run of searches in one session with writes
+// between them: each search's outputs against the same search with the memory emptied. The
+// writes go through the 6502's own path: values, names (an earlier entry taking a remembered
+// name), a new variable, the tables moved, and a bank switch.
+static int VarRemembered(void)
+{
+   static BasicEmuState Before;
+   const char *Title = "PTRGET's search, remembered";
+   unsigned Searches = 0, Remembered = 0;
+   int Failed = 0;
+   for (unsigned Session = 0; Session < 40; Session++)
+   {
+      Fill();
+      unsigned Count = 1 + Below(30);
+      uint16_t Vartab = (uint16_t)(0x0801 + Below(0x7000));
+      for (unsigned i = 0; i < Count; i++) Name(&Ram[(uint16_t)(Vartab + 7 * i)]);
+      uint16_t Arytab = (uint16_t)(Vartab + 7 * Count);
+      Ram[0x2d] = (uint8_t)Vartab, Ram[0x2e] = (uint8_t)(Vartab >> 8);
+      Ram[0x2f] = (uint8_t)Arytab, Ram[0x30] = (uint8_t)(Arytab >> 8);
+      BasicEmuInit(Ram, Basic, Kernal, NULL, (1u << BasicEmuHook_Count) - 1);
+      for (unsigned Step = 0; Step < 400; Step++)
+      {
+         Vartab = (uint16_t)(BasicEmu.Ram[0x2d] | BasicEmu.Ram[0x2e] << 8);
+         Count = (unsigned)((uint16_t)(BasicEmu.Ram[0x2f] | BasicEmu.Ram[0x30] << 8) - Vartab) / 7;
+         const uint16_t Pick = (uint16_t)(Vartab + 7 * Below(Count ? Count : 1));
+         switch (Below(30))
+         {
+            case 0: Cpu6502Write((uint16_t)(Pick + 2 + Below(5)), (uint8_t)Rand()); break;
+            case 1: Cpu6502Write((uint16_t)(Pick + Below(2)), (uint8_t)Rand()); break;
+            case 2:  // an entry takes the name of one after it
+            {
+               const uint16_t Later = (uint16_t)(Pick + 7 * Below(3));
+               Cpu6502Write(Pick, BasicEmu.Ram[Later]);
+               Cpu6502Write((uint16_t)(Pick + 1), BasicEmu.Ram[(uint16_t)(Later + 1)]);
+               break;
+            }
+            case 3:  // a new variable at ARYTAB
+            {
+               const uint16_t At = (uint16_t)(Vartab + 7 * Count);
+               Name(&BasicEmu.Ram[0x45]);
+               Cpu6502Write(At, BasicEmu.Ram[0x45]);
+               Cpu6502Write((uint16_t)(At + 1), BasicEmu.Ram[0x46]);
+               Cpu6502Write(0x2f, (uint8_t)(At + 7));
+               Cpu6502Write(0x30, (uint8_t)((At + 7) >> 8));
+               break;
+            }
+            case 4:  // the table one entry shorter at the start
+               if (Count > 1)
+               {
+                  Cpu6502Write(0x2d, (uint8_t)(Vartab + 7));
+                  Cpu6502Write(0x2e, (uint8_t)((Vartab + 7) >> 8));
+               }
+               break;
+            case 5: Cpu6502Write(1, Below(2) ? 0x36 : 0x37); break;
+            default: break;
+         }
+         if (Below(3))
+         {
+            BasicEmu.Ram[0x45] = BasicEmu.Ram[Pick];
+            BasicEmu.Ram[0x46] = BasicEmu.Ram[(uint16_t)(Pick + 1)];
+         }
+         else Name(&BasicEmu.Ram[0x45]);
+         Cpu6502 Cpu = RandomCpu(0xb0e7);
+         Cpu.P &= (uint8_t)~CPU6502_D;
+         memcpy(&Before, &BasicEmu, sizeof Before);
+         memset(BasicEmu.VarSlot, 0, sizeof BasicEmu.VarSlot);
+         Cpu6502 Want = Cpu;
+         const bool WantOk = BasicEmuVarSearch(&Want);
+         uint8_t WantRam[0x10000];
+         memcpy(WantRam, BasicEmu.Ram, sizeof WantRam);
+         memcpy(&BasicEmu, &Before, sizeof Before);
+         Cpu6502 Got = Cpu;
+         const bool GotOk = BasicEmuVarSearch(&Got);
+         Searches++;
+         Remembered += BasicEmu.VarHits != Before.VarHits;
+         if (WantOk != GotOk || memcmp(&Want, &Got, sizeof Want) || memcmp(WantRam, BasicEmu.Ram, sizeof WantRam))
+         {
+            if (Failed++ < 5)
+               printf("FAIL %s: session %u step %u, PC A X Y P cycles: want %04x %02x %02x %02x %02x %llu, got %04x %02x %02x %02x %02x %llu\n",
+                      Title, Session, Step, Want.PC, Want.A, Want.X, Want.Y, Want.P, (unsigned long long)Want.Cycles,
+                      Got.PC, Got.A, Got.X, Got.Y, Got.P, (unsigned long long)Got.Cycles);
+         }
+      }
+   }
+   if (!Failed && !Remembered) printf("FAIL %s: nothing was remembered\n", Title), Failed = 1;
+   else if (!Failed) printf("ok %s: %u searches, %u remembered\n", Title, Searches, Remembered);
+   return Failed != 0;
+}
+
 static int AryScan(void)
 {
    Routine R = { "the array search", BasicEmuHook_AryScan, 0, 0, 0 };
@@ -416,5 +505,5 @@ int main(int argc, char **argv)
          return 1;
       }
    }
-   return VarSearch() + AryScan() + Umult() + MovFM() + MovMF() + PtrGet() + Chrget();
+   return VarSearch() + VarRemembered() + AryScan() + Umult() + MovFM() + MovMF() + PtrGet() + Chrget();
 }

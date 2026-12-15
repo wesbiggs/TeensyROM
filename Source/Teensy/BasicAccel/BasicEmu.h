@@ -95,6 +95,19 @@ static const uint8_t BasicEmuChrgetCode[24] BASIC_EMU_CONST = {
    0x0a, 0xc9, 0x20, 0xf0, 0xef, 0x38, 0xe9, 0x30, 0x38, 0xe9, 0xd0, 0x60,
 };
 
+#ifdef CPU6502_RUN_CACHE
+// A found variable's search, BasicEmuVarSearch's outputs for its name. It holds while VARTAB and
+// ARYTAB are as they were and the run cache has not flushed since (Flushes): the name bytes the
+// search read are marked in the run cache's Code bitmap, so a write to one flushes it.
+#define BASIC_EMU_VAR_SLOTS 64  // a power of two
+typedef struct {
+   uint32_t Flushes, Cy;
+   uint16_t Name, VarTab, AryTab, At;
+   uint8_t V;
+   bool Used;
+} BasicEmuVarSlot;
+#endif
+
 typedef struct {
    const uint8_t *ReadMap[256];  // each page as a read sees it, by the port; NULL where it is I/O
    uint8_t Ram[0x10000];         // $00 and $01 hold what the port reads, for ReadMap
@@ -108,6 +121,8 @@ typedef struct {
    uint64_t HookTicksBy[BasicEmuHook_Count];
    CbmFinMemo FinMemo;
 #ifdef CPU6502_RUN_CACHE
+   BasicEmuVarSlot VarSlot[BASIC_EMU_VAR_SLOTS];
+   uint32_t VarHits;
    Cpu6502Cache Cache;
 #endif
 } BasicEmuState;
@@ -286,6 +301,8 @@ static BASIC_EMU_FN __attribute__((unused)) void BasicEmuInit(const uint8_t Ram[
    BasicEmu.Port = 0x37;
 #ifdef CPU6502_RUN_CACHE
    Cpu6502CacheReset(&BasicEmu.Cache);
+   memset(BasicEmu.VarSlot, 0, sizeof BasicEmu.VarSlot);
+   BasicEmu.VarHits = 0;
 #endif
    BasicEmuRemap();
    for (int i = 0; i < BasicEmuHook_Count; i++)
@@ -367,7 +384,8 @@ CPU6502_INLINE uint8_t BasicEmuAdcV(uint8_t A, uint8_t M, uint8_t R) { return (~
 
 // PTRGET's search of the simple variables, $B0E7-$B111, from VARTAB to ARYTAB for the name at
 // $45/$46. Not answered: decimal mode, a read the bus would make, or the search running past
-// $FFFF (the ROM's own path from there).
+// $FFFF (the ROM's own path from there). A variable found is remembered (BasicEmuVarSlot), so
+// the next search for it skips the walk: a program's hot variables are its last created.
 static BASIC_EMU_FN bool BasicEmuVarSearch(Cpu6502 *Cpu)
 {
    if (Cpu->P & CPU6502_D) return false;
@@ -375,6 +393,22 @@ static BASIC_EMU_FN bool BasicEmuVarSearch(Cpu6502 *Cpu)
    uint8_t Lo = Zp[0x2d], Hi = Zp[0x2e], V = Cpu->P & CPU6502_V;
    uint32_t Cy = 2 + 3 + 3 + 3 + 3;
    bool Found;
+#ifdef CPU6502_RUN_CACHE
+   const uint16_t VarTab = (uint16_t)(Lo | Hi << 8), AryTab = (uint16_t)(Zp[0x2f] | Zp[0x30] << 8);
+   const uint16_t Key = (uint16_t)(Zp[0x45] | Zp[0x46] << 8);
+   BasicEmuVarSlot *Slot = &BasicEmu.VarSlot[(Key ^ Key >> 7) & (BASIC_EMU_VAR_SLOTS - 1)];
+   if (Slot->Used && Slot->Name == Key && Slot->VarTab == VarTab && Slot->AryTab == AryTab &&
+       Slot->Flushes == BasicEmu.Cache.Flushes)
+   {
+      Lo = (uint8_t)Slot->At;
+      Hi = (uint8_t)(Slot->At >> 8);
+      if (Slot->At != VarTab) V = Slot->V;
+      Cy = Slot->Cy;
+      Found = true;
+      BasicEmu.VarHits++;
+      goto Done;
+   }
+#endif
    for (;;)
    {
       Cy += 3 + 3;
@@ -416,6 +450,21 @@ static BASIC_EMU_FN bool BasicEmuVarSearch(Cpu6502 *Cpu)
       if (!++Hi) return false;
       Cy += 2 + 2 + 4 + 3;
    }
+#ifdef CPU6502_RUN_CACHE
+   // Below $0200 the write check does not look; from $A000 a ROM can be banked over the names
+   if (Found && VarTab >= 0x200 && (uint16_t)(Lo | Hi << 8) < 0x9fff)
+   {
+      const uint16_t At = (uint16_t)(Lo | Hi << 8);
+      uint8_t *Code = BasicEmu.Cache.Code;
+      for (uint32_t a = VarTab; a <= At; a += 7)
+      {
+         Code[a >> 3] |= (uint8_t)(1 << (a & 7));
+         Code[(a + 1) >> 3] |= (uint8_t)(1 << ((a + 1) & 7));
+      }
+      *Slot = (BasicEmuVarSlot){ BasicEmu.Cache.Flushes, Cy, Key, VarTab, AryTab, At, V, true };
+   }
+Done:
+#endif
    Cpu6502Write(0x10, 0);
    Cpu6502Write(0x5f, Lo);
    Cpu6502Write(0x60, Hi);

@@ -452,6 +452,7 @@ FLASHMEM static void TCPU_ProfBegin()
    memset(BasicEmu.HookTicksBy, 0, sizeof BasicEmu.HookTicksBy);
    BasicEmu.HookTicks = 0;
    BasicEmu.FinMemo.Hits = 0;
+   BasicEmu.VarHits = 0;
    tcpuProf.On = true;
    tcpuProf.StartuS = micros();
    tcpuProf.Cycles = tcpuCpu.Cycles;
@@ -510,6 +511,8 @@ FLASHMEM static void TCPU_ProfEnd()
    }
    if (BasicEmu.HookCalls[BasicEmuHook_Fin])
       Serial.printf(PSTR("  FIN remembered: %lu of %lu calls\n"), BasicEmu.FinMemo.Hits, BasicEmu.HookCalls[BasicEmuHook_Fin]);
+   const uint32_t Searches = BasicEmu.HookCalls[BasicEmuHook_PtrGet] + BasicEmu.HookCalls[BasicEmuHook_VarSearch];
+   if (Searches) Serial.printf(PSTR("  variables remembered: %lu of %lu searches\n"), BasicEmu.VarHits, Searches);
 }
 
 FLASHMEM static void TCPU_Slice()
