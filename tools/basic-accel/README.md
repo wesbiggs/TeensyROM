@@ -198,14 +198,31 @@ listings here were written from the published ones without a copy at hand, and a
 against the article. For the host model, line 90 zeroes TI through `TI$` and the last line stores
 TI at 830-831 and 1 at 828 in place of `END`.
 
-## What it does not do
+## Limitations
 
-- **Keep time.** The jiffy IRQ is timed from the real clock, but raster effects, SID playback and
-  anything else timed by counting cycles run at the 6502's speed, not the C64's.
-- **Cartridges, ANE and LXA, the NMI.** None is modeled; ANE, LXA or a JAM stops the run and goes
-  back to the TR menu.
-- **Raster-split video.** The flush writes what the VIC shows by the last register values, about
-  once a frame, and a character set or bitmap under I/O, in bank 3, does not show at all.
+- **No C64 timing.** The jiffy IRQ is timed from the real clock, but raster effects, SID playback,
+  delay loops and anything else timed by counting cycles run at the 6502's speed, not the C64's.
+- **Only the jiffy IRQ.** The emulated 6502 gets CIA1 timer A's interrupt, timed on the Teensy.
+  The real chips' IRQ line reaches only the parked 6510, so raster interrupts (`$D01A`), CIA1's
+  timer B and the TOD alarm never reach the program.
+- **RAM under I/O never shows.** The flush skips `$D000-$DFFF`, where the parked 6510's port maps
+  I/O and a DMA write would reach the chips. A character set, bitmap or sprite the VIC reads there,
+  in bank 3, never appears on the screen. The program itself sees that RAM as the C64 would.
+- **Video by frames.** The flush writes what the VIC shows by the register values last written,
+  every 20 ms, so a split screen shows one mode.
+- **The ROMs are patched.** A PEEK of a hooked ROM address reads `$02`, the JAM in the copy.
+- **No cartridge, no ANE or LXA.** No cartridge is mapped, and ANE, LXA or a JAM in the program
+  stops the run and goes back to the TR menu.
+- **Nothing else gets DMA.** TeensyCPU is the Special IO, so the REU is not there, and the remote
+  protocol's memory commands reach the emulator's RAM rather than the C64's
+  ([How it runs the C64](#how-it-runs-the-c64)).
+- **Probably no serial-bus drive.** Not tested: a real drive on the serial bus, a device TDrive
+  does not answer, likely fails. The KERNAL drives the bus by toggling CIA2's lines in software,
+  which on the Teensy's 6502 runs far faster than the drive's protocol allows.
+
+RESTORE reaches the program: the NMI it sends the parked 6510 brings it back through the park
+loop, which counts it, and each count is passed to the emulated 6502 as an NMI within 20 ms, so the
+emulated KERNAL's NMI handler sees RUN/STOP-RESTORE.
 
 ## Development tools
 
