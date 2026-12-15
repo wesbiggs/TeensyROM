@@ -26,7 +26,7 @@ The a/A list is just None (Off) and Multi IO (On). The other handlers stay in th
 
 ## The saved set
 
-`RegMultiIOBits` in Menu_Regs.h, low byte in `eepAdMultiIOMask` (EEPROM 4237), high byte in `eepAdMultiIOMask2` (4240):
+`RegMultiIOBits` in Menu_Regs.h, low byte in `eepAdMultiIOMask` (EEPROM 4241), high byte in `eepAdMultiIOMask2` (4244):
 
 | Bit | Service | Boards | Key |
 |---|---|---|---|
@@ -40,7 +40,7 @@ The a/A list is just None (Off) and Multi IO (On). The other handlers stay in th
 | 7 | Kernal Replace | TR+ | l |
 | 8 | Debug | TR, TR+ | n |
 
-`eepAdMultiIOCfg` (4238) holds the MIDI type in bits 0-1 and the REU size in bit 2 (`miocREU128`). `eepAdMultiIOVer` (4239) marks which layout the bytes are in, so the move above runs once. The bytes are always read through `IOS_SavedMask` / `IOS_SavedCfg`, so bytes that were never written, or a set that can't run on this board, run nothing.
+`eepAdMultiIOCfg` (4242) holds the MIDI type in bits 0-1 and the REU size in bit 2 (`miocREU128`). `eepAdMultiIOVer` (4243) marks which layout the bytes are in, so the move above runs once. The bytes are always read through `IOS_SavedMask` / `IOS_SavedCfg`, so bytes that were never written, or a set that can't run on this board, run nothing. They sit past 4235-4240, where the MPE.TRH extension keeps its desktop settings.
 
 ## What fits
 
