@@ -85,12 +85,15 @@ static bool      tcpuParked = false;  // its 6510 runs the park loop: each trans
 // The park loop: an NMI goes through the KERNAL's $FE43 (SEI, JMP ($0318)) to TCPU_ParkAt, which
 // counts itself in at TCPU_ParkFlag and then reads its own JMP and nothing else, so an immediate
 // hold always stops it on a read. The VIC never sees $1000-$1FFF of banks 0 and 2, so the video
-// flush never writes it. A later NMI (RESTORE) comes back to the same loop.
+// flush never writes it. A later NMI (RESTORE, or CIA2's) comes back to the same loop and counts
+// itself again, and each count is an NMI for the emulated 6502: read at each video flush, taken
+// at the next stop on the run budget.
 #define TCPU_ParkOn    1         // 0 to hold the C64 for the whole run, as before
 #define TCPU_ParkAt    0x1ff0
 #define TCPU_ParkFlag  0x1fff
 static const uint8_t tcpuParkLoop[] = { 0xee, TCPU_ParkFlag & 0xff, TCPU_ParkFlag >> 8, 0x4c, (TCPU_ParkAt + 3) & 0xff, (TCPU_ParkAt + 3) >> 8 };
 static const uint8_t tcpuNmiEntry[] = { 0x78, 0x6c, 0x18, 0x03 };
+static uint8_t tcpuNmiCount, tcpuNmis;  // TCPU_ParkFlag as last read; its counts not yet taken
 
 // RAM writes (the flush) and color RAM go out in runs: DMA costs a few cycles to start
 static uint8_t   tcpuRun[256];
@@ -356,6 +359,8 @@ FLASHMEM static bool TCPU_Park()
    tcpuParked = true;
    for (uint32_t Began = millis(); !Flag && millis() - Began < 100; delayMicroseconds(500))
       if (!TCPU_Dma(DMA_READ, TCPU_ParkFlag, &Flag, 1)) return false;
+   tcpuNmiCount = Flag;
+   tcpuNmis = 0;
    if (Flag) return true;
    tcpuParked = false;
    Serial.println("TeensyCPU: the C64 did not reach the park loop; holding it");
@@ -576,6 +581,13 @@ FLASHMEM static void TCPU_Slice()
          tcpuPcHist[TCPU_PcBucket(tcpuCpu.PC)]++;
          tcpuPcSamples++;
       }
+      // here rather than by Cpu6502TakeNmi, whose check runs before every block
+      if (Stop == Cpu6502_Budget && tcpuNmis)
+      {
+         tcpuNmis--;
+         Cpu6502Interrupt(&tcpuCpu, CPU6502_VECTOR_NMI, 0);
+         tcpuCpu.Cycles += 7;
+      }
       if (Stop == Cpu6502_Jam && tcpuCpu.PC == TEENSY_CPU_LINE)
       {
          TCPU_ProfBegin();
@@ -601,6 +613,12 @@ FLASHMEM static void TCPU_Slice()
       tcpuProf.In = TCPU_InFlush;
       BasicEmuFlushVideo();
       TCPU_RunOut();
+      uint8_t Count;
+      if (tcpuParked && tcpuState == TCPU_Running && TCPU_Dma(DMA_READ, TCPU_ParkFlag, &Count, 1))
+      {
+         tcpuNmis += (uint8_t)(Count - tcpuNmiCount);
+         tcpuNmiCount = Count;
+      }
       tcpuProf.In = TCPU_InSlice;
       tcpuProf.Flush += ARM_DWT_CYCCNT - FlushAt;
       tcpuFlushAtuS = micros();
