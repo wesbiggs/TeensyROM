@@ -180,6 +180,7 @@ stcIOHandlers* IOHandler[] =  //Synch order/qty with enum enumIOHandlers
    #endif
       &IOHndlr_GeoRAM,             //IOH_GeoRAM,
       &IOHndlr_USBMouse,           //IOH_USBMouse,
+      &IOHndlr_None,               //IOH_UsbKbd, held for USB Keyboard (upstream PR 124): runs as None until that handler comes
    #ifdef Fab04_TDrive
       &IOHndlr_TDrive,             //IOH_TDrive,
    #endif  

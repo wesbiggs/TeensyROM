@@ -493,6 +493,7 @@ enum enumIOHandlers //Synch order/qty with IOHandler[] (IOHandlers.h)
    #endif
       IOH_GeoRAM,
       IOH_USBMouse, //last manually selectable, see LastSelectableIOH
+      IOH_UsbKbd,   //USB Keyboard's number upstream (PR 124): held in every build, so a saved TDrive or Multi IO keeps its number
    #ifdef Fab04_TDrive
       IOH_TDrive,
    #endif  

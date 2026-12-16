@@ -228,25 +228,18 @@ FLASHMEM void MultiIOLoadSaved()
 }
 
 // setup(), once after an update (eepAdMultiIOVer): move a Special IO saved by an older build over (IOS_MigrateIOH), and give the
-// Multi IO bytes values this build wrote, so a byte an older build never wrote never reads as a set. Before Ver 2 the set was
-// one byte, bit 7 reserved, and the cfg byte held the MIDI type alone.
+// Multi IO bytes values this build wrote, so a byte an older build never wrote never reads as a set. The Multi IO builds before
+// MultiIOEEPVer 3 kept their bytes at 4237-4240, where the MPE.TRH extension keeps its settings; their version byte (4239) is read
+// here once, only to tell their Special IO numbering from TDrive 0.9.0.80/81's, and nothing is written there. Their set isn't
+// carried over, since MPE.TRH may have written those bytes since: Multi IO starts with an empty set and the MIDI type Datel.
+#define eepAdMultiIOVerOld 4239
 FLASHMEM void MultiIOMigrateEEPROM()
 {
-   uint8_t Ver = EEPROM.read(eepAdMultiIOVer);
-   if (Ver == MultiIOEEPVer) return;
-   if (Ver > MultiIOEEPVer) Ver = 0;   // never written
-   uint8_t Cfg, Lo = EEPROM.read(eepAdMultiIOMask), Hi = 0;
-   if (Ver < 2)
-   {
-      Cfg = EEPROM.read(eepAdMultiIOCfg) & miocMIDITypeMask;
-      if (Lo & 0x80) Lo = 0;   // the old reserved bit: a byte never written, or another build's
-   }
-   else
-   {
-      Cfg = MultiIOSavedCfg();
-      Hi = EEPROM.read(eepAdMultiIOMask2);
-   }
-   IOSMask Mask = IOS_SavedMask(Lo, Hi, Cfg);
+   if (EEPROM.read(eepAdMultiIOVer) == MultiIOEEPVer) return;
+   uint8_t Ver = EEPROM.read(eepAdMultiIOVerOld);
+   if (Ver != 1 && Ver != 2) Ver = 0;   // TDrive 0.9.0.80/81, or a build without Multi IO
+   IOSMask Mask = 0;
+   uint8_t Cfg = 0;
    const uint8_t Saved = EEPROM.read(eepAdNextIOHndlr);
    const uint8_t Ioh = IOS_MigrateIOH(Saved, Ver, &Mask, &Cfg);
    if (Ioh != Saved) EEPROM.write(eepAdNextIOHndlr, Ioh);

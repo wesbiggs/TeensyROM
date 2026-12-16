@@ -345,32 +345,46 @@ static inline IOSMask IOS_LaunchMask(IOSMask DefaultMask, IOSMask ProgMask)
 }
 
 // ---- Older settings --------------------------------------------------------------------------------------------------------
-// Once, on the first start after an update (eepAdMultiIOVer, saved as Ver): the Special IO an older build saved, as None or
-// Multi IO and a set. From before Multi IO (Ver 0): TDrive 0.9.0.80/81 had TDrive+SwiftLink, TDrive+SwiftLink+REU, TDrive+REU and
-// TDrive Agent after TDrive on the TR+, where this build has TDrive Agent, Multi IO, TeensyROM and the first freezer; Multi IO's
-// own number is only an old TDrive+SwiftLink+REU while no set has been saved. Up to Ver 1, each service had its own entry in the
-// Special IO list, which now holds None and Multi IO only: a service saved there becomes the set (the Multi IO set saved beside it
-// gives way, as it wasn't running). Anything else becomes None. *Mask and *Cfg come in as saved.
-#define MultiIOEEPVer 2
+// Once, on the first start after an update (MultiIOMigrateEEPROM, IOH_MultiIO.c): the Special IO an older build saved, as None or
+// Multi IO and a set. Ver says which numbering the saved byte uses above USB Mouse; below it every build agrees.
+//  - Ver 0, TDrive 0.9.0.80/81: TDrive, TDrive+SwiftLink, TDrive+SwiftLink+REU, TDrive+REU, TDrive Agent on the TR+; the agent alone
+//    on the TR. The combinations become Multi IO with the same services.
+//  - Ver 1 and 2, the Multi IO builds before USB Keyboard's slot: TDrive (TR+), TDrive Agent, Multi IO. Each now sits one later.
+// This build holds IOH_UsbKbd right after USB Mouse, where upstream PR 124 puts USB Keyboard, so the numbers after it never move again.
+// (A board coming from an upstream build with USB Keyboard saved reads that number as TDrive, as Ver 0 has it.) Then each single
+// service becomes the set, since the a/A list now holds None and Multi IO only; anything else becomes None. *Mask and *Cfg come in
+// as saved.
+#define MultiIOEEPVer 3
 static inline uint8_t IOS_MigrateIOH(uint8_t Saved, uint8_t Ver, IOSMask *Mask, uint8_t *Cfg)
 {
-#if defined(Fab04_TDrive) && defined(Fab04_REU) && defined(TDrive_Agent)
-   if (Ver < 1)
+   if (Saved > IOH_USBMouse)
    {
-      static_assert(IOH_TDriveAgent == IOH_TDrive + 1 && IOH_MultiIO == IOH_TDrive + 2, "the TDrive 0.9.0.80/81 entries map from IOH_TDrive");
-      static const IOSMask OldSets[3] = { mioTDriveKernal | mioSwiftLink, mioTDriveKernal | mioSwiftLink | mioREU, mioTDriveKernal | mioREU };
-      const int Old = (int)Saved - IOH_TDrive;   // 1-4: TDrive+SwiftLink, TDrive+SwiftLink+REU, TDrive+REU, TDrive Agent
-      if (Old == 4) Saved = IOH_TDriveAgent;
-      else if (Old >= 1 && Old <= 3 && !(Old == 2 && *Mask))
+      const int Old = (int)Saved - IOH_USBMouse;   // 1 on: the first entry after USB Mouse in the older build
+      if (Ver >= 1)
       {
-         *Mask = OldSets[Old - 1];
-         *Cfg &= ~miocREU128;
-         return IOH_MultiIO;
+#ifdef Fab04_TDrive
+         static const uint8_t Was[] = { IOH_TDrive, IOH_TDriveAgent, IOH_MultiIO };
+#else
+         static const uint8_t Was[] = { IOH_TDriveAgent, IOH_MultiIO };
+#endif
+         Saved = (Old <= (int)sizeof(Was)) ? Was[Old - 1] : (uint8_t)IOH_None;
+      }
+      else
+      {
+#if defined(Fab04_TDrive) && defined(Fab04_REU)
+         static const IOSMask OldSets[3] = { mioTDriveKernal | mioSwiftLink, mioTDriveKernal | mioSwiftLink | mioREU, mioTDriveKernal | mioREU };
+         if (Old >= 2 && Old <= 4)
+         {
+            *Mask = OldSets[Old - 2];
+            *Cfg &= ~miocREU128;
+            return IOH_MultiIO;
+         }
+         Saved = (uint8_t)((Old == 1) ? IOH_TDrive : (Old == 5) ? IOH_TDriveAgent : IOH_None);
+#else
+         Saved = (uint8_t)((Old == 1) ? IOH_TDriveAgent : IOH_None);
+#endif
       }
    }
-#else
-   (void)Ver;
-#endif
    if (Saved == IOH_None || Saved == IOH_MultiIO) return Saved;
    uint8_t c = *Cfg;
    const IOSMask m = IOS_MaskOf(Saved, &c);

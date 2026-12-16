@@ -16,6 +16,7 @@
 //   describesize             IOS_DescribeSize
 //   saved LO HI RAWCFG       "MASK CFG" the set and cfg that saved EEPROM bytes run (IOS_SavedMask, IOS_SavedCfg)
 //   migrate IOH VER MASK CFG "IOH MASK CFG" what an older build's saved IOH (a number), set and cfg move to (IOS_MigrateIOH)
+//   num IOH                  the handler's number, as EEPROM saves it
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -38,7 +39,7 @@ static const Named Names[] =
 {
 #define N(x) { #x, x }
    N(IOH_None), N(IOH_Swiftlink), N(IOH_MIDI_Datel), N(IOH_MIDI_Sequential), N(IOH_MIDI_Passport), N(IOH_MIDI_NamesoftIRQ),
-   N(IOH_Debug), N(IOH_GeoRAM), N(IOH_USBMouse),
+   N(IOH_Debug), N(IOH_GeoRAM), N(IOH_USBMouse), N(IOH_UsbKbd),
 #ifdef TRPLUS
    N(IOH_REU), N(IOH_KernalReplace), N(IOH_REU_TRPage), N(IOH_TDrive),
 #endif
@@ -148,6 +149,7 @@ int main()
          const uint8_t Cfg = IOS_SavedCfg(Num(C));
          printf("%u %u\n", IOS_SavedMask(Num(A), Num(B), Cfg), Cfg);
       }
+      else if (c == "num") printf("%d\n", IdOf(A));
       else if (c == "migrate")
       {
          IOSMask Mask = Mask16(C);

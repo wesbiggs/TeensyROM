@@ -158,7 +158,7 @@ test('the a/A list holds Special IO Off and On only', { skip }, () => {
     assert.deepEqual(run(board, ['step IOH_None IOH_Swiftlink', 'step IOH_MultiIO IOH_TeensyROM', 'step IOH_MultiIO IOH_TDriveAgent',
       'step IOH_None IOH_None']), ['IOH_MultiIO', 'IOH_None', 'IOH_None', 'IOH_None']);
   }
-  assert.deepEqual(run('tr-plus', ['step IOH_USBMouse IOH_TDrive']), ['IOH_MultiIO']);
+  assert.deepEqual(run('tr-plus', ['step IOH_USBMouse IOH_UsbKbd', 'step IOH_UsbKbd IOH_TDrive']), ['IOH_MultiIO', 'IOH_MultiIO']);
 });
 
 test('menu programs have sets that fit on their own', { skip }, () => {
@@ -243,9 +243,21 @@ test('an older a/A setting moves to Special IO On with the set that runs the sam
     'migrate 8 1 0 0', 'migrate 10 1 0 0', 'migrate 13 1 0 0']), ['IOH_None 0 0', `IOH_MultiIO ${SWIFT} 0`,
     `IOH_MultiIO ${MIDI} ${SEQUENTIAL}`, `IOH_MultiIO ${REU} 0`, `IOH_MultiIO ${KREPL} 0`, `IOH_MultiIO ${DEBUG} 0`,
     `IOH_MultiIO ${GEORAM | MOUSE} 0`, `IOH_MultiIO ${AGENT} 0`]);
-  // Multi IO keeps the set it had
-  assert.deepEqual(run('tr-plus', [`migrate 14 2 ${KERNAL | REU} ${REU128}`]), [`IOH_MultiIO ${KERNAL | REU} ${REU128}`]);
+  // the Multi IO builds before the USB Keyboard slot (versions 1 and 2): TDrive 12, Agent 13, Multi IO 14, TeensyROM 15
+  assert.deepEqual(run('tr-plus', ['migrate 12 2 0 0', `migrate 14 2 ${KERNAL | REU} ${REU128}`, 'migrate 14 2 0 0', 'migrate 15 2 0 0']),
+    [`IOH_MultiIO ${KERNAL} 0`, `IOH_MultiIO ${KERNAL | REU} ${REU128}`, 'IOH_MultiIO 0 0', 'IOH_None 0 0']);
+  // the TR: from TDrive 0.9.0.80/81, Agent 9 and TeensyROM 10; from the earlier Multi IO builds, Agent 9, Multi IO 10, TeensyROM 11
   assert.deepEqual(run('tr', ['migrate 6 1 0 0', 'migrate 7 1 0 0', 'migrate 8 0 0 0', 'migrate 9 0 0 0', 'migrate 10 0 0 0',
     'migrate 11 0 0 0']), [`IOH_MultiIO ${DEBUG} 0`, `IOH_MultiIO ${GEORAM | MOUSE} 0`, `IOH_MultiIO ${MOUSE} 0`,
-    `IOH_MultiIO ${AGENT} 0`, 'IOH_MultiIO 0 0', 'IOH_None 0 0']);
+    `IOH_MultiIO ${AGENT} 0`, 'IOH_None 0 0', 'IOH_None 0 0']);
+  assert.deepEqual(run('tr', ['migrate 9 2 0 0', `migrate 10 2 ${MOUSE} 0`, 'migrate 11 2 0 0']),
+    [`IOH_MultiIO ${AGENT} 0`, `IOH_MultiIO ${MOUSE} 0`, 'IOH_None 0 0']);
+});
+
+test('USB Keyboard keeps its upstream number, and TDrive and Multi IO come after it', { skip }, () => {
+  // upstream PR 124 puts USB Keyboard right after USB Mouse; a saved Special IO is a number, so nothing after it may move
+  assert.deepEqual(run('tr-plus', ['num IOH_USBMouse', 'num IOH_UsbKbd', 'num IOH_TDrive', 'num IOH_TDriveAgent', 'num IOH_MultiIO']),
+    ['11', '12', '13', '14', '15']);
+  assert.deepEqual(run('tr', ['num IOH_USBMouse', 'num IOH_UsbKbd', 'num IOH_TDriveAgent', 'num IOH_MultiIO']), ['8', '9', '10', '11']);
+  for (const board of ['tr', 'tr-plus']) assert.ok(!run(board, ['list']).includes('IOH_UsbKbd'), `${board}: the slot isn't in the a/A list`);
 });

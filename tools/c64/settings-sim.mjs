@@ -42,7 +42,7 @@ const KEYS = { 'crsr-right': 29, 'crsr-left': 157, 'crsr-down': 17, 'crsr-up': 1
 export const key = (k) => (KEYS[k] ?? (k.length === 1 ? toPetscii(k.charCodeAt(0)) : Number(k)));
 
 // IOH_MultiIO in each board's enumIOHandlers (Menu_Regs.h); the a/A list is IOH_None (Special IO Off) and this (On)
-const IOH_MULTIIO = { tr: 10, 'tr-plus': 14 };
+const IOH_MULTIIO = { tr: 11, 'tr-plus': 15 };
 
 const COLOR_CODES = { 144: 0, 5: 1, 28: 2, 159: 3, 156: 4, 30: 5, 31: 6, 158: 7, 129: 8, 149: 9, 150: 10, 151: 11, 152: 12, 153: 13, 154: 14, 155: 15 };
 
