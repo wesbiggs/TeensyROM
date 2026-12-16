@@ -26,3 +26,11 @@ test('the Rugg/Feldman benchmarks run on the model as they do natively, and fast
     previous = native.jiffies;
   }
 });
+
+test('the chained Rugg/Feldman listing runs all eight on the model, and faster', { skip }, () => {
+  const run = prepare(roms, fs.readFileSync(path.join(DIR, 'rugg-feldman-all.bas'), 'utf8'));
+  const native = run({ native: true });
+  const emulated = run({ speed: 20, hooks: ALL_HOOKS });
+  assert.ok(native.jiffies > 15000, `${native.jiffies} jiffies natively, the eight alone take about 15,700`);
+  assert.ok(emulated.jiffies < native.jiffies / 4, `${emulated.jiffies} jiffies emulated, ${native.jiffies} natively`);
+});

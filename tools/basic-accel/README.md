@@ -198,6 +198,25 @@ listings here were written from the published ones without a copy at hand, and a
 against the article. For the host model, line 90 zeroes TI through `TI$` and the last line stores
 TI at 830-831 and 1 at 828 in place of `END`.
 
+`benchmarks/rugg-feldman-all.bas` runs the eight in one program, for one figure over the whole
+mix. Each starts after a `CLR`, so its variables are created in the same order as in its own
+listing, and its jiffies go to 832 + 2 × (n − 1); at the end it prints each and their total. A
+`GOTO` or `GOSUB` back to an earlier line searches from the start of the program, so each
+benchmark after the first also steps over the lines before it, and runs slower than its own
+listing. Its own baseline, from VICE's x64sc, is therefore:
+
+| | BM1 | BM2 | BM3 | BM4 | BM5 | BM6 | BM7 | BM8 | Total |
+|---|---|---|---|---|---|---|---|---|---|
+| NTSC | 79 | 581 | 1097 | 1239 | 1333 | 2007 | 3141 | 7010 | 16507 |
+| PAL | 81 | 598 | 1128 | 1275 | 1393 | 2067 | 3233 | 7216 | 16991 |
+
+On the same NTSC breadbin under TeensyCPU it took 107 jiffies in all: 154× VICE's NTSC run.
+
+Machine code, which none of the BASIC hooks help, runs at about a third of that. The demo mode of
+[c64-bitcoin-miner](https://github.com/ytmytm/c64-bitcoin-miner), a cc65 program hashing SHA-256
+with 32-bit arithmetic, built to print the jiffies it takes to reach its winning nonce, hashed its
+412 nonces in 2734 jiffies on that C64 under TeensyCPU, against 167952 on VICE's NTSC C64: 61×.
+
 ## Limitations
 
 - **No C64 timing.** The jiffy IRQ is timed from the real clock, but raster effects, SID playback,
