@@ -1,6 +1,5 @@
-; TDrive Config (ACME 0.97). The one source: teensyrom-tdrive's tools/make_util.py assembles it for the tests and the test disk, and
-; tools/make_tr_patch.sh copies it unchanged into the TeensyROM tree (Source/C64/TDriveConfig/tdconfig.asm), whose tools/build-c64.mjs
-; builds the menu's tdconfig.prg.h from it. Until 0.9.0.77 it was util/tdconfig.s (ca65; util/vdconfig.s before 0.9.0.75); this port assembled to the same bytes.
+; TDrive Config (ACME 0.97). The one source: this tree's tools/build-c64.mjs builds the menu's tdconfig.prg.h from it, and
+; teensyrom-tdrive's tools/make_util.py assembles it from this tree for its tests and the test disk. Until 0.9.0.77 it was util/tdconfig.s (ca65; util/vdconfig.s before 0.9.0.75); this port assembled to the same bytes.
 ; The ca65 macros are expanded at each use: PS is "jsr pstr" and a !pet line ending in 0, MSG wraps that in msgbeg/fpad, KEYS prints
 ; each key as 18, C_OPT, key, 146, C_SRC, text, and CMDS is cmdbeg plus pstr with a !tx string. MREG stays a macro (+mr, below).
 ; TDrive Config: edit the Alt-button disk lists (/tdrive-config.txt on each unit) and show / change the mounted images, entirely in machine code.
@@ -42,7 +41,7 @@ INSRT   = $D8                   ; insert count, likewise
 BORDER  = $D020
 BGCOL   = $D021
 TXTCOL  = $0286
-MBXK    = $DE10                 ; tdrive mailbox (d64/tdrive_io.h) of the KERNAL build; the agent's is MBXA. Operands assembled for MBXK
+MBXK    = $DE10                 ; tdrive mailbox (tdrive/tdrive_io.h) of the KERNAL build; the agent's is MBXA. Operands assembled for MBXK
 MBXA    = $DF00                 ;   carry +mr, which records them for findmb
 MBXCMD  = MBXK+0                ; command register ...
 MBXARG  = MBXK+1                ; argument (the device for the fast open, a free number for VIO_FREE)
@@ -55,7 +54,7 @@ MBXID0  = 9                     ; ID registers (offsets): $D6 $64 while a TDrive
 MBXID1  = 10
 WIN     = $DF80                 ; the 128-byte IO2 window: the name out, the blocks in
 WINSZ   = 128
-C_FLOPEN = 9                    ; FLOAD_OPEN / FLOAD_BLK: the fast LOAD's block transfer (d64/tdrive_io.h), used for the browser's listings
+C_FLOPEN = 9                    ; FLOAD_OPEN / FLOAD_BLK: the fast LOAD's block transfer (tdrive/tdrive_io.h), used for the browser's listings
 C_FLBLK = 10
 STAT_NOTMINE = $A5
 STAT_SCAN = $3C

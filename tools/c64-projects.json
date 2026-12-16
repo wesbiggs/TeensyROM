@@ -124,7 +124,7 @@
     },
     {
       "name": "TDriveConfig",
-      "description": "TDrive Config, in the TR menu with a TDrive Special IO: edits the Alt-button disk lists and the mounted images. Source: teensyrom-tdrive util/tdconfig.asm, copied unchanged by its make_tr_patch.sh.",
+      "description": "TDrive Config, in the TR menu with a TDrive Special IO: edits the Alt-button disk lists and the mounted images.",
       "dir": "Source/C64/TDriveConfig",
       "steps": [
         { "assembler": "acme", "source": "tdconfig.asm", "output": "tdconfig.prg", "format": "cbm" }
