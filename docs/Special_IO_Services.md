@@ -42,7 +42,7 @@ A Special IO is saved by its number, so new entries only go at the end of the se
 | 7 | Kernal Replace | TR+ | l |
 | 8 | Debug | TR, TR+ | n |
 
-`eepAdMultiIOCfg` (4242) holds the MIDI type in bits 0-1 and the REU size in bit 2 (`miocREU128`). `eepAdMultiIOVer` (4243) marks which layout the bytes are in, so the move above runs once (version 3). The bytes are always read through `IOS_SavedMask` / `IOS_SavedCfg`, so bytes that were never written, or a set that can't run on this board, run nothing. They sit past 4235-4240, where the MPE.TRH extension keeps its desktop settings.
+`eepAdMultiIOCfg` (4242) holds the MIDI type in bits 0-1 and the REU size in bit 2 (`miocREU128`). `eepAdMultiIOVer` (4243) marks which layout the bytes are in, so the move above runs once (version 3). The bytes are always read through `IOS_SavedMask` / `IOS_SavedCfg`, so bytes that were never written, or a set that can't run on this board, run nothing. They sit past 4235-4240, where the MPE.TRH extension keeps its desktop settings, and so do TDrive's two device numbers (`eepAdTDriveDevs`, 4245-4246).
 
 ## What fits
 

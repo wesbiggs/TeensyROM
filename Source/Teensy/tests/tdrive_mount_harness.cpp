@@ -129,7 +129,7 @@ static bool USBFileSystemWait() { return false; }
 #define NumColorRefs 8
 #define rwRegColorRefStart 42
 #define rWRegCurrMenuWAIT 9
-#define eepAdTDriveDevs 4235
+#define eepAdTDriveDevs 4245
 enum { rmtSD = 1, rmtUSBDrive = 0 };
 enum { IOH_TDriveAgent = 200 };
 static volatile uint8_t IO1Bytes[256];
