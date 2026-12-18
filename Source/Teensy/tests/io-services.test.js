@@ -37,7 +37,7 @@ function run(board, lines) {
 }
 
 const MIDI = 1, SWIFT = 2, REU = 4, GEORAM = 8, MOUSE = 16, KERNAL = 32, AGENT = 64, KREPL = 128, DEBUG = 256;
-const DATEL = 0, SEQUENTIAL = 1, PASSPORT = 2, NAMESOFT = 3, REU128 = 4;
+const DATEL = 0, SEQUENTIAL = 1, PASSPORT = 2, NAMESOFT = 3;
 const TYPES = [DATEL, SEQUENTIAL, PASSPORT, NAMESOFT];
 const ROW = { midi: 0, swift: 1, reu: 2, georam: 3, krepl: 4, tdrive: 5, debug: 6, mouse: 7 };
 
@@ -58,10 +58,9 @@ test('the REU, Kernal Replace and TDrive KERNAL are TR+ only; GeoRAM, Debug and 
   assert.ok(!fits('tr', 512) && !fits('tr-plus', 512), 'no tenth service');
 });
 
-test('every service runs on its own, MIDI as each type and the REU at both sizes', { skip }, () => {
+test('every service runs on its own, MIDI as each type', { skip }, () => {
   for (const bit of [SWIFT, REU, GEORAM, MOUSE, KERNAL, AGENT, KREPL, DEBUG]) assert.ok(fits('tr-plus', bit), `bit ${bit}`);
   for (const bit of [SWIFT, GEORAM, MOUSE, AGENT, DEBUG]) assert.ok(fits('tr', bit), `bit ${bit}`);
-  assert.ok(fits('tr-plus', REU, REU128));
   for (const type of TYPES) {
     assert.ok(fits('tr-plus', MIDI, type));
     assert.ok(fits('tr', MIDI, type));
@@ -103,7 +102,7 @@ test('Debug runs beside any set: it answers no register and holds nothing', { sk
 test('each row steps through its settings, skipping those that do not fit, and back to Off', { skip }, () => {
   assert.deepEqual(steps('tr-plus', 0, 0, ROW.midi, 5), ['1 0', '1 1', '1 2', '1 3', '0 3']);
   assert.deepEqual(steps('tr-plus', SWIFT, 0, ROW.midi, 2), [`${SWIFT | MIDI} ${PASSPORT}`, `${SWIFT} ${PASSPORT}`]);
-  assert.deepEqual(steps('tr-plus', 0, 0, ROW.reu, 3), [`${REU} ${REU128}`, `${REU} 0`, '0 0']);
+  assert.deepEqual(steps('tr-plus', 0, 0, ROW.reu, 2), [`${REU} 0`, '0 0'], 'the REU is On or Off, with no size');
   assert.deepEqual(steps('tr-plus', 0, 0, ROW.tdrive, 3), [`${KERNAL} 0`, `${AGENT} 0`, '0 0']);
   assert.deepEqual(steps('tr-plus', KREPL, 0, ROW.tdrive, 2), [`${KREPL | AGENT} 0`, `${KREPL} 0`],
     'with Kernal Replace on, TDrive skips KERNAL');
@@ -118,7 +117,7 @@ test('each row steps through its settings, skipping those that do not fit, and b
 
 test('the settings fields: Special IO On / Off, then each row in key order, each a fixed width', { skip }, () => {
   const size = Number(run('tr-plus', ['describesize'])[0]);
-  const widths = [3, 13, 3, 5, 3, 3, 6, 3, 3];
+  const widths = [3, 13, 3, 3, 3, 3, 6, 3, 3];
   const parse = (line) => {
     const fields = [...line.matchAll(/"([^"]*)"/g)].map((m) => m[1]);
     assert.equal(Number(line.split(' ').at(-1)), size, 'the fields fill IOS_DescribeSize');
@@ -128,10 +127,10 @@ test('the settings fields: Special IO On / Off, then each row in key order, each
   //                                                          a      h MIDI          i SwiftLink  j REU  k GeoRAM  l KRepl  m TDrive  n Debug  o Mouse
   assert.deepEqual(parse(run('tr-plus', [`describe 1 ${KERNAL | SWIFT} ${PASSPORT}`])[0]),
     ['On', 'Off', 'On', 'Off', '--', '--', 'KERNAL', 'Off', 'Off']);
-  assert.deepEqual(parse(run('tr-plus', [`describe 1 ${MIDI | SWIFT | MOUSE | KERNAL} ${PASSPORT | REU128}`])[0]),
+  assert.deepEqual(parse(run('tr-plus', [`describe 1 ${MIDI | SWIFT | MOUSE | KERNAL} ${PASSPORT}`])[0]),
     ['On', 'Passport/Sent', 'On', '--', '--', '--', 'KERNAL', 'Off', 'On']);
-  assert.deepEqual(parse(run('tr-plus', [`describe 1 ${REU | KREPL | DEBUG} ${REU128}`])[0]),
-    ['On', '--', 'Off', '128KB', '--', 'On', '--', 'On', 'Off'], 'beside the REU only the TDrive KERNAL would fit, and Kernal Replace holds the snoop');
+  assert.deepEqual(parse(run('tr-plus', [`describe 1 ${REU | KREPL | DEBUG} ${DATEL}`])[0]),
+    ['On', '--', 'Off', 'On', '--', 'On', '--', 'On', 'Off'], 'beside the REU only the TDrive KERNAL would fit, and Kernal Replace holds the snoop');
   assert.deepEqual(parse(run('tr', [`describe 0 ${AGENT} ${NAMESOFT}`])[0]),
     ['Off', 'Off', 'Off', '--', '--', '--', 'Agent', 'Off', 'Off']);
 });
@@ -140,7 +139,7 @@ test('the settings page prints the nine fields where they fit on the line', { sk
   const asm = fs.readFileSync(path.join(import.meta.dirname, '..', '..', 'C64', 'SettingsMenu', 'source', 'Pg_TRSettings.asm'),
     'utf8');
   const calls = [...asm.matchAll(/^(?:\+)?\s*\+MultiIOField\s+(\d+),\s*(\d+)/gm)].map((m) => [Number(m[1]), Number(m[2])]);
-  const widths = [3, 13, 3, 5, 3, 3, 6, 3, 3];
+  const widths = [3, 13, 3, 3, 3, 3, 6, 3, 3];
   assert.equal(calls.length, widths.length);
   calls.forEach(([, col], i) => assert.ok(col + widths[i] <= 40, `field ${i} at column ${col}`));
   const seen = new Set();
@@ -221,13 +220,13 @@ test('the IO map agrees with the registers the handlers answer', { skip }, () =>
 
 test('saved bytes that were never written, or a set that cannot run here, run nothing', { skip }, () => {
   for (const board of ['tr', 'tr-plus']) {
-    assert.deepEqual(run(board, ['saved 255 255 255', 'saved 0 0 0', 'saved 0 2 0']), ['0 7', '0 0', '0 0'],
+    assert.deepEqual(run(board, ['saved 255 255 255', 'saved 0 0 0', 'saved 0 2 0']), ['0 3', '0 0', '0 0'],
       'unwritten bytes or bits past Debug');
     assert.deepEqual(run(board, ['saved 0 1 0']), [`${DEBUG} 0`], 'Debug lives in the second byte');
   }
   assert.deepEqual(run('tr-plus', [`saved ${KERNAL | AGENT} 0 0`, `saved ${KERNAL | KREPL} 0 0`]), ['0 0', '0 0']);
-  assert.deepEqual(run('tr-plus', [`saved ${REU | KERNAL} 0 ${REU128 | SEQUENTIAL}`, `saved ${GEORAM} 0 0`]),
-    [`${REU | KERNAL} ${REU128 | SEQUENTIAL}`, `${GEORAM} 0`]);
+  assert.deepEqual(run('tr-plus', [`saved ${REU | KERNAL} 0 ${4 | SEQUENTIAL}`, `saved ${GEORAM} 0 0`]),
+    [`${REU | KERNAL} ${SEQUENTIAL}`, `${GEORAM} 0`], 'cfg bits past the MIDI type are dropped');
   // the TR has only the agent, so it keeps that from a TR+ set
   assert.deepEqual(run('tr', [`saved ${KERNAL | AGENT} 0 0`]), [`${AGENT} 0`]);
   assert.deepEqual(run('tr', [`saved ${GEORAM | MOUSE} 0 0`, `saved ${REU} 0 0`]), [`${GEORAM | MOUSE} 0`, '0 0']);

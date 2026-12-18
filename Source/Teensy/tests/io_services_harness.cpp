@@ -3,7 +3,7 @@
 // TR+ flags (-DTRPLUS) and once without (the TR). Commands from stdin, one a line; masks and cfg bytes as numbers, handlers and
 // menu sets by name:
 //   board                    IOS_BoardBits
-//   fits MASK CFG            "fits" or "no" (CFG: the MIDI type, miocMIDIDatel..miocMIDINamesoftIRQ, and miocREU128)
+//   fits MASK CFG            "fits" or "no" (CFG: the MIDI type, miocMIDIDatel..miocMIDINamesoftIRQ)
 //   fitting CFG              every mask 0..511 that fits with CFG, space separated
 //   steprow MASK CFG ROW     "MASK CFG" after wRegMultiIOToggle is written with ROW (RegMultiIORows)
 //   map MASK CFG             "IO1|IO2 LO HI SERVICE" for each run of registers one service answers

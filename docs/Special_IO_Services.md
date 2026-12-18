@@ -13,7 +13,7 @@ Prototype. Special IO is now **On** or **Off**. While it is On, the services pic
 ```
 
 - **a** (or **A**) switches Special IO On or Off. Off runs no Special IO; the rows below turn dark grey but keep their settings, so On brings them back.
-- **h-o** step one row to its next setting: MIDI Off, Datel/Siel, Sequential, Passport/Sent, Namesoft IRQ; the REU Off, 128KB, 512KB; TDrive Off, KERNAL, Agent; the rest Off and On. A setting that can't run beside the rest is skipped, and `--` marks a row with no setting but Off that fits. Each step is saved. While Special IO is Off, h-o change nothing.
+- **h-o** step one row to its next setting: MIDI Off, Datel/Siel, Sequential, Passport/Sent, Namesoft IRQ; the REU Off and On (it takes what RAM the rest of the set leaves, up to 512 KB, so the page names no size); TDrive Off, KERNAL, Agent; the rest Off and On. A setting that can't run beside the rest is skipped, and `--` marks a row with no setting but Off that fits. Each step is saved. While Special IO is Off, h-o change nothing.
 - On a TR the REU, Kernal Replace and TDrive KERNAL always show `--`, and TDrive steps Off, Agent.
 - Kernal Replace still loads the file picked with Shift-K below. It and TDrive KERNAL both serve the KERNAL from the bus snoop, so only one of them can be on.
 - Debug logs the IO accesses as before and answers none, so it runs beside anything. Its USB MIDI monitor stays off while MIDI is on, since both use the USB MIDI ports.
@@ -42,7 +42,7 @@ A Special IO is saved by its number, so new entries only go at the end of the se
 | 7 | Kernal Replace | TR+ | l |
 | 8 | Debug | TR, TR+ | n |
 
-`eepAdMultiIOCfg` (4242) holds the MIDI type in bits 0-1 and the REU size in bit 2 (`miocREU128`). `eepAdMultiIOVer` (4243) marks which layout the bytes are in (version 4); any other value resets them once, as above. Upstream resets every setting for a change like this by bumping `eepSettingsVer` (PR 137); this branch doesn't have that split yet, so once it does, a release with Multi IO bumps `eepSettingsVer` and the Multi IO reset goes. The bytes are always read through `IOS_SavedMask` / `IOS_SavedCfg`, so bytes that were never written, or a set that can't run on this board, run nothing. They sit past 4235-4240, where the MPE.TRH extension keeps its desktop settings, and so do TDrive's two device numbers (`eepAdTDriveDevs`, 4245-4246).
+`eepAdMultiIOCfg` (4242) holds the MIDI type in bits 0-1. `eepAdMultiIOVer` (4243) marks which layout the bytes are in (version 4); any other value resets them once, as above. Upstream resets every setting for a change like this by bumping `eepSettingsVer` (PR 137); this branch doesn't have that split yet, so once it does, a release with Multi IO bumps `eepSettingsVer` and the Multi IO reset goes. The bytes are always read through `IOS_SavedMask` / `IOS_SavedCfg`, so bytes that were never written, or a set that can't run on this board, run nothing. They sit past 4235-4240, where the MPE.TRH extension keeps its desktop settings, and so do TDrive's two device numbers (`eepAdTDriveDevs`, 4245-4246).
 
 ## What fits
 

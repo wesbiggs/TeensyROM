@@ -22,7 +22,7 @@ function page(board) {
 
 // rows 5-9, the settings at columns 14 and 34
 const rows = (sim) => ({
-  special: field(sim, 5, 14), midi: field(sim, 6, 14, 13), swift: field(sim, 7, 14), reu: field(sim, 8, 14, 5),
+  special: field(sim, 5, 14), midi: field(sim, 6, 14, 13), swift: field(sim, 7, 14), reu: field(sim, 8, 14),
   georam: field(sim, 9, 14), krepl: field(sim, 7, 34), tdrive: field(sim, 8, 34, 6), debug: field(sim, 9, 34), mouse: field(sim, 5, 34),
 });
 
@@ -36,20 +36,20 @@ test('the TR+ page: Special IO Off greys the rows and keeps them, and h-o step t
   assert.equal(sim.press('a'), 'idle');
   assert.ok(sim.on);
   assert.notEqual(sim.color(6, 14), DRKGREY);
-  for (const k of ['j', 'j', 'm', 'l', 'o', 'h']) assert.equal(sim.press(k), 'idle');
+  for (const k of ['j', 'm', 'l', 'o', 'h']) assert.equal(sim.press(k), 'idle');
   assert.deepEqual([sim.mask, sim.cfg], [4 | 16 | 32, 0]);
-  assert.deepEqual(rows(sim), { special: 'On ', midi: '--           ', swift: '-- ', reu: '512KB', georam: '-- ', krepl: '-- ',
+  assert.deepEqual(rows(sim), { special: 'On ', midi: '--           ', swift: '-- ', reu: 'On ', georam: '-- ', krepl: '-- ',
     tdrive: 'KERNAL', debug: 'Off', mouse: 'On ' });
   assert.equal(sim.press('A'), 'idle');
   assert.ok(!sim.on);
-  assert.deepEqual([sim.mask, field(sim, 8, 14, 5), sim.color(8, 14)], [4 | 16 | 32, '512KB', DRKGREY]);
+  assert.deepEqual([sim.mask, field(sim, 8, 14), sim.color(8, 14)], [4 | 16 | 32, 'On ', DRKGREY]);
   assert.ok(!sim.log.some((l) => /scrolled|PLOT/.test(l)), sim.log.join('; '));
 });
 
 test('the TR page offers GeoRAM and the TDrive agent, not the REU, TDrive KERNAL or Kernal Replace', { skip }, () => {
   const sim = page('tr');
   assert.equal(sim.press('a'), 'idle');
-  assert.deepEqual([field(sim, 8, 14, 5), field(sim, 9, 14), field(sim, 7, 34)], ['--   ', 'Off', '-- ']);
+  assert.deepEqual([field(sim, 8, 14), field(sim, 9, 14), field(sim, 7, 34)], ['-- ', 'Off', '-- ']);
   for (const k of ['j', 'l', 'k']) assert.equal(sim.press(k), 'idle');
   assert.equal(sim.mask, 8);
   assert.equal(field(sim, 9, 14), 'On ');

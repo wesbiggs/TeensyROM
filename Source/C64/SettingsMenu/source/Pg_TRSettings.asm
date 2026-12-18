@@ -52,7 +52,7 @@ ShowTRSettings:
    sta $0286  ;set text color
 
    ;rows 5-9: Special IO and the Multi IO set. rsstMultiIO holds nine fields, each ending in a 0: Special IO On or Off (a),
-   ;then the setting of each row h-o (Off, On, a MIDI type, an REU size, a TDrive, or -- where it can't fit beside the rest).
+   ;then the setting of each row h-o (Off, On, a MIDI type, a TDrive, or -- where it can't fit beside the rest).
    ;Print each field next to its key in turn; while Special IO is Off the settings are kept, and shown in dark grey.
    lda #rsstMultiIO
    sta rwRegSerialString+IO1Port   ;selects message and resets to start of string

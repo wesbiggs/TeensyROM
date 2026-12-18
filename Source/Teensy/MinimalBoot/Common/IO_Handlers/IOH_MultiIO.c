@@ -2,7 +2,7 @@
 // "Multi IO" Special IO: runs the services in a set together. With None, it is all the Special IO list holds, so the settings page
 // shows it as Special IO On / Off (key a). The set is two bytes in EEPROM (eepAdMultiIOMask, eepAdMultiIOMask2: MIDI, SwiftLink,
 // REU, GeoRAM, USB Mouse, TDrive KERNAL, TDrive Agent, Kernal Replace, Debug, see RegMultiIOBits), its settings a third
-// (eepAdMultiIOCfg: the MIDI type, the REU size). The settings page steps each service (keys h-o, RegMultiIORows).
+// (eepAdMultiIOCfg: the MIDI type). The settings page steps each service (keys h-o, RegMultiIORows).
 //
 // At start the handler builds a table of which service answers each IO1 and IO2 register from the IO map in IOServices.h (the
 // same map that decides on the settings page which sets fit), then the IO handlers below pass each access on to that service's
@@ -98,7 +98,6 @@ FLASHMEM static void MultiIOPrintSet(const char *Lead, IOSMask Mask, uint8_t Cfg
    Serial.printf("%s $%03x:", Lead, Mask);
    for (uint8_t s = 0; s < IOS_NumServices; s++) if (Mask & (1u << s)) Serial.printf(" %s", IOSServices[s].Label);
    if (Mask & mioMIDI) Serial.printf(" (MIDI %s)", IOSSettings[IOS_RowSetting(Mask, Cfg, mrowMIDI)].Label);
-   if (Mask & mioREU) Serial.printf(" (REU %s)", IOSSettings[IOS_RowSetting(Mask, Cfg, mrowREU)].Label);
    Serial.println();
 }
 
@@ -146,7 +145,7 @@ FLASHMEM void InitHndlr_MultiIO()
    {
       // with a KERNAL that owns the bus snoop: the hand-back (REUSnoopShare.c)
       MIO_IO2Fn[2] = (Mask & (mioTDriveKernal | mioKernalReplace)) ? &IO2Hndlr_SnoopREU : &IO2Hndlr_REU;
-      REUMaxBanks = (Cfg & miocREU128) ? MIN_REU_BANKS : MAX_REU_BANKS;   // 128 KB, or as much as there is up to 512 KB
+      REUMaxBanks = MAX_REU_BANKS;   // as much as the RAM after SwiftLink's queues allows, up to 512 KB (AllocRAMBanks)
       InitHndlr_REU();
       REUUnusedReadFF = (Mask & mioUSBMouse) != 0;   // the mouse page is in IO1: the GEOS driver must not find it at $DF10
       reuShareBase = NULL;

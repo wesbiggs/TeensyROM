@@ -189,7 +189,7 @@ enum RegMultiIOBits  // eepAdMultiIOMask (bits 0-7) and eepAdMultiIOMask2 (bits 
 {
    mioMIDI             = 0x0001, // MIDI interface, of the type in eepAdMultiIOCfg
    mioSwiftLink        = 0x0002, // SwiftLink / Turbo232 modem
-   mioREU              = 0x0004, // REU (TR+ only), 128 or 512 KB (eepAdMultiIOCfg)
+   mioREU              = 0x0004, // REU (TR+ only), as large as the RAM the rest of the set leaves, up to 512 KB
    mioGeoRAM           = 0x0008, // GeoRAM
    mioUSBMouse         = 0x0010, // USB mouse (alone: the TR block device is GEOS's, see GeosIOHandler)
    mioTDriveKernal     = 0x0020, // TDrive with its replacement KERNAL (TR+ only)
@@ -205,14 +205,13 @@ enum RegMultiIOCfgMasks  // eepAdMultiIOCfg: settings of services in the Multi I
    miocMIDISequential  = 1,          //    Sequential $DE00-$DE03
    miocMIDIPassport    = 2,          //    Passport/Sentech $DE08-$DE09
    miocMIDINamesoftIRQ = 3,          //    Namesoft $DE00-$DE03, IRQ
-   miocREU128          = 0b00000100, // the REU at 128 KB (a 1700); clear: up to 512 KB (a 1750), as the REU Special IO
 };
 
 enum RegMultiIORows  // wRegMultiIOToggle: the rows of the settings page, keys h-o, in key order (IOServices.h IOSRows)
 {
    mrowMIDI            = 0,          // h  Off, Datel/Siel, Sequential, Passport/Sent, Namesoft IRQ
    mrowSwiftLink       = 1,          // i  Off, On
-   mrowREU             = 2,          // j  Off, 128KB, 512KB
+   mrowREU             = 2,          // j  Off, On
    mrowGeoRAM          = 3,          // k  Off, On
    mrowKernalReplace   = 4,          // l  Off, On
    mrowTDrive          = 5,          // m  Off, KERNAL, Agent
