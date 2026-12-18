@@ -52,6 +52,7 @@
 #endif
 
 void IO2Hndlr_REU(uint8_t Address, bool R_Wn);  
+static bool REUUnusedReadFF = false;   // Multi IO with the mouse page in IO1: answer like "REU+USB Mouse/Disk" (IOH_MultiIO.c)
 void PollingHndlr_REU();                           
 void InitHndlr_REU();                           
 
@@ -132,6 +133,7 @@ enum enumREUregs
 #define MAX_REU_BANKS 64
 uint8_t NumREU_Banks=0;
 uint8_t *REU_Bank[MAX_REU_BANKS]; // Max 64 banks of 8k each, for 512k total. 
+uint8_t REUMaxBanks = MAX_REU_BANKS; // the next InitHndlr_REU's largest size, then back to the max
 uint8_t REURegs[REUReg_NumRegs];
 
 // A host write is refused rather than wrapped by REU_Size_Mask: wrapped, it would land on top of
@@ -494,6 +496,7 @@ FLASHMEM void SpecialBtn_REU(bool Up_nDn)
 FLASHMEM void InitHndlr_REU()
 {
    FreeREU(); // free reu memory
+   REUUnusedReadFF = false;   // Multi IO sets it after this when its mouse page is in IO1
    PendingfBusSnoop = NULL; //not fBusSnoop directly -- may race a pending PRG-load handshake, see HandshakeSnoop
    //set reg defaults:
    uint8_t REURegsInit[REUReg_NumRegs]={0x10, 0x10, 0x00, 0x00, 0x00, 0x00, 0xf8, 0xff, 0xff, 0x1f, 0x3f};
@@ -506,7 +509,8 @@ FLASHMEM void InitHndlr_REU()
 #endif   
 
 #ifdef USE_RAM12
-   NumREU_Banks = AllocRAMBanks(REU_Bank, MAX_REU_BANKS, MIN_REU_BANKS);
+   NumREU_Banks = AllocRAMBanks(REU_Bank, REUMaxBanks, MIN_REU_BANKS);
+   REUMaxBanks = MAX_REU_BANKS;
    if (NumREU_Banks == 0)
    {
       Serial.printf("REU is disabled\n");
@@ -591,7 +595,7 @@ void IO2Hndlr_REU(uint8_t Address, bool R_Wn)
    if (R_Wn) //High (IO2 Read)
    {
       if (Address < REUReg_NumRegs) DataPortWriteWaitLog(REURegs[Address]);  
-      else if (CurrentIOHandler == IOH_REU_TRPage) DataPortWriteWaitLog(0xff); // a 1764's unused registers; the TR's GEOS drivers look for the block device at $DF10 first
+      else if (REUUnusedReadFF || CurrentIOHandler == IOH_REU_TRPage) DataPortWriteWaitLog(0xff); // a 1764's unused registers; the TR's GEOS drivers look for the block device at $DF10 first
       
       if (Address == REUReg_Status) 
       {

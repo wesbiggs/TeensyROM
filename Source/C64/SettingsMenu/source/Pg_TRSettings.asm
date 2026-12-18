@@ -28,29 +28,53 @@ TRSettings:
 
 ;print kernal file name:
    lda #rCtlMakeKernalStrWAIT
-   ldx #8 ;row
+   ldx #11 ;row
    ldy #2 ;col
    jsr PrintFileName
    
 ;print REU file name:
    lda #rCtlMakeREUStrWAIT
-   ldx #11 ;row
+   ldx #13 ;row
    ldy #2 ;col
    jsr PrintFileName
 
+
+!macro MultiIOField .row, .col {   ;print the next field of the selected serial string at row/col
+   ldx #.row
+   ldy #.col
+   clc
+   jsr SetCursor
+   jsr PrintSerialStringLoaded
+}
 
 ShowTRSettings:
    lda TblEscC+EscNameColor
    sta $0286  ;set text color
 
-   ldx #5  ;row Special IO
-   ldy #19 ;col
-   clc
-   jsr SetCursor
-   lda #rsstNextIOHndlrName
-   jsr PrintSerialString
+   ;rows 5-9 and 21: Special IO and the Multi IO set. rsstMultiIO holds ten fields, each ending in a 0: Special IO On or Off (a),
+   ;then the setting of each row h-p (Off, On, a MIDI type, a TDrive, or -- where it can't fit beside the rest; p: whether sets
+   ;no one has tested are offered).
+   ;Print each field next to its key in turn; while Special IO is Off the settings are kept, and shown in dark grey.
+   lda #rsstMultiIO
+   sta rwRegSerialString+IO1Port   ;selects message and resets to start of string
+   +MultiIOField 5, 14  ;a Special IO
+   lda rwRegNextIOHndlr+IO1Port
+   bne +
+   lda #PokeDrkGrey
+   sta $0286  ;Special IO is Off: grey the settings
++  +MultiIOField 6, 14  ;h MIDI
+   +MultiIOField 7, 14  ;i SwiftLink
+   +MultiIOField 8, 14  ;j REU
+   +MultiIOField 9, 14  ;k GeoRAM
+   +MultiIOField 7, 34  ;l Kernal Replace
+   +MultiIOField 8, 34  ;m TDrive
+   +MultiIOField 9, 34  ;n Debug
+   +MultiIOField 5, 34  ;o USB Mouse
+   +MultiIOField 21, 29 ;p untested sets: Hide / Allow
+   lda TblEscC+EscNameColor
+   sta $0286  ;set text color back
 
-   ldx #14 ;row Host Serial Control
+   ldx #15 ;row Host Serial Control
    ldy #SetValColumn ;col
    clc
    jsr SetCursor
@@ -61,7 +85,7 @@ ShowTRSettings:
    ldy TblMsgHostSerCtl+1,x
    jsr PrintString
 
-   ldx #15 ; Alt button action
+   ldx #16 ; Alt button action
    ldy #SetValColumn ;col
    clc
    jsr SetCursor
@@ -75,7 +99,7 @@ ShowTRSettings:
    ldy TblMsgAltBtnAction+1,x
    jsr PrintString
    
-   ldx #16  ;row Joy 2 Speed
+   ldx #17  ;row Joy 2 Speed
    ldy #SetValColumn ;col
    clc
    jsr SetCursor
@@ -89,7 +113,7 @@ ShowTRSettings:
    lda #' '  ;clear residual digits
    jsr SendChar
 
-   ldx #17 ;row Show Extension
+   ldx #18 ;row Show Extension
    ldy #SetValColumn ;col
    clc
    jsr SetCursor
@@ -97,7 +121,7 @@ ShowTRSettings:
    and #rpudShowExtension  
    jsr PrintOnOff
    
-   ldx #18 ;row Ext Reset Detect
+   ldx #19 ;row Ext Reset Detect
    ldy #SetValColumn ;col
    clc
    jsr SetCursor
@@ -106,7 +130,7 @@ ShowTRSettings:
    eor #rpud3ResetDetectDisable  ;invert to show enabled (not disabled)
    jsr PrintOnOff
 
-   ldx #19 ;row RR/FC3-101% TR+ REU
+   ldx #20 ;row RR/FC3-101% TR+ REU
    ldy #SetValColumn ;col
    clc
    jsr SetCursor
@@ -121,7 +145,7 @@ WaitTRSettingsKey:
    jsr GetIn    
    beq WaitTRSettingsKey
 
-+  cmp #'a'  ;Special IO Increment
++  cmp #'a'  ;Special IO Increment (the list is Off and On, so a and A both switch it)
    bne +
    ;inc rwRegNextIOHndlr+IO1Port ;inc causes Rd(old),Wr(old),Wr(new)   sequential writes=bad for waiting function
    ldx rwRegNextIOHndlr+IO1Port
@@ -136,6 +160,16 @@ WaitTRSettingsKey:
    ldx rwRegNextIOHndlr+IO1Port
    dex
    stx rwRegNextIOHndlr+IO1Port ;TR code will roll-over underflow
+   jsr WaitForTRWaitMsg
+   jmp ShowTRSettings  
+
++  cmp #'h'  ;h-p: step a row of the Multi IO set (RegMultiIORows: MIDI ... USB Mouse, untested sets) to its next setting that fits
+   bcc +
+   cmp #'p'+1
+   bcs +
+   sec
+   sbc #'h'
+   sta wRegMultiIOToggle+IO1Port ;TR code skips settings that can't fit, and changes nothing while Special IO is Off
    jsr WaitForTRWaitMsg
    jmp ShowTRSettings  
 
@@ -252,10 +286,15 @@ MsgTRSettings:
    !tx EscC,EscSourcesColor, ChrRvsOn, " Config: TeensyROM General ", ChrReturn, ChrReturn
    
    !tx EscC,EscTimeColor,  " Emulation Selections:", ChrReturn
-   !tx EscC,EscArgSpaces+2, EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "a/A", ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, "Special IO:", ChrReturn, ChrReturn
+   ;rows 5-9: Special IO and the Multi IO set; settings printed at cols 14 and 34 from rsstMultiIO
+   !tx EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "a", ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, "Special IO:", EscC,EscArgSpaces+5, EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "o", ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, "  USB Mouse:", ChrReturn
+   !tx EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "h", ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, "      MIDI:", ChrReturn
+   !tx EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "i", ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, " SwiftLink:", EscC,EscArgSpaces+5, EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "l", ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, "Kernal Repl:", ChrReturn
+   !tx EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "j", ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, "       REU:", EscC,EscArgSpaces+5, EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "m", ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, "     TDrive:", ChrReturn
+   !tx EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "k", ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, "    GeoRAM:", EscC,EscArgSpaces+5, EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "n", ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, "      Debug:", ChrReturn
 
-   !tx EscC,EscSourcesColor,  "  Kernal replace file: ('K' to sel)", ChrReturn, ChrReturn, ChrReturn
-   !tx EscC,EscSourcesColor,  "  REU Pre-load/save file: ('R' to sel)", ChrReturn, ChrReturn, ChrReturn
+   !tx EscC,EscSourcesColor,  "  Kernal replace file: ('K' to sel)", ChrReturn, ChrReturn
+   !tx EscC,EscSourcesColor,  "  REU Pre-load/save file: ('R' to sel)", ChrReturn, ChrReturn
    ;                           1234567890123456789012345678901234567890
 
    !tx EscC,EscTimeColor,  " User Interface/other:", ChrReturn
@@ -265,6 +304,7 @@ MsgTRSettings:
    !tx EscC,EscArgSpaces+4, EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "e",   ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, "Show File Extensions:", ChrReturn
    !tx EscC,EscArgSpaces+4, EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "f",   ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, "TR+ Ext Reset Detect:", ChrReturn   
    !tx EscC,EscArgSpaces+4, EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "g",   ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, "RR/FC3-101/SS TR+REU:", ChrReturn
+   !tx EscC,EscArgSpaces+4, EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "p",   ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, "  Untested IO combos:", ChrReturn
    ;!tx EscC,EscArgSpaces+4, EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "f",   ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, "Reboot TeensyROM" , ChrReturn
    !tx 0 
 

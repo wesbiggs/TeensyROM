@@ -53,8 +53,10 @@ stcIOHandlers IOHndlr_SwiftLink =
 #define eepAdBMURL(BMNum)   (eepAdBMTitle(BMNum)+eepBMTitleSize)                    //EEPROM addr of bookmark URL
 #define BytesPerDot        (25*1024) //dot every 25k when downloading
 #define RxQueueNumBlocks    40 
-#define RxQueueBlockSize   (1024*8) // 40*8k=320k
-#define RxQueueSize        (RxQueueNumBlocks*RxQueueBlockSize) 
+#define RxQueueWebBlocks    40       // with the browser: 40*8k=320k, room to hold a page while it is paused
+#define RxQueueTermBlocks    8       // without it (SwiftLinkWeb false): 8*8k=64k, a guess, not yet measured
+#define RxQueueBlockSize   (1024*8)
+#define RxQueueSize        ((uint32_t)RxQueueBlocks*RxQueueBlockSize) 
 #define NMITimeoutuS      7000    //DbgMsgs_SW only: if Rx data reg not read within this time from NMI assert, deassert NMI anyway.  7000uS is just under 1200 baud to read status reg
 #define Drive_USB            1
 #define Drive_SD             2
@@ -166,6 +168,10 @@ extern volatile bool FnetLoopPoll; //Teensy.ino
 extern uint32_t RAM2BytesFree();
 
 uint8_t* RxQueue[RxQueueNumBlocks];  //circular queue to pipe data to the c64, divided into blocks for better malloc
+// Whether the next InitHndlr_SwiftLink takes the browser's buffers (ATBROWSE). The SwiftLink Special IO always does; Multi IO
+// sets it from its cfg byte (miocSwiftWeb), so that a set without the browser leaves its RAM to the rest of the set (the REU).
+bool SwiftLinkWeb = true;
+uint8_t RxQueueBlocks = RxQueueWebBlocks;   // RxQueue blocks taken: RxQueueWebBlocks or RxQueueTermBlocks
 char* TxMsg = NULL;  //to hold messages (AT/browser commands) when off line
 char* PageLinkBuff[NumPageLinkBuffs]; //hold links from tags for user selection in browser
 stcURLParse* PrevURLQueue[NumPrevURLQueues]; //For browse previous
@@ -292,6 +298,7 @@ void FreeSwiftlinkBuffs()
    for(uint8_t cnt=0; cnt<RxQueueNumBlocks; cnt++) {free(RxQueue[cnt]); RxQueue[cnt]=NULL;}
    free(TxMsg); TxMsg = NULL;   
    free(SwiftTxOut); SwiftTxOut = NULL;
+   SwiftLinkWeb = true;   //back to the browser for the next SwiftLink, unless Multi IO says otherwise
 }
 
 FLASHMEM bool ForceEthernetInit(void (*MsgOut)(const char *))
@@ -432,7 +439,8 @@ void InitHndlr_SwiftLink()
 
    Printf_dbg_sw("RAM2 Bytes Free: %lu (%luK)\n", RAM2BytesFree(), RAM2BytesFree()/1024);
  
-   for(uint8_t cnt=0; cnt<RxQueueNumBlocks; cnt++) 
+   RxQueueBlocks = SwiftLinkWeb ? RxQueueWebBlocks : RxQueueTermBlocks;
+   for(uint8_t cnt=0; cnt<RxQueueBlocks; cnt++) 
    {
       RxQueue[cnt] = (uint8_t*)malloc(RxQueueBlockSize);
       if(RxQueue[cnt] == NULL) Serial.println("OOM RxQ");
@@ -442,7 +450,7 @@ void InitHndlr_SwiftLink()
    SwiftTxOut = (uint8_t*)malloc(SwiftTxOutSize);
    if(SwiftTxOut == NULL) Serial.println("OOM SwiftTxOut");
    
-   for(uint8_t cnt=0; cnt<NumPageLinkBuffs; cnt++)
+   for(uint8_t cnt=0; cnt<NumPageLinkBuffs && SwiftLinkWeb; cnt++)
    {
       PageLinkBuff[cnt] = (char*)malloc(MaxTagSize);
       if(PageLinkBuff[cnt] == NULL) Serial.println("OOM PageLinkBuff");
@@ -450,7 +458,7 @@ void InitHndlr_SwiftLink()
    
    Printf_dbg_sw("RAM2 post-SW malloc: %lu (%luK)\n", RAM2BytesFree(), RAM2BytesFree()/1024);
 
-   for(uint8_t cnt=0; cnt<NumPrevURLQueues; cnt++) 
+   for(uint8_t cnt=0; cnt<NumPrevURLQueues && SwiftLinkWeb; cnt++) 
    {
       PrevURLQueue[cnt] = (stcURLParse*)malloc(sizeof(stcURLParse));
       if(PrevURLQueue[cnt] == NULL) Serial.println("OOM PrevURLQueue");
@@ -595,7 +603,7 @@ void PollingHndlr_SwiftLink()
          uint32_t StartMicros = micros();
          uint16_t Cnt = 0;
          //Serial.printf("RxIn %d+", RxQueueUsed);
-         while (client.available())
+         while (client.available() && RxQueueUsed < RxQueueSize-1)
          {
             AddRawCharToRxQueue(client.read());
             Cnt++;
@@ -611,7 +619,8 @@ void PollingHndlr_SwiftLink()
          if (RxQueueUsed>3000) Serial.printf("Lrg RxQueue add: %d  total: %d\n", Cnt, RxQueueUsed);
       }
    #else
-      while (client.available()) AddRawCharToRxQueue(client.read());
+      //take only what the queue has room for: the rest waits in the network stack, which slows the host, rather than being dropped
+      while (client.available() && RxQueueUsed < RxQueueSize-1) AddRawCharToRxQueue(client.read());
    #endif
    
    //send collected Tx data to host when full, when the C64 pauses, when the oldest byte has waited long enough,

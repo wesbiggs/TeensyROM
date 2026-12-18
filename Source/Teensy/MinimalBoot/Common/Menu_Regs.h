@@ -74,6 +74,7 @@ enum IO1_Registers  //offset from 0xDE00
    wRegIRQNMITest      = 50 , // logs receipt of IRQ/DMA, and used for IO2 test via IO2Scratch
    wRegGameExROMCtl    = 51 , // Allows Exp Port test app to control Game and ExROM signals
    rwRegPwrUpDefaults3 = 52 , // EEPROM stored: power up default reg#3, see RegPowerUpDefaultMasks3
+   wRegMultiIOToggle   = 53 , // write a RegMultiIORows row (keys h-o): step that row of the Multi IO set to its next setting that fits (IOServices.h), and save it; nothing while Special IO is Off
   
    // These are used for the MIDI2SID app, keep in synch or make separate handler
    StartSIDRegs        = 64 , // start of SID Regs, matching SID Reg order ($D400)
@@ -181,6 +182,45 @@ enum RegSerialStringSelect // rwRegSerialString
    rsstBannerSettings  = 11, // row 0 of Settings: version + " Settings", centered; the word is left off if it won't fit
    rsstBannerHelp      = 12, // row 0 of Help: version + " Help", the same way
    rsstBannerTest      = 13, // row 0 of the port tests: version + " Test", the same way
+   rsstMultiIO         = 14, // Special IO On/Off, then the setting of each RegMultiIORows row (On/Off/a type or size, or -- where none fits): nine 0-ended fields (IOServices.h)
+};
+
+enum RegMultiIOBits  // eepAdMultiIOMask (bits 0-7) and eepAdMultiIOMask2 (bits 8-15): the services the "Multi IO" Special IO runs together (IOServices.h, IOH_MultiIO.c)
+{
+   mioMIDI             = 0x0001, // MIDI interface, of the type in eepAdMultiIOCfg
+   mioSwiftLink        = 0x0002, // SwiftLink / Turbo232 modem
+   mioREU              = 0x0004, // REU (TR+ only), as large as the RAM the rest of the set leaves, up to 512 KB
+   mioGeoRAM           = 0x0008, // GeoRAM
+   mioUSBMouse         = 0x0010, // USB mouse (alone: the TR block device is GEOS's, see GeosIOHandler)
+   mioTDriveKernal     = 0x0020, // TDrive with its replacement KERNAL (TR+ only)
+   mioTDriveAgent      = 0x0040, // TDrive through the agent in IO1 (not with TDrive KERNAL)
+   mioKernalReplace    = 0x0080, // Kernal Replace, the <Shift-K> file (TR+ only, not with TDrive KERNAL)
+   mioDebug            = 0x0100, // Debug: logs IO1/IO2 accesses, and incoming MIDI while MIDI is off
+};
+
+enum RegMultiIOCfgMasks  // eepAdMultiIOCfg: settings of services in the Multi IO set
+{
+   miocMIDITypeMask    = 0b00000011, // MIDI interface type, the registers and IRQ of one of the MIDI Special IOs:
+   miocMIDIDatel       = 0,          //    Datel/Siel $DE04-$DE07
+   miocMIDISequential  = 1,          //    Sequential $DE00-$DE03
+   miocMIDIPassport    = 2,          //    Passport/Sentech $DE08-$DE09
+   miocMIDINamesoftIRQ = 3,          //    Namesoft $DE00-$DE03, IRQ
+   miocSwiftWeb        = 0b00000100, // SwiftLink with the browser (ATBROWSE) and its 320 KB queue; clear: a terminal, 64 KB
+   miocAllowUntested   = 0b10000000, // offer and run sets that fit but no one has tested on hardware (IOS_Allowed)
+};
+
+enum RegMultiIORows  // wRegMultiIOToggle: the rows of the settings page, keys h-p, in key order (IOServices.h IOSRows)
+{
+   mrowMIDI            = 0,          // h  Off, Datel/Siel, Sequential, Passport/Sent, Namesoft IRQ
+   mrowSwiftLink       = 1,          // i  Off, On (no browser), Web (with the browser)
+   mrowREU             = 2,          // j  Off, On
+   mrowGeoRAM          = 3,          // k  Off, On
+   mrowKernalReplace   = 4,          // l  Off, On
+   mrowTDrive          = 5,          // m  Off, KERNAL, Agent
+   mrowDebug           = 6,          // n  Off, On
+   mrowUSBMouse        = 7,          // o  Off, On
+   mrowUntested        = 8,          // p  Hide, Allow: sets that fit but aren't tested (miocAllowUntested)
+   mrowNum             = 9,
 };
 
 enum RegVidTODClksMasks
@@ -297,8 +337,9 @@ enum RegStatusTypes  //rwRegStatus, match StatusFunction order
    rsDeleteFileCheck    = 0x23, //the highlighted SD/USB file: show it, and in rwRegScratch whether it can go
    rsDeleteFile         = 0x24, //remove it and reload the listing; rwRegScratch reports success
    rsOpenInHost         = 0x25, //open the selected file in the installed extension host (today an SD .sid in SIDHost), or say why not
+   rsMultiIOChange      = 0x26, //step a row of the Multi IO set (wRegMultiIOToggle) and save it
 
-   rsNumStatusTypes     = 0x26,
+   rsNumStatusTypes     = 0x27,
 
    rsReady              = 0x5a, //FW->64 (Rd) update finished (done, abort, or otherwise)
    rsC64Message         = 0xa5, //FW->64 (Rd) message for the C64, set to continue when finished
@@ -454,17 +495,14 @@ enum enumIOHandlers //Synch order/qty with IOHandler[] (IOHandlers.h)
    #endif
       IOH_GeoRAM,
       IOH_USBMouse, //last manually selectable, see LastSelectableIOH
+      IOH_UsbKbd,   //USB Keyboard's number upstream (PR 124): held in every build, so a saved TDrive or Multi IO keeps its number
    #ifdef Fab04_TDrive
       IOH_TDrive,
-      IOH_TDriveSwift,
-   #ifdef Fab04_REU
-      IOH_TDriveSwiftREU,
-      IOH_TDriveREU,
-   #endif
    #endif  
    #ifdef TDrive_Agent
       IOH_TDriveAgent,
    #endif  
+      IOH_MultiIO,         //the services in eepAdMultiIOMask together (IOH_MultiIO.c): with None, all the a/A list has (Special IO On/Off). The single services above still run for GEOS, the C128, the freezers
 
    //*not* manually selectable, see LastSelectableIOH
       
@@ -498,8 +536,24 @@ enum enumIOHandlers //Synch order/qty with IOHandler[] (IOHandlers.h)
    IOH_Num_Handlers       //always last
 };
 
+// StructMenuItem.IOHndlrAssoc from IOH_MIOSet up: the program runs as Multi IO with this set, merged with some of the default set
+// when Special IO is On (IOSMenuSets and IOS_LaunchSet in IOServices.h, one row each, in this order)
+#define IOH_MIOSet 0x80
+enum enumMenuMIOSets
+{
+   MIO_SwiftLink = IOH_MIOSet,
+   MIO_USBMouse,
+   MIO_REU,
+   MIO_MIDIDatel,
+   MIO_MIDISequential,
+   MIO_MIDIPassport,
+   MIO_TDrive,            //TDrive KERNAL on the TR+, the agent on the TR; runs with the default set when that has TDrive
+   MIO_SwiftLinkTDrive,   //SwiftLink with the board's TDrive (CCGMS)
+   MIO_NumSets            //always last
+};
+
 #define LastSelectableIOH  IOH_USBMouse  //127 max.  Used in IOH_TeensyROM.c for Special IO display/select
-#ifdef TDrive_Agent
+#ifndef MinimumBuild
    #undef LastSelectableIOH
-   #define LastSelectableIOH  IOH_TDriveAgent   //the TDrive entries follow upstream's; the agent is last on both boards
+   #define LastSelectableIOH  IOH_MultiIO   //a/A steps between None and Multi IO only (IOS_InList, IOServices.h)
 #endif

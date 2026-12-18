@@ -40,7 +40,7 @@ test('GEOS starts under the handler the launch pointed its boot ROM at, not the 
     /\bGeosIOHandler\s*\(\s*\)\s*==\s*IOH_GeoRAM\s*\?\s*GEOS_REGS_BESIDE_GEORAM\s*:\s*GEOS_REGS_BESIDE_REU\b/);
   const handlers = blankComments(fs.readFileSync(path.join(FIRMWARE_ROOT, 'IOHandlers.ino'), 'utf8'));
   const select = functionBody(handlers, 'IOHandlerSelectInit');
-  const geos = select.search(/\bItemType\s*==\s*rtGEOS\s*\)\s*IOHandlerInit\s*\(\s*GeosIOHandler\s*\(\s*\)\s*\)/);
-  assert.notEqual(geos, -1, 'a GEOS item does not take its handler from GeosIOHandler');
+  const geos = select.search(/\bItemType\s*==\s*rtGEOS\s*\)\s*\(\s*IOHandlerInit\s*\)\s*\(\s*GeosIOHandler\s*\(\s*\)\s*\)/);
+  assert.notEqual(geos, -1, 'a GEOS item does not take its handler from GeosIOHandler, past the Multi IO remap');
   assert.ok(geos < select.indexOf('IOHndlrAssoc'), 'the item\'s own handler is chosen before GeosIOHandler is asked');
 });

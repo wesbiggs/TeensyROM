@@ -603,7 +603,13 @@ FLASHMEM void KERNALPreStart()
 #ifdef TDrive_Agent
    //the agent's drive (IOH_TDriveAgent.c): SD/USB probing now, while the C64 still waits; it serves no KERNAL
    if (TDrive_AgentPreStart((IO1[rWRegCurrMenuWAIT] == rmtTeensy && MenuSource[SelItemFullIdx].IOHndlrAssoc != IOH_None) ?
-                            MenuSource[SelItemFullIdx].IOHndlrAssoc : IO1[rwRegNextIOHndlr])) return;
+                            MenuSource[SelItemFullIdx].IOHndlrAssoc : IO1[rwRegNextIOHndlr]))
+   {
+#ifdef Fab04_KernalReplace
+      if (!(MultiIOMask & mioKernalReplace)) //Kernal Replace beside the agent in Multi IO: load its image below too
+#endif
+         return;
+   }
 #endif
 #ifdef Fab04_KernalReplace
 
@@ -621,12 +627,11 @@ FLASHMEM void KERNALPreStart()
    {
       //Serial.println("IO Handler set by Teensy Menu\n");
       NextIOHndlr = MenuSource[SelItemFullIdx].IOHndlrAssoc;
-#ifdef Fab04_TDrive
-      NextIOHndlr = TDriveSwift_Remap(NextIOHndlr);   //SwiftLink programs keep the virtual drive
-#endif
    }
+   NextIOHndlr = TDriveSwift_Remap(NextIOHndlr);   //a menu program's Multi IO set, with the default's TDrive and Kernal Replace (IOH_MultiIO.c)
 
    if (NextIOHndlr == IOH_KernalReplace
+       || (NextIOHndlr == IOH_MultiIO && (MultiIOMask & mioKernalReplace))   //Kernal Replace in the Multi IO set
 #ifdef Fab04_TDrive
        || TD_IsKernalHandler(NextIOHndlr)
 #endif
@@ -636,7 +641,7 @@ FLASHMEM void KERNALPreStart()
       KernalImageSource = TD_IsKernalHandler(NextIOHndlr) ? &TD_KernalImage : NULL; //TDrive: its own image (IOH_TDrive.c), not the <Shift-K> file
       if (TD_IsKernalHandler(NextIOHndlr)) TDrive_NoteLaunch(); //the menu source and image path for the auto-mount, before FreeDriveDirMenu() resets them
 #ifdef Fab04_REU
-      if (NextIOHndlr == IOH_TDriveREU || NextIOHndlr == IOH_TDriveSwiftREU) FreeDriveDirMenu(); //the REU's AllocRAMBanks frees it anyway; first, so the drive's open Files fill its hole instead of pinning it under the heap top (docs/DESIGN.md 50)
+      if (TD_MultiIOHas(NextIOHndlr, mioREU)) FreeDriveDirMenu(); //the REU's AllocRAMBanks frees it anyway; first, so the drive's open Files fill its hole instead of pinning it under the heap top (docs/DESIGN.md 50)
 #endif
 #endif
       InitHndlr_KERNALReplace_PreStart(); //separate function so it doesn't get called twice
@@ -1600,6 +1605,12 @@ FLASHMEM void PlaySidInHost()
    SendMsgPrintfln(PSTR("Return plays it in the built-in player"));
 }
 
+#ifdef MinimumBuild
+FLASHMEM void MultiIOChange() {}   //no Multi IO in the minimal build
+#else
+void MultiIOChange();   //IOH_MultiIO.c: step a row of the Multi IO set to its next setting (wRegMultiIOToggle)
+#endif
+
 //Unsized so the static_assert below can compare its length against rsNumStatusTypes
 void (*StatusFunction[])() = //match RegStatusTypes order
 {
@@ -1641,6 +1652,7 @@ void (*StatusFunction[])() = //match RegStatusTypes order
    &DeleteFileCheck,     // rsDeleteFileCheck
    &DeleteSelectedFile,  // rsDeleteFile
    &PlaySidInHost,       // rsOpenInHost
+   &MultiIOChange,       // rsMultiIOChange
 };
 static_assert(sizeof(StatusFunction) / sizeof(StatusFunction[0]) == rsNumStatusTypes,
               "StatusFunction[] / RegStatusTypes count mismatch");
