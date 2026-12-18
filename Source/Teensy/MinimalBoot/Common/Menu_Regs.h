@@ -74,6 +74,8 @@ enum IO1_Registers  //offset from 0xDE00
    wRegIRQNMITest      = 50 , // logs receipt of IRQ/DMA, and used for IO2 test via IO2Scratch
    wRegGameExROMCtl    = 51 , // Allows Exp Port test app to control Game and ExROM signals
    rwRegPwrUpDefaults3 = 52 , // EEPROM stored: power up default reg#3, see RegPowerUpDefaultMasks3
+   rRegMenuWheel       = 62 , // USB mouse at the menu: running count of wheel steps, up positive, mod 256
+   rRegMenuClicks      = 63 , // USB mouse at the menu: running count of left button presses, mod 256
   
    // These are used for the MIDI2SID app, keep in synch or make separate handler
    StartSIDRegs        = 64 , // start of SID Regs, matching SID Reg order ($D400)
