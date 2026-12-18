@@ -36,4 +36,7 @@ Writes to them do nothing. Nothing answers at `+6` and `+7`. Beside GeoRAM and t
 * X and Y are two's-complement bytes, at most 127 either way. Movement adds up between reads, so a larger one comes over several reads.
 * One step is four of the mouse's USB counts, so the speed depends on the mouse's resolution.
 * Movement made before the Special IO started, at the TR menu for instance, is dropped.
-* The scroll wheel is not reported.
+* The scroll wheel is not reported to programs.
+
+## At the TR menu
+While the TR menu is on screen, the mouse works its file list: each step of the wheel moves the cursor up or down one item, as CRSR Up and Down do, and a left click is Return. The menu reads two counts the firmware keeps in its own registers, `$DE3E` (wheel steps, up positive) and `$DE3F` (left presses), each running and wrapping at 256. They count only while the menu's own handler, the TeensyROM Special IO, is active, and the menu drops what was counted before it last listed a page, so a turn made on another screen does not move the cursor when you come back.
