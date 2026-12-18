@@ -72,23 +72,35 @@ enum enumIOSResource
    IOSR_Drive        = 0x40,
 };
 
+// A page (IO1 or IO2) with one service in it can go straight to that service's own handler, without the table read and second
+// call (IOS_Direct, InitHndlr_MultiIO), if that handler answers only its own registers in that page, or answers the rest as the
+// service's own Special IO always has. MIDI drives 0 on reads of the IO1 registers that aren't its type's, as the MIDI Special
+// IOs do. GeoRAM's IO2 handler also serves the TR page below $80 (mouse and block device), and the mouse's would answer its ID
+// in IO1, so those two pages go through the table.
+enum enumIOSDirect
+{
+   IOSD_IO1 = 0x01,
+   IOSD_IO2 = 0x02,
+};
+
 struct stcIOSService
 {
    const char *Label;      // for the serial log
    uint8_t     Resources;  // enumIOSResource
+   uint8_t     Direct;     // enumIOSDirect
 };
 
 static const stcIOSService IOSServices[IOS_NumServices] =   // in RegMultiIOBits order
 {
-   { "MIDI",           IOSR_IRQ },
-   { "SwiftLink",      IOSR_CycleHook | IOSR_NMI },
-   { "REU",            IOSR_SnoopBorrow | IOSR_IRQ | IOSR_RAMBanks },
-   { "GeoRAM",         IOSR_RAMBanks },
-   { "USB Mouse",      0 },
-   { "TDrive KERNAL",  IOSR_SnoopOwner | IOSR_Drive },
-   { "TDrive Agent",   IOSR_Drive },
-   { "Kernal Replace", IOSR_SnoopOwner },
-   { "Debug",          0 },
+   { "MIDI",           IOSR_IRQ,                                      IOSD_IO1 },
+   { "SwiftLink",      IOSR_CycleHook | IOSR_NMI,                     IOSD_IO1 },
+   { "REU",            IOSR_SnoopBorrow | IOSR_IRQ | IOSR_RAMBanks,   IOSD_IO2 },
+   { "GeoRAM",         IOSR_RAMBanks,                                 IOSD_IO1 },
+   { "USB Mouse",      0,                                             IOSD_IO2 },
+   { "TDrive KERNAL",  IOSR_SnoopOwner | IOSR_Drive,                  IOSD_IO1 | IOSD_IO2 },
+   { "TDrive Agent",   IOSR_Drive,                                    IOSD_IO1 | IOSD_IO2 },
+   { "Kernal Replace", IOSR_SnoopOwner,                               0 },
+   { "Debug",          0,                                             0 },
 };
 
 // ---- The IO map ------------------------------------------------------------------------------------------------------------
@@ -163,6 +175,21 @@ static inline bool IOS_Map(IOSMask Mask, uint8_t Cfg, uint8_t *Own1, uint8_t *Ow
    if (Mask & mioREU)   // the REU's repeats, where nothing else answers
       for (uint16_t a = 0x0B; a < 256; a++) if (Own2[a] == IOS_Free) Own2[a] = 2;
    return Ok;
+}
+
+// What answers one page of a mapped set (Own from IOS_Map, Page IOSD_IO1 or IOSD_IO2): IOS_Free when nothing does, the service when
+// one alone does and its own handler may take the whole page (IOSServices Direct), IOS_Table when the access must go through Own.
+#define IOS_Table 0xFE
+static inline uint8_t IOS_Direct(const uint8_t *Own, uint8_t Page)
+{
+   uint8_t Sole = IOS_Free;
+   for (uint16_t a = 0; a < 256; a++)
+   {
+      if (Own[a] == IOS_Free || Own[a] == Sole) continue;
+      if (Sole != IOS_Free) return IOS_Table;   // two services
+      Sole = Own[a];
+   }
+   return (Sole == IOS_Free || (IOSServices[Sole].Direct & Page)) ? Sole : IOS_Table;
 }
 
 // True when the services in Mask can run together: all on this board, no register answered twice, nothing above held twice.

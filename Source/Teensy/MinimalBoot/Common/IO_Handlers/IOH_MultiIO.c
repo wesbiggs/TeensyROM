@@ -7,7 +7,8 @@
 //
 // At start the handler builds a table of which service answers each IO1 and IO2 register from the IO map in IOServices.h (the
 // same map that decides on the settings page which sets fit), then the IO handlers below pass each access on to that service's
-// own handler: one table read and one call more than the service alone. The per-cycle callback is SwiftLink's when it is in the
+// own handler: one table read and one call more than the service alone. A page with one service in it (and no Debug) goes
+// straight to that service's handler instead (IOS_Direct). The per-cycle callback is SwiftLink's when it is in the
 // set. Init and polling run every service in the set. With Debug in the set, the IO handlers log each access as well.
 //
 // Init order: SwiftLink before the REU, whose banks take what RAM2 is left; the REU before Kernal Replace and TDrive KERNAL, which
@@ -183,6 +184,14 @@ FLASHMEM void InitHndlr_MultiIO()
       IOHndlr_MultiIO.IO1Hndlr = &IO1Hndlr_MultiIOTrace;
       IOHndlr_MultiIO.IO2Hndlr = &IO2Hndlr_MultiIOTrace;
       if (!(Mask & mioMIDI)) InitHndlr_Debug();   // its USB MIDI monitor takes the callbacks MIDI needs, so only without MIDI
+   }
+   else
+   {  // a page with one service in it goes straight to that service's handler, as its own Special IO would (IOS_Direct)
+      const uint8_t d1 = IOS_Direct(MIO_Own1, IOSD_IO1);
+      const uint8_t d2 = IOS_Direct(MIO_Own2, IOSD_IO2);
+      if (d1 != IOS_Table) IOHndlr_MultiIO.IO1Hndlr = (d1 == IOS_Free) ? NULL : MIO_IO1Fn[d1];
+      if (d2 != IOS_Table) IOHndlr_MultiIO.IO2Hndlr = (d2 == IOS_Free) ? NULL : MIO_IO2Fn[d2];
+      Serial.printf("Multi IO: IO1 %s, IO2 %s\n", d1 == IOS_Table ? "by table" : "direct", d2 == IOS_Table ? "by table" : "direct");
    }
    MIO_Running = Mask;
 }

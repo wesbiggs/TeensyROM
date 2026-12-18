@@ -12,6 +12,7 @@
 //   step OLD NEW             rwRegNextIOHndlr after the settings page writes NEW over OLD
 //   menuset MIO              "MASK CFG" a menu program's own set (IOS_MenuSet), from cfg 0
 //   status MASK CFG          IOS_SetStatus: 1 possible, plus 2 tested
+//   direct MASK CFG          "IO1 / IO2": what each page goes to (IOS_Direct): none, a service, or table
 //   launch DEFMASK MIO CFG   "MASK CFG" the set a menu program with that set runs under the default set DEFMASK and saved CFG
 //                            (IOS_LaunchSet), or "none"
 //   describesize             IOS_DescribeSize
@@ -91,6 +92,13 @@ int main()
       if (c == "board") printf("%u\n", IOS_BoardBits);
       else if (c == "fits") printf("%s\n", IOS_Fits(Mask16(A), Num(B)) ? "fits" : "no");
       else if (c == "status") printf("%u\n", IOS_SetStatus(Mask16(A), Num(B)));
+      else if (c == "direct")
+      {
+         uint8_t Own1[256], Own2[256];
+         if (!IOS_Map(Mask16(A), Num(B), Own1, Own2)) { printf("no\n"); continue; }
+         auto Name = [](uint8_t d) { return d == IOS_Free ? "none" : d == IOS_Table ? "table" : IOSServices[d].Label; };
+         printf("%s / %s\n", Name(IOS_Direct(Own1, IOSD_IO1)), Name(IOS_Direct(Own2, IOSD_IO2)));
+      }
       else if (c == "fitting")
       {
          std::string Out;

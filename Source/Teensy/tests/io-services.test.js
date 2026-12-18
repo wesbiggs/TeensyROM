@@ -230,6 +230,16 @@ test('menu programs run their row of IOSMenuSets under the default set', { skip 
     [`${SWIFT} ${WEB}`, `${SWIFT} ${WEB}`, 'none', `${AGENT | SWIFT} ${ALLOW | WEB}`, `${AGENT | SWIFT} ${ALLOW | WEB}`]);
 });
 
+// A page with one service in it goes straight to that service's handler, unless that handler answers more of the page than the
+// map gives it (GeoRAM's IO2, the mouse's IO1); a page with two goes through the table.
+test('a page with one service goes straight to its handler', { skip }, () => {
+  assert.deepEqual(run('tr-plus', ['direct 0 0', `direct ${MIDI} 0`, `direct ${SWIFT | REU} 0`, `direct ${KERNAL | SWIFT} 0`,
+    `direct ${KERNAL | REU} 0`, `direct ${KERNAL | SWIFT | REU} 0`, `direct ${MOUSE} 0`, `direct ${GEORAM | MOUSE} 0`,
+    `direct ${AGENT} 0`, `direct ${KREPL} 0`]),
+  ['none / none', 'MIDI / none', 'SwiftLink / REU', 'table / TDrive KERNAL', 'TDrive KERNAL / table', 'table / table',
+    'none / USB Mouse', 'GeoRAM / table', 'TDrive Agent / TDrive Agent', 'none / none']);
+});
+
 function sourceHex(file, name) {
   const text = fs.readFileSync(path.join(COMMON, file), 'utf8');
   const m = new RegExp(`#define\\s+${name}\\s+(0x[0-9a-fA-F]+|\\d+)`).exec(text);
