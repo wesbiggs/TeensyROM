@@ -115,6 +115,11 @@ FLASHMEM ATRespCode StrToIPToEE(char* Arg, uint8_t EEPaddress)
 
 FLASHMEM ATRespCode AT_BROWSE(char* CmdArg)
 {  //ATBROWSE   Enter Browser mode
+   if (!SwiftLinkWeb)
+   {  //Multi IO's SwiftLink without the browser took none of its buffers
+      AddToPETSCIIStrToRxQueueLN("Browser is off in Special IO");
+      return ATRC_ERROR;
+   }
    EthernetInit(SendASCIIStrImmediateLN);
    SendBrowserCommandsImmediate();
    UnPausePage();

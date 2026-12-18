@@ -2,7 +2,8 @@
 // The "Multi IO" Special IO: the services the TeensyROM emulates beside the menu (MIDI, SwiftLink, the REU, GeoRAM, Kernal
 // Replace, TDrive, Debug, the USB mouse), run together as one set. With None it is all the Special IO list holds, so the settings
 // page shows it as Special IO On / Off (key a), and keys h-o set each service. The set is two bytes in EEPROM (eepAdMultiIOMask
-// and eepAdMultiIOMask2, RegMultiIOBits in Menu_Regs.h), its settings a third (eepAdMultiIOCfg: the MIDI type).
+// and eepAdMultiIOMask2, RegMultiIOBits in Menu_Regs.h), its settings a third (eepAdMultiIOCfg: the MIDI type, and
+// whether SwiftLink has the browser).
 //
 // This file is the IO map that decides which sets can run: which IO1 / IO2 registers each service answers, and what else only
 // one service can hold (the bus snoop, the cycle hook, the interrupt lines, the RAM banks). IOS_Map() also builds the table the
@@ -40,7 +41,7 @@ static const IOSMask IOS_BoardBits = mioMIDI | mioSwiftLink | mioGeoRAM | mioUSB
    ;
 
 #define IOS_TDriveBits   (mioTDriveKernal | mioTDriveAgent)
-#define IOS_SavedCfgBits (miocMIDITypeMask)
+#define IOS_SavedCfgBits (miocMIDITypeMask | miocSwiftWeb)
 
 // The running set: what "Multi IO" runs, or will run when the menu starts a program (TDriveSwift_Remap, IOH_MultiIO.c). In the
 // menu it is the saved set (InitHndlr_TeensyROM, MultiIOChange). MultiIOLaunchDrop: services the next launch leaves out of the
@@ -200,26 +201,27 @@ static const stcIOSSetting IOSSettings[] =
 {
    { 0, 0, "Off" }, { mioMIDI, miocMIDIDatel, "Datel/Siel" }, { mioMIDI, miocMIDISequential, "Sequential" },
       { mioMIDI, miocMIDIPassport, "Passport/Sent" }, { mioMIDI, miocMIDINamesoftIRQ, "Namesoft IRQ" },   //  0 h MIDI
-   { 0, 0, "Off" }, { mioSwiftLink, 0, "On" },                                                            //  5 i SwiftLink
-   { 0, 0, "Off" }, { mioREU, 0, "On" },                                                                  //  7 j REU (no size: it
+   { 0, 0, "Off" }, { mioSwiftLink, 0, "On" }, { mioSwiftLink, miocSwiftWeb, "Web" },                     //  5 i SwiftLink: On is
+   //    a terminal without the browser (a 64 KB queue), Web adds ATBROWSE and its 320 KB queue
+   { 0, 0, "Off" }, { mioREU, 0, "On" },                                                                  //  8 j REU (no size: it
    //    takes what RAM the rest of the set leaves, up to 512 KB, and upstream PR 135's /reu.cfg can set it too)
-   { 0, 0, "Off" }, { mioGeoRAM, 0, "On" },                                                               //  9 k GeoRAM
-   { 0, 0, "Off" }, { mioKernalReplace, 0, "On" },                                                        // 11 l Kernal Replace
-   { 0, 0, "Off" }, { mioTDriveKernal, 0, "KERNAL" }, { mioTDriveAgent, 0, "Agent" },                     // 13 m TDrive
-   { 0, 0, "Off" }, { mioDebug, 0, "On" },                                                                // 16 n Debug
-   { 0, 0, "Off" }, { mioUSBMouse, 0, "On" },                                                             // 18 o USB Mouse
+   { 0, 0, "Off" }, { mioGeoRAM, 0, "On" },                                                               // 10 k GeoRAM
+   { 0, 0, "Off" }, { mioKernalReplace, 0, "On" },                                                        // 12 l Kernal Replace
+   { 0, 0, "Off" }, { mioTDriveKernal, 0, "KERNAL" }, { mioTDriveAgent, 0, "Agent" },                     // 14 m TDrive
+   { 0, 0, "Off" }, { mioDebug, 0, "On" },                                                                // 17 n Debug
+   { 0, 0, "Off" }, { mioUSBMouse, 0, "On" },                                                             // 19 o USB Mouse
 };
 
 static const stcIOSRow IOSRows[mrowNum] =   // in RegMultiIORows order
 {
    { mioMIDI,          miocMIDITypeMask,  0, 5, 13 },
-   { mioSwiftLink,     0,                 5, 2,  3 },
-   { mioREU,           0,                 7, 2,  3 },
-   { mioGeoRAM,        0,                 9, 2,  3 },
-   { mioKernalReplace, 0,                11, 2,  3 },
-   { IOS_TDriveBits,   0,                13, 3,  6 },
-   { mioDebug,         0,                16, 2,  3 },
-   { mioUSBMouse,      0,                18, 2,  3 },
+   { mioSwiftLink,     miocSwiftWeb,      5, 3,  3 },
+   { mioREU,           0,                 8, 2,  3 },
+   { mioGeoRAM,        0,                10, 2,  3 },
+   { mioKernalReplace, 0,                12, 2,  3 },
+   { IOS_TDriveBits,   0,                14, 3,  6 },
+   { mioDebug,         0,                17, 2,  3 },
+   { mioUSBMouse,      0,                19, 2,  3 },
 };
 
 // The setting a row is at, as an index into IOSSettings
@@ -292,7 +294,7 @@ static inline IOSMask IOS_MenuSet(uint8_t Assoc, uint8_t *Cfg)
 {
    switch (Assoc)
    {
-      case MIO_SwiftLink:      return mioSwiftLink;
+      case MIO_SwiftLink:      *Cfg |= miocSwiftWeb; return mioSwiftLink;   // as the SwiftLink Special IO: with the browser
       case MIO_USBMouse:       return mioUSBMouse;
       case MIO_REU:            return mioREU & IOS_BoardBits;
       case MIO_MIDIDatel:      *Cfg = (*Cfg & ~miocMIDITypeMask) | miocMIDIDatel;      return mioMIDI;

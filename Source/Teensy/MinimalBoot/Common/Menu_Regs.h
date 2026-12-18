@@ -205,12 +205,13 @@ enum RegMultiIOCfgMasks  // eepAdMultiIOCfg: settings of services in the Multi I
    miocMIDISequential  = 1,          //    Sequential $DE00-$DE03
    miocMIDIPassport    = 2,          //    Passport/Sentech $DE08-$DE09
    miocMIDINamesoftIRQ = 3,          //    Namesoft $DE00-$DE03, IRQ
+   miocSwiftWeb        = 0b00000100, // SwiftLink with the browser (ATBROWSE) and its 320 KB queue; clear: a terminal, 64 KB
 };
 
 enum RegMultiIORows  // wRegMultiIOToggle: the rows of the settings page, keys h-o, in key order (IOServices.h IOSRows)
 {
    mrowMIDI            = 0,          // h  Off, Datel/Siel, Sequential, Passport/Sent, Namesoft IRQ
-   mrowSwiftLink       = 1,          // i  Off, On
+   mrowSwiftLink       = 1,          // i  Off, On (no browser), Web (with the browser)
    mrowREU             = 2,          // j  Off, On
    mrowGeoRAM          = 3,          // k  Off, On
    mrowKernalReplace   = 4,          // l  Off, On

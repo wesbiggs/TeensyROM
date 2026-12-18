@@ -38,6 +38,7 @@ function run(board, lines) {
 
 const MIDI = 1, SWIFT = 2, REU = 4, GEORAM = 8, MOUSE = 16, KERNAL = 32, AGENT = 64, KREPL = 128, DEBUG = 256;
 const DATEL = 0, SEQUENTIAL = 1, PASSPORT = 2, NAMESOFT = 3;
+const WEB = 4;   // cfg: SwiftLink with the browser
 const TYPES = [DATEL, SEQUENTIAL, PASSPORT, NAMESOFT];
 const ROW = { midi: 0, swift: 1, reu: 2, georam: 3, krepl: 4, tdrive: 5, debug: 6, mouse: 7 };
 
@@ -103,6 +104,10 @@ test('each row steps through its settings, skipping those that do not fit, and b
   assert.deepEqual(steps('tr-plus', 0, 0, ROW.midi, 5), ['1 0', '1 1', '1 2', '1 3', '0 3']);
   assert.deepEqual(steps('tr-plus', SWIFT, 0, ROW.midi, 2), [`${SWIFT | MIDI} ${PASSPORT}`, `${SWIFT} ${PASSPORT}`]);
   assert.deepEqual(steps('tr-plus', 0, 0, ROW.reu, 2), [`${REU} 0`, '0 0'], 'the REU is On or Off, with no size');
+  assert.deepEqual(steps('tr-plus', 0, 0, ROW.swift, 3), [`${SWIFT} 0`, `${SWIFT} ${WEB}`, `0 ${WEB}`],
+    'SwiftLink: On (a terminal), Web (with the browser), Off');
+  assert.deepEqual(steps('tr', MIDI, PASSPORT, ROW.swift, 2), [`${MIDI | SWIFT} ${PASSPORT}`, `${MIDI | SWIFT} ${PASSPORT | WEB}`],
+    'the browser bit leaves the MIDI type alone');
   assert.deepEqual(steps('tr-plus', 0, 0, ROW.tdrive, 3), [`${KERNAL} 0`, `${AGENT} 0`, '0 0']);
   assert.deepEqual(steps('tr-plus', KREPL, 0, ROW.tdrive, 2), [`${KREPL | AGENT} 0`, `${KREPL} 0`],
     'with Kernal Replace on, TDrive skips KERNAL');
@@ -131,6 +136,7 @@ test('the settings fields: Special IO On / Off, then each row in key order, each
     ['On', 'Passport/Sent', 'On', '--', '--', '--', 'KERNAL', 'Off', 'On']);
   assert.deepEqual(parse(run('tr-plus', [`describe 1 ${REU | KREPL | DEBUG} ${DATEL}`])[0]),
     ['On', '--', 'Off', 'On', '--', 'On', '--', 'On', 'Off'], 'beside the REU only the TDrive KERNAL would fit, and Kernal Replace holds the snoop');
+  assert.deepEqual(parse(run('tr-plus', [`describe 1 ${SWIFT} ${WEB}`])[0])[2], 'Web');
   assert.deepEqual(parse(run('tr', [`describe 0 ${AGENT} ${NAMESOFT}`])[0]),
     ['Off', 'Off', 'Off', '--', '--', '--', 'Agent', 'Off', 'Off']);
 });
@@ -163,7 +169,7 @@ test('the a/A list holds Special IO Off and On only', { skip }, () => {
 test('menu programs have sets that fit on their own', { skip }, () => {
   const sets = ['MIO_SwiftLink', 'MIO_USBMouse', 'MIO_REU', 'MIO_MIDIDatel', 'MIO_MIDISequential', 'MIO_MIDIPassport', 'MIO_TDrive'];
   assert.deepEqual(run('tr-plus', sets.map((s) => `menuset ${s}`)),
-    [`${SWIFT} 0`, `${MOUSE} 0`, `${REU} 0`, `${MIDI} ${DATEL}`, `${MIDI} ${SEQUENTIAL}`, `${MIDI} ${PASSPORT}`, `${KERNAL} 0`]);
+    [`${SWIFT} ${WEB}`, `${MOUSE} 0`, `${REU} 0`, `${MIDI} ${DATEL}`, `${MIDI} ${SEQUENTIAL}`, `${MIDI} ${PASSPORT}`, `${KERNAL} 0`]);
   assert.deepEqual(run('tr', ['menuset MIO_TDrive', 'menuset MIO_REU']), [`${AGENT} 0`, '0 0']);
   for (const board of ['tr', 'tr-plus']) {
     for (const line of run(board, sets.map((s) => `menuset ${s}`)).filter((l) => l !== '0 0')) {
@@ -220,13 +226,13 @@ test('the IO map agrees with the registers the handlers answer', { skip }, () =>
 
 test('saved bytes that were never written, or a set that cannot run here, run nothing', { skip }, () => {
   for (const board of ['tr', 'tr-plus']) {
-    assert.deepEqual(run(board, ['saved 255 255 255', 'saved 0 0 0', 'saved 0 2 0']), ['0 3', '0 0', '0 0'],
+    assert.deepEqual(run(board, ['saved 255 255 255', 'saved 0 0 0', 'saved 0 2 0']), [`0 ${3 | WEB}`, '0 0', '0 0'],
       'unwritten bytes or bits past Debug');
     assert.deepEqual(run(board, ['saved 0 1 0']), [`${DEBUG} 0`], 'Debug lives in the second byte');
   }
   assert.deepEqual(run('tr-plus', [`saved ${KERNAL | AGENT} 0 0`, `saved ${KERNAL | KREPL} 0 0`]), ['0 0', '0 0']);
-  assert.deepEqual(run('tr-plus', [`saved ${REU | KERNAL} 0 ${4 | SEQUENTIAL}`, `saved ${GEORAM} 0 0`]),
-    [`${REU | KERNAL} ${SEQUENTIAL}`, `${GEORAM} 0`], 'cfg bits past the MIDI type are dropped');
+  assert.deepEqual(run('tr-plus', [`saved ${REU | KERNAL} 0 ${8 | WEB | SEQUENTIAL}`, `saved ${GEORAM} 0 0`]),
+    [`${REU | KERNAL} ${WEB | SEQUENTIAL}`, `${GEORAM} 0`], 'cfg bits past the MIDI type and the browser are dropped');
   // the TR has only the agent, so it keeps that from a TR+ set
   assert.deepEqual(run('tr', [`saved ${KERNAL | AGENT} 0 0`]), [`${AGENT} 0`]);
   assert.deepEqual(run('tr', [`saved ${GEORAM | MOUSE} 0 0`, `saved ${REU} 0 0`]), [`${GEORAM | MOUSE} 0`, '0 0']);

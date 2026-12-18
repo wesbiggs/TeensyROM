@@ -33,8 +33,8 @@ A Special IO is saved by its number, so new entries only go at the end of the se
 | Bit | Service | Boards | Key |
 |---|---|---|---|
 | 0 | MIDI, of the type in the config byte | TR, TR+ | h |
-| 1 | SwiftLink / Turbo232 | TR, TR+ | i |
-| 2 | REU, 128 or 512 KB | TR+ | j |
+| 1 | SwiftLink / Turbo232: On is a terminal, Web adds the browser | TR, TR+ | i |
+| 2 | REU, up to 512 KB of what the set leaves | TR+ | j |
 | 3 | GeoRAM | TR, TR+ | k |
 | 4 | USB Mouse, without the TR block device | TR, TR+ | o |
 | 5 | TDrive KERNAL | TR+ | m |
@@ -42,7 +42,7 @@ A Special IO is saved by its number, so new entries only go at the end of the se
 | 7 | Kernal Replace | TR+ | l |
 | 8 | Debug | TR, TR+ | n |
 
-`eepAdMultiIOCfg` (4242) holds the MIDI type in bits 0-1. `eepAdMultiIOVer` (4243) marks which layout the bytes are in (version 4); any other value resets them once, as above. Upstream resets every setting for a change like this by bumping `eepSettingsVer` (PR 137); this branch doesn't have that split yet, so once it does, a release with Multi IO bumps `eepSettingsVer` and the Multi IO reset goes. The bytes are always read through `IOS_SavedMask` / `IOS_SavedCfg`, so bytes that were never written, or a set that can't run on this board, run nothing. They sit past 4235-4240, where the MPE.TRH extension keeps its desktop settings, and so do TDrive's two device numbers (`eepAdTDriveDevs`, 4245-4246).
+`eepAdMultiIOCfg` (4242) holds the MIDI type in bits 0-1 and, in bit 2 (`miocSwiftWeb`), whether SwiftLink has the browser. With it (Web, and the SwiftLink Special IO and menu programs) SwiftLink takes its 320 KB queue and the browser's link and history buffers, as today; without it (On) it takes a 64 KB queue and refuses ATBROWSE, which leaves the RAM to the REU. 64 KB is a guess, not yet measured; in both cases SwiftLink now reads from the network only what its queue has room for, so a full queue holds the host back instead of dropping bytes. `eepAdMultiIOVer` (4243) marks which layout the bytes are in (version 4); any other value resets them once, as above. Upstream resets every setting for a change like this by bumping `eepSettingsVer` (PR 137); this branch doesn't have that split yet, so once it does, a release with Multi IO bumps `eepSettingsVer` and the Multi IO reset goes. The bytes are always read through `IOS_SavedMask` / `IOS_SavedCfg`, so bytes that were never written, or a set that can't run on this board, run nothing. They sit past 4235-4240, where the MPE.TRH extension keeps its desktop settings, and so do TDrive's two device numbers (`eepAdTDriveDevs`, 4245-4246).
 
 ## What fits
 

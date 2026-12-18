@@ -133,6 +133,7 @@ FLASHMEM void InitHndlr_MultiIO()
    {
       MIO_IO1Fn[1] = &IO1Hndlr_SwiftLink;
       IOHndlr_MultiIO.CycleHndlr = &CycleHndlr_SwiftLink;   // read by the ISR only once CurrentIOHandler is Multi IO
+      SwiftLinkWeb = (Cfg & miocSwiftWeb) != 0;   // without the browser: a smaller queue and none of its buffers
       InitHndlr_SwiftLink();
    }
    if (Mask & mioUSBMouse)
