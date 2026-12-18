@@ -22,7 +22,7 @@ The firmware sends the nine fields (`rsstMultiIO`); the page holds the keys and 
 
 ## The Special IO list
 
-The a/A list is just None (Off) and Multi IO (On). The other handlers stay in the firmware for programs and launches that ask for them by name (GEOS, the C128 launch). A setting saved by an earlier build moves over once, on the first start (`MultiIOMigrateEEPROM`, `IOS_MigrateIOH`): a single service becomes Special IO On with that service, TDrive 0.9.0.80/81's TDrive combinations become the same set, and anything that can't run here becomes Off.
+The a/A list is just None (Off) and Multi IO (On). The other handlers stay in the firmware for programs and launches that ask for them by name (GEOS, the C128 launch). Settings saved by an earlier build aren't carried over: on the first start after the update, Special IO is Off and the set is empty (`MultiIOResetEEPROM`).
 
 A Special IO is saved by its number, so new entries only go at the end of the selectable list. Right after USB Mouse this build holds `IOH_UsbKbd`, the number upstream PR 124 gives USB Keyboard, in every build; it runs as None until that handler comes. TDrive, TDrive Agent and Multi IO follow it, so their numbers stay put when USB Keyboard lands. The Multi IO builds before this one had them one earlier, and the move above shifts a setting they saved. Their set starts empty once, since its old bytes sit in MPE.TRH's range.
 
@@ -42,7 +42,7 @@ A Special IO is saved by its number, so new entries only go at the end of the se
 | 7 | Kernal Replace | TR+ | l |
 | 8 | Debug | TR, TR+ | n |
 
-`eepAdMultiIOCfg` (4242) holds the MIDI type in bits 0-1 and the REU size in bit 2 (`miocREU128`). `eepAdMultiIOVer` (4243) marks which layout the bytes are in, so the move above runs once (version 3). The bytes are always read through `IOS_SavedMask` / `IOS_SavedCfg`, so bytes that were never written, or a set that can't run on this board, run nothing. They sit past 4235-4240, where the MPE.TRH extension keeps its desktop settings, and so do TDrive's two device numbers (`eepAdTDriveDevs`, 4245-4246).
+`eepAdMultiIOCfg` (4242) holds the MIDI type in bits 0-1 and the REU size in bit 2 (`miocREU128`). `eepAdMultiIOVer` (4243) marks which layout the bytes are in (version 4); any other value resets them once, as above. Upstream resets every setting for a change like this by bumping `eepSettingsVer` (PR 137); this branch doesn't have that split yet, so once it does, a release with Multi IO bumps `eepSettingsVer` and the Multi IO reset goes. The bytes are always read through `IOS_SavedMask` / `IOS_SavedCfg`, so bytes that were never written, or a set that can't run on this board, run nothing. They sit past 4235-4240, where the MPE.TRH extension keeps its desktop settings, and so do TDrive's two device numbers (`eepAdTDriveDevs`, 4245-4246).
 
 ## What fits
 

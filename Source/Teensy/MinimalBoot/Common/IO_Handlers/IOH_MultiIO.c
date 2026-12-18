@@ -227,27 +227,19 @@ FLASHMEM void MultiIOLoadSaved()
    MultiIOShowSet();
 }
 
-// setup(), once after an update (eepAdMultiIOVer): move a Special IO saved by an older build over (IOS_MigrateIOH), and give the
-// Multi IO bytes values this build wrote, so a byte an older build never wrote never reads as a set. The Multi IO builds before
-// MultiIOEEPVer 3 kept their bytes at 4237-4240, where the MPE.TRH extension keeps its settings; their version byte (4239) is read
-// here once, only to tell their Special IO numbering from TDrive 0.9.0.80/81's, and nothing is written there. Their set isn't
-// carried over, since MPE.TRH may have written those bytes since: Multi IO starts with an empty set and the MIDI type Datel.
-#define eepAdMultiIOVerOld 4239
-FLASHMEM void MultiIOMigrateEEPROM()
+// setup(), once when eepAdMultiIOVer isn't MultiIOEEPVer (an update from a build with an older layout, or from one without Multi
+// IO): Special IO Off and an empty set, rather than reading older values into a newer meaning. Upstream resets every setting for
+// this by bumping eepSettingsVer (PR 137); this branch doesn't have that split yet, and a new eepMagicNum would stop the extension
+// hosts that compare all of it. Once it does, a release with Multi IO bumps eepSettingsVer and this goes.
+FLASHMEM void MultiIOResetEEPROM()
 {
    if (EEPROM.read(eepAdMultiIOVer) == MultiIOEEPVer) return;
-   uint8_t Ver = EEPROM.read(eepAdMultiIOVerOld);
-   if (Ver != 1 && Ver != 2) Ver = 0;   // TDrive 0.9.0.80/81, or a build without Multi IO
-   IOSMask Mask = 0;
-   uint8_t Cfg = 0;
-   const uint8_t Saved = EEPROM.read(eepAdNextIOHndlr);
-   const uint8_t Ioh = IOS_MigrateIOH(Saved, Ver, &Mask, &Cfg);
-   if (Ioh != Saved) EEPROM.write(eepAdNextIOHndlr, Ioh);
-   EEPROM.write(eepAdMultiIOMask, (uint8_t)Mask);
-   EEPROM.write(eepAdMultiIOMask2, (uint8_t)(Mask >> 8));
-   EEPROM.write(eepAdMultiIOCfg, Cfg);
+   EEPROM.write(eepAdNextIOHndlr, IOH_None);
+   EEPROM.write(eepAdMultiIOMask, 0);
+   EEPROM.write(eepAdMultiIOMask2, 0);
+   EEPROM.write(eepAdMultiIOCfg, 0);
    EEPROM.write(eepAdMultiIOVer, MultiIOEEPVer);
-   Serial.printf("Multi IO settings: Special IO %u -> %u, set %03x\n", Saved, Ioh, Mask);
+   Serial.println("Multi IO settings reset: Special IO Off, no services");
 }
 
 // rsMultiIOChange (wRegMultiIOToggle): step one row of the set to its next setting that fits (IOS_StepRow) and save it, so what

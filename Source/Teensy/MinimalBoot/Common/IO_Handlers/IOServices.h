@@ -273,7 +273,9 @@ static inline bool IOS_RowCanRun(IOSMask Mask, uint8_t Cfg, uint8_t Row)
 
 // ---- Saved settings ----------------------------------------------------------------------------------------------------------
 // The set and cfg as they can run. A set saved by another board or build may not fit here: that runs nothing, rather than a set
-// that collides. (MultiIOMigrateEEPROM gives bytes an older build never wrote their values before anything reads them.)
+// that collides. MultiIOEEPVer is the layout of the Multi IO bytes: on any other value in eepAdMultiIOVer, MultiIOResetEEPROM
+// (IOH_MultiIO.c) puts Special IO Off and clears the set once, rather than reading older values into a newer meaning.
+#define MultiIOEEPVer 4
 static inline uint8_t IOS_SavedCfg(uint8_t Raw) { return Raw & IOS_SavedCfgBits; }
 static inline IOSMask IOS_SavedMask(uint8_t Lo, uint8_t Hi, uint8_t Cfg)
 {
@@ -282,41 +284,7 @@ static inline IOSMask IOS_SavedMask(uint8_t Lo, uint8_t Hi, uint8_t Cfg)
    return (Raw & ~((1u << IOS_NumServices) - 1)) || !IOS_Fits(Mask, Cfg) ? 0 : Mask;
 }
 
-// ---- Handlers and menu programs as sets --------------------------------------------------------------------------------------
-// The services a single-service or TDrive handler runs, with its MIDI type or REU size put in *Cfg (512 KB, as the REU Special
-// IO allocates). 0 when it is none of them (a cartridge, ASID, Multi IO...). For the settings an older build saved.
-static inline IOSMask IOS_MaskOf(uint8_t ioh, uint8_t *Cfg)
-{
-   uint8_t Type;
-   switch (ioh)
-   {
-      case IOH_Swiftlink:        return mioSwiftLink;
-      case IOH_MIDI_Datel:       Type = miocMIDIDatel;       break;
-      case IOH_MIDI_Sequential:  Type = miocMIDISequential;  break;
-      case IOH_MIDI_Passport:    Type = miocMIDIPassport;    break;
-      case IOH_MIDI_NamesoftIRQ: Type = miocMIDINamesoftIRQ; break;
-#ifdef Fab04_REU
-      case IOH_REU:              *Cfg &= ~miocREU128; return mioREU;
-      case IOH_REU_TRPage:       *Cfg &= ~miocREU128; return mioREU | mioUSBMouse;
-#endif
-#ifdef Fab04_KernalReplace
-      case IOH_KernalReplace:    return mioKernalReplace;
-#endif
-      case IOH_Debug:            return mioDebug;
-      case IOH_GeoRAM:           return mioGeoRAM | mioUSBMouse;
-      case IOH_USBMouse:         return mioUSBMouse;
-#ifdef Fab04_TDrive
-      case IOH_TDrive:           return mioTDriveKernal;
-#endif
-#ifdef TDrive_Agent
-      case IOH_TDriveAgent:      return mioTDriveAgent;
-#endif
-      default:                   return 0;
-   }
-   *Cfg = (*Cfg & ~miocMIDITypeMask) | Type;
-   return mioMIDI;
-}
-
+// ---- Menu programs as sets ----------------------------------------------------------------------------------------------
 // A menu program's own set (StructMenuItem.IOHndlrAssoc from IOH_MIOSet: enumMenuMIOSets), with its MIDI type or REU size in
 // *Cfg. 0 for anything else. TDrive Config gets the TDrive this board runs.
 static inline IOSMask IOS_MenuSet(uint8_t Assoc, uint8_t *Cfg)
@@ -344,57 +312,9 @@ static inline IOSMask IOS_LaunchMask(IOSMask DefaultMask, IOSMask ProgMask)
    return ProgMask | (DefaultMask & IOS_LaunchKeep) | ((ProgMask & mioSwiftLink) ? (DefaultMask & mioREU) : 0);
 }
 
-// ---- Older settings --------------------------------------------------------------------------------------------------------
-// Once, on the first start after an update (MultiIOMigrateEEPROM, IOH_MultiIO.c): the Special IO an older build saved, as None or
-// Multi IO and a set. Ver says which numbering the saved byte uses above USB Mouse; below it every build agrees.
-//  - Ver 0, TDrive 0.9.0.80/81: TDrive, TDrive+SwiftLink, TDrive+SwiftLink+REU, TDrive+REU, TDrive Agent on the TR+; the agent alone
-//    on the TR. The combinations become Multi IO with the same services.
-//  - Ver 1 and 2, the Multi IO builds before USB Keyboard's slot: TDrive (TR+), TDrive Agent, Multi IO. Each now sits one later.
-// This build holds IOH_UsbKbd right after USB Mouse, where upstream PR 124 puts USB Keyboard, so the numbers after it never move again.
-// (A board coming from an upstream build with USB Keyboard saved reads that number as TDrive, as Ver 0 has it.) Then each single
-// service becomes the set, since the a/A list now holds None and Multi IO only; anything else becomes None. *Mask and *Cfg come in
-// as saved.
-#define MultiIOEEPVer 3
-static inline uint8_t IOS_MigrateIOH(uint8_t Saved, uint8_t Ver, IOSMask *Mask, uint8_t *Cfg)
-{
-   if (Saved > IOH_USBMouse)
-   {
-      const int Old = (int)Saved - IOH_USBMouse;   // 1 on: the first entry after USB Mouse in the older build
-      if (Ver >= 1)
-      {
-#ifdef Fab04_TDrive
-         static const uint8_t Was[] = { IOH_TDrive, IOH_TDriveAgent, IOH_MultiIO };
-#else
-         static const uint8_t Was[] = { IOH_TDriveAgent, IOH_MultiIO };
-#endif
-         Saved = (Old <= (int)sizeof(Was)) ? Was[Old - 1] : (uint8_t)IOH_None;
-      }
-      else
-      {
-#if defined(Fab04_TDrive) && defined(Fab04_REU)
-         static const IOSMask OldSets[3] = { mioTDriveKernal | mioSwiftLink, mioTDriveKernal | mioSwiftLink | mioREU, mioTDriveKernal | mioREU };
-         if (Old >= 2 && Old <= 4)
-         {
-            *Mask = OldSets[Old - 2];
-            *Cfg &= ~miocREU128;
-            return IOH_MultiIO;
-         }
-         Saved = (uint8_t)((Old == 1) ? IOH_TDrive : (Old == 5) ? IOH_TDriveAgent : IOH_None);
-#else
-         Saved = (uint8_t)((Old == 1) ? IOH_TDriveAgent : IOH_None);
-#endif
-      }
-   }
-   if (Saved == IOH_None || Saved == IOH_MultiIO) return Saved;
-   uint8_t c = *Cfg;
-   const IOSMask m = IOS_MaskOf(Saved, &c);
-   if (m && IOS_Fits(m, c)) { *Mask = m; *Cfg = c; return IOH_MultiIO; }
-   return IOH_None;
-}
-
 // ---- The Special IO list ---------------------------------------------------------------------------------------------------
 // None (Special IO Off) and Multi IO (On). The single-service and TDrive handlers stay, for GEOS, the C128's agent, the menu's
-// own programs that aren't Multi IO sets and older settings, but every service is chosen in Multi IO now.
+// own programs that aren't Multi IO sets, but every service is chosen in Multi IO now.
 static inline bool IOS_InList(uint8_t ioh) { return ioh == IOH_None || ioh == IOH_MultiIO; }
 
 // rwRegNextIOHndlr written with Written while it held Old, LastSelectable being the end of the list. The settings page steps

@@ -164,7 +164,7 @@ enum InternalEEPROMmap
    // 4235-4240: the MPE.TRH extension's desktop settings (upstream PR 137); TDrive and Multi IO start past them
    eepAdMultiIOMask   = 4241, // (1:uint8_t)    services run by the "Multi IO" Special IO, RegMultiIOBits 0-7 (read through IOS_SavedMask)
    eepAdMultiIOCfg    = 4242, // (1:uint8_t)    their settings, see RegMultiIOCfgMasks (0: MIDI type Datel, REU 512 KB)
-   eepAdMultiIOVer    = 4243, // (1:uint8_t)    MultiIOEEPVer once MultiIOMigrateEEPROM() has moved older settings over (0 on older settings)
+   eepAdMultiIOVer    = 4243, // (1:uint8_t)    MultiIOEEPVer, the layout of these bytes; any other value resets them once (MultiIOResetEEPROM)
    eepAdMultiIOMask2  = 4244, // (1:uint8_t)    RegMultiIOBits 8-15 (from MultiIOEEPVer 2)
    eepAdTDriveDevs    = 4245, // (2:uint8_t x2)  TDrive KERNAL device numbers of the SD / USB units, 0 = default (TD_DEV0/1)
    eepAdNext          = 4247, // Next address to be used

@@ -10,12 +10,10 @@
 //   describe ON MASK CFG     the rsstMultiIO fields, each in quotes, space separated, then the bytes they take
 //   list                     the a/A list from IOH_None, stepping up until it wraps
 //   step OLD NEW             rwRegNextIOHndlr after the settings page writes NEW over OLD
-//   maskof IOH               "MASK CFG" the set a single-service or TDrive handler runs, from cfg 0
 //   menuset MIO              "MASK CFG" a menu program's own set (IOS_MenuSet), from cfg 0
 //   launch DEFMASK MIO       the set a menu program with that set runs with under the default set DEFMASK, and "fits" or "no"
 //   describesize             IOS_DescribeSize
 //   saved LO HI RAWCFG       "MASK CFG" the set and cfg that saved EEPROM bytes run (IOS_SavedMask, IOS_SavedCfg)
-//   migrate IOH VER MASK CFG "IOH MASK CFG" what an older build's saved IOH (a number), set and cfg move to (IOS_MigrateIOH)
 //   num IOH                  the handler's number, as EEPROM saves it
 #include <cstdint>
 #include <cstdio>
@@ -125,12 +123,6 @@ int main()
          do { printf("%s\n", NameOf(ioh)); ioh = IOS_Step(ioh, (uint8_t)(ioh + 1), LastSelectableIOH); } while (ioh != IOH_None);
       }
       else if (c == "step") printf("%s\n", NameOf(IOS_Step((uint8_t)IdOf(A), (uint8_t)IdOf(B), LastSelectableIOH)));
-      else if (c == "maskof")
-      {
-         uint8_t Cfg = 0;
-         const IOSMask Mask = IOS_MaskOf((uint8_t)IdOf(A), &Cfg);
-         printf("%u %u\n", Mask, Cfg);
-      }
       else if (c == "menuset")
       {
          uint8_t Cfg = 0;
@@ -150,13 +142,6 @@ int main()
          printf("%u %u\n", IOS_SavedMask(Num(A), Num(B), Cfg), Cfg);
       }
       else if (c == "num") printf("%d\n", IdOf(A));
-      else if (c == "migrate")
-      {
-         IOSMask Mask = Mask16(C);
-         uint8_t Cfg = Num(D);
-         const uint8_t Ioh = IOS_MigrateIOH(Num(A), Num(B), &Mask, &Cfg);
-         printf("%s %u %u\n", NameOf(Ioh), Mask, Cfg);
-      }
       else { fprintf(stderr, "unknown command %s\n", Cmd); return 1; }
    }
    return 0;
