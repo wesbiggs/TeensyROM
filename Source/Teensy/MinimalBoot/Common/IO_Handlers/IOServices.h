@@ -288,31 +288,75 @@ static inline IOSMask IOS_SavedMask(uint8_t Lo, uint8_t Hi, uint8_t Cfg)
 }
 
 // ---- Menu programs as sets ----------------------------------------------------------------------------------------------
-// A menu program's own set (StructMenuItem.IOHndlrAssoc from IOH_MIOSet: enumMenuMIOSets), with its MIDI type or REU size in
-// *Cfg. 0 for anything else. TDrive Config gets the TDrive this board runs.
+// A menu program names a set (StructMenuItem.IOHndlrAssoc from IOH_MIOSet: enumMenuMIOSets), one row of IOSMenuSets each: its own
+// services and cfg, and what it also takes from the default set while Special IO is On (Keep). A set that "plays well with
+// others" keeps the default's TDrive, Kernal Replace and Debug (the drive and KERNAL the user works with, and the log), and a
+// terminal the default's REU too; a set with Keep 0 runs exactly as listed (the REU tests). A program paired with the REU alone
+// doesn't take the default's SwiftLink: its NMI and queues would only cost it RAM. When the merge doesn't fit, the program's own set
+// runs alone (IOS_LaunchSet).
+#ifndef PROGMEM
+   #define PROGMEM
+#endif
+#define IOS_LaunchKeep (IOS_TDriveBits | mioKernalReplace | mioDebug)
+
+enum enumIOSMenuSetFlags
+{
+   IOSF_BoardTDrive = 0x01,   // its own set has the TDrive this board runs: KERNAL on the TR+, the agent on the TR
+   IOSF_UseDefault  = 0x02,   // runs with the default set as it is when that holds TDrive (TDrive Config)
+};
+
+struct stcIOSMenuSet
+{
+   IOSMask Mask;      // its own services, as well as the board's TDrive with IOSF_BoardTDrive
+   IOSMask Keep;      // what it takes from the default set too, if that fits; 0: exactly its own set
+   uint8_t CfgMask;   // the cfg bits it sets
+   uint8_t Cfg;
+   uint8_t Flags;     // enumIOSMenuSetFlags
+};
+
+static const stcIOSMenuSet IOSMenuSets[] PROGMEM =   // in enumMenuMIOSets order
+{
+   { mioSwiftLink, IOS_LaunchKeep | mioREU, miocSwiftWeb,     miocSwiftWeb,       0 },                  // MIO_SwiftLink: with the
+   //    browser, as the SwiftLink Special IO
+   { mioUSBMouse,  IOS_LaunchKeep,          0,                0,                  0 },                  // MIO_USBMouse
+   { mioREU,       0,                       0,                0,                  0 },                  // MIO_REU: the REU tests
+   { mioMIDI,      IOS_LaunchKeep,          miocMIDITypeMask, miocMIDIDatel,      0 },                  // MIO_MIDIDatel
+   { mioMIDI,      IOS_LaunchKeep,          miocMIDITypeMask, miocMIDISequential, 0 },                  // MIO_MIDISequential
+   { mioMIDI,      IOS_LaunchKeep,          miocMIDITypeMask, miocMIDIPassport,   0 },                  // MIO_MIDIPassport
+   { 0,            IOS_LaunchKeep,          0,                0,                  IOSF_BoardTDrive | IOSF_UseDefault },
+   //    MIO_TDrive: TDrive Config
+   { mioSwiftLink, IOS_LaunchKeep | mioREU, miocSwiftWeb,     miocSwiftWeb,       IOSF_BoardTDrive },   // MIO_SwiftLinkTDrive:
+   //    CCGMS, which downloads to the drive
+};
+static_assert(sizeof(IOSMenuSets) / sizeof(IOSMenuSets[0]) == MIO_NumSets - IOH_MIOSet, "a row of IOSMenuSets for each MIO_ set");
+
+static inline IOSMask IOS_BoardTDrive() { return (IOS_BoardBits & mioTDriveKernal) ? mioTDriveKernal : (IOS_BoardBits & mioTDriveAgent); }
+
+// A menu program's own set, with its cfg bits set in *Cfg. 0 for anything else, or for a set this board can't run (the REU on the TR).
 static inline IOSMask IOS_MenuSet(uint8_t Assoc, uint8_t *Cfg)
 {
-   switch (Assoc)
-   {
-      case MIO_SwiftLink:      *Cfg |= miocSwiftWeb; return mioSwiftLink;   // as the SwiftLink Special IO: with the browser
-      case MIO_USBMouse:       return mioUSBMouse;
-      case MIO_REU:            return mioREU & IOS_BoardBits;
-      case MIO_MIDIDatel:      *Cfg = (*Cfg & ~miocMIDITypeMask) | miocMIDIDatel;      return mioMIDI;
-      case MIO_MIDISequential: *Cfg = (*Cfg & ~miocMIDITypeMask) | miocMIDISequential; return mioMIDI;
-      case MIO_MIDIPassport:   *Cfg = (*Cfg & ~miocMIDITypeMask) | miocMIDIPassport;   return mioMIDI;
-      case MIO_TDrive:         return (IOS_BoardBits & mioTDriveKernal) ? mioTDriveKernal : (IOS_BoardBits & mioTDriveAgent);
-      default:                 return 0;
-   }
+   if (Assoc < IOH_MIOSet || Assoc >= MIO_NumSets) return 0;
+   const stcIOSMenuSet &S = IOSMenuSets[Assoc - IOH_MIOSet];
+   const IOSMask Mask = S.Mask | ((S.Flags & IOSF_BoardTDrive) ? IOS_BoardTDrive() : 0);
+   if (Mask == 0 || (Mask & ~IOS_BoardBits)) return 0;
+   *Cfg = (*Cfg & ~S.CfgMask) | S.Cfg;
+   return Mask;
 }
 
-// The set a menu program runs with while Special IO is On: its own services, the default set's TDrive, Kernal Replace and Debug
-// (the drive and KERNAL the user works with, and the log), and for a SwiftLink program the default's REU too (a terminal may want
-// both). A program paired with the REU alone doesn't get the default's SwiftLink: its NMI and receive queues would only cost it
-// RAM. TDriveSwift_Remap runs the program's own set alone when this doesn't fit.
-#define IOS_LaunchKeep (IOS_TDriveBits | mioKernalReplace | mioDebug)
-static inline IOSMask IOS_LaunchMask(IOSMask DefaultMask, IOSMask ProgMask)
+// The set a menu program runs: Default is the saved set while Special IO is On (0 while it is Off), SavedCfg the saved cfg. False
+// when Assoc is no set this board runs. A program's own TDrive replaces the default's.
+static inline bool IOS_LaunchSet(uint8_t Assoc, IOSMask Default, uint8_t SavedCfg, IOSMask *Mask, uint8_t *Cfg)
 {
-   return ProgMask | (DefaultMask & IOS_LaunchKeep) | ((ProgMask & mioSwiftLink) ? (DefaultMask & mioREU) : 0);
+   uint8_t c = SavedCfg;
+   const IOSMask Own = IOS_MenuSet(Assoc, &c);
+   if (Own == 0) return false;
+   const stcIOSMenuSet &S = IOSMenuSets[Assoc - IOH_MIOSet];
+   if ((S.Flags & IOSF_UseDefault) && (Default & IOS_TDriveBits)) { *Mask = Default; *Cfg = SavedCfg; return true; }
+   const IOSMask Keep = S.Keep & ~((Own & IOS_TDriveBits) ? IOS_TDriveBits : 0);
+   const IOSMask Merged = Own | (Default & Keep);
+   *Mask = IOS_Fits(Merged, c) ? Merged : Own;
+   *Cfg = c;
+   return true;
 }
 
 // ---- The Special IO list ---------------------------------------------------------------------------------------------------

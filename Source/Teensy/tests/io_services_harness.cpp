@@ -11,7 +11,8 @@
 //   list                     the a/A list from IOH_None, stepping up until it wraps
 //   step OLD NEW             rwRegNextIOHndlr after the settings page writes NEW over OLD
 //   menuset MIO              "MASK CFG" a menu program's own set (IOS_MenuSet), from cfg 0
-//   launch DEFMASK MIO       the set a menu program with that set runs with under the default set DEFMASK, and "fits" or "no"
+//   launch DEFMASK MIO CFG   "MASK CFG" the set a menu program with that set runs under the default set DEFMASK and saved CFG
+//                            (IOS_LaunchSet), or "none"
 //   describesize             IOS_DescribeSize
 //   saved LO HI RAWCFG       "MASK CFG" the set and cfg that saved EEPROM bytes run (IOS_SavedMask, IOS_SavedCfg)
 //   num IOH                  the handler's number, as EEPROM saves it
@@ -42,7 +43,7 @@ static const Named Names[] =
    N(IOH_REU), N(IOH_KernalReplace), N(IOH_REU_TRPage), N(IOH_TDrive),
 #endif
    N(IOH_TDriveAgent), N(IOH_MultiIO), N(IOH_TeensyROM), N(IOH_EasyFlash),
-   N(MIO_SwiftLink), N(MIO_USBMouse), N(MIO_REU), N(MIO_MIDIDatel), N(MIO_MIDISequential), N(MIO_MIDIPassport), N(MIO_TDrive),
+   N(MIO_SwiftLink), N(MIO_USBMouse), N(MIO_REU), N(MIO_MIDIDatel), N(MIO_MIDISequential), N(MIO_MIDIPassport), N(MIO_TDrive), N(MIO_SwiftLinkTDrive),
 #undef N
 };
 
@@ -131,9 +132,10 @@ int main()
       }
       else if (c == "launch")
       {
-         uint8_t Cfg = 0;
-         const IOSMask Mask = IOS_LaunchMask(Mask16(A), IOS_MenuSet((uint8_t)IdOf(B), &Cfg));
-         printf("%u %s\n", Mask, IOS_Fits(Mask, Cfg) ? "fits" : "no");
+         IOSMask Mask;
+         uint8_t Cfg;
+         if (IOS_LaunchSet((uint8_t)IdOf(B), Mask16(A), Num(C), &Mask, &Cfg)) printf("%u %u\n", Mask, Cfg);
+         else printf("none\n");
       }
       else if (c == "describesize") printf("%d\n", (int)IOS_DescribeSize);
       else if (c == "saved")

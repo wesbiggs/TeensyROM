@@ -534,8 +534,8 @@ enum enumIOHandlers //Synch order/qty with IOHandler[] (IOHandlers.h)
    IOH_Num_Handlers       //always last
 };
 
-// StructMenuItem.IOHndlrAssoc from IOH_MIOSet up: the program runs as Multi IO with this set (IOS_MenuSet, IOServices.h), plus
-// the default set's TDrive, Kernal Replace and Debug when Special IO is On (TDriveSwift_Remap, IOH_MultiIO.c)
+// StructMenuItem.IOHndlrAssoc from IOH_MIOSet up: the program runs as Multi IO with this set, merged with some of the default set
+// when Special IO is On (IOSMenuSets and IOS_LaunchSet in IOServices.h, one row each, in this order)
 #define IOH_MIOSet 0x80
 enum enumMenuMIOSets
 {
@@ -546,6 +546,8 @@ enum enumMenuMIOSets
    MIO_MIDISequential,
    MIO_MIDIPassport,
    MIO_TDrive,            //TDrive KERNAL on the TR+, the agent on the TR; runs with the default set when that has TDrive
+   MIO_SwiftLinkTDrive,   //SwiftLink with the board's TDrive (CCGMS)
+   MIO_NumSets            //always last
 };
 
 #define LastSelectableIOH  IOH_USBMouse  //127 max.  Used in IOH_TeensyROM.c for Special IO display/select

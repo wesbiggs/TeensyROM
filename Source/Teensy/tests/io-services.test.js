@@ -167,9 +167,11 @@ test('the a/A list holds Special IO Off and On only', { skip }, () => {
 });
 
 test('menu programs have sets that fit on their own', { skip }, () => {
-  const sets = ['MIO_SwiftLink', 'MIO_USBMouse', 'MIO_REU', 'MIO_MIDIDatel', 'MIO_MIDISequential', 'MIO_MIDIPassport', 'MIO_TDrive'];
+  const sets = ['MIO_SwiftLink', 'MIO_USBMouse', 'MIO_REU', 'MIO_MIDIDatel', 'MIO_MIDISequential', 'MIO_MIDIPassport', 'MIO_TDrive',
+    'MIO_SwiftLinkTDrive'];
   assert.deepEqual(run('tr-plus', sets.map((s) => `menuset ${s}`)),
-    [`${SWIFT} ${WEB}`, `${MOUSE} 0`, `${REU} 0`, `${MIDI} ${DATEL}`, `${MIDI} ${SEQUENTIAL}`, `${MIDI} ${PASSPORT}`, `${KERNAL} 0`]);
+    [`${SWIFT} ${WEB}`, `${MOUSE} 0`, `${REU} 0`, `${MIDI} ${DATEL}`, `${MIDI} ${SEQUENTIAL}`, `${MIDI} ${PASSPORT}`, `${KERNAL} 0`,
+      `${SWIFT | KERNAL} ${WEB}`]);
   assert.deepEqual(run('tr', ['menuset MIO_TDrive', 'menuset MIO_REU']), [`${AGENT} 0`, '0 0']);
   for (const board of ['tr', 'tr-plus']) {
     for (const line of run(board, sets.map((s) => `menuset ${s}`)).filter((l) => l !== '0 0')) {
@@ -179,15 +181,23 @@ test('menu programs have sets that fit on their own', { skip }, () => {
   }
 });
 
-// Programs the menu pairs with a set keep the default set's TDrive, Kernal Replace and Debug, and a SwiftLink one the REU too.
-test('a menu program keeps the default TDrive, Kernal Replace and Debug, and a SwiftLink one the default REU too', { skip }, () => {
+// Programs the menu pairs with a set keep the default set's TDrive, Kernal Replace and Debug, and a terminal the default REU too
+// (IOSMenuSets); the REU tests run exactly their set; a merge that doesn't fit runs the program's own set.
+test('menu programs run their row of IOSMenuSets under the default set', { skip }, () => {
   assert.deepEqual(run('tr-plus', [
-    `launch ${KERNAL | REU} MIO_SwiftLink`, `launch ${KERNAL | SWIFT | REU} MIO_REU`, `launch ${KERNAL} MIO_MIDIPassport`,
-    `launch ${AGENT} MIO_MIDIPassport`, `launch ${AGENT | MIDI} MIO_SwiftLink`, `launch ${KREPL | DEBUG | GEORAM} MIO_MIDIDatel`,
-    `launch ${KREPL} MIO_TDrive`,
-  ]), [`${KERNAL | SWIFT | REU} fits`, `${KERNAL | REU} fits`, `${KERNAL | MIDI} fits`, `${AGENT | MIDI} no`,
-    `${AGENT | SWIFT} fits`, `${KREPL | DEBUG | MIDI} fits`, `${KREPL | KERNAL} no`]);
-  assert.deepEqual(run('tr', [`launch ${AGENT} MIO_SwiftLink`]), [`${AGENT | SWIFT} fits`]);
+    `launch ${KERNAL | REU} MIO_SwiftLink 0`, `launch ${KERNAL | SWIFT | REU} MIO_REU 0`, `launch ${KERNAL} MIO_MIDIPassport 0`,
+    `launch ${AGENT} MIO_MIDIPassport 0`, `launch ${AGENT | MIDI} MIO_SwiftLink ${PASSPORT}`,
+    `launch ${KREPL | DEBUG | GEORAM} MIO_MIDIDatel ${SEQUENTIAL | WEB}`, `launch ${KREPL} MIO_TDrive 0`,
+  ]), [`${KERNAL | SWIFT | REU} ${WEB}`, `${REU} 0`, `${KERNAL | MIDI} ${PASSPORT}`, `${MIDI} ${PASSPORT}`,
+    `${AGENT | SWIFT} ${PASSPORT | WEB}`, `${KREPL | DEBUG | MIDI} ${DATEL | WEB}`, `${KERNAL} 0`]);
+  assert.deepEqual(run('tr-plus', [`launch ${KERNAL | MOUSE} MIO_TDrive ${WEB}`, `launch ${AGENT | DEBUG} MIO_TDrive 0`]),
+    [`${KERNAL | MOUSE} ${WEB}`, `${AGENT | DEBUG} 0`], 'TDrive Config runs the default set when that has TDrive');
+  // CCGMS: SwiftLink with the board's TDrive, which replaces the default's
+  assert.deepEqual(run('tr-plus', [`launch 0 MIO_SwiftLinkTDrive 0`, `launch ${AGENT | REU} MIO_SwiftLinkTDrive 0`,
+    `launch ${KREPL} MIO_SwiftLinkTDrive 0`]),
+    [`${SWIFT | KERNAL} ${WEB}`, `${SWIFT | KERNAL | REU} ${WEB}`, `${SWIFT | KERNAL} ${WEB}`]);
+  assert.deepEqual(run('tr', [`launch ${AGENT} MIO_SwiftLink 0`, 'launch 0 MIO_SwiftLinkTDrive 0', 'launch 0 MIO_REU 0']),
+    [`${AGENT | SWIFT} ${WEB}`, `${AGENT | SWIFT} ${WEB}`, 'none']);
 });
 
 function sourceHex(file, name) {

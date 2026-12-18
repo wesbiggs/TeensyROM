@@ -262,10 +262,8 @@ FLASHMEM void MultiIOChange()
 }
 
 // ---- Menu programs and the set they run --------------------------------------------------------------------------------------
-// A program the menu pairs with a Multi IO set (StructMenuItem.IOHndlrAssoc from IOH_MIOSet: SwiftLink, MIDI, the REU, the mouse,
-// TDrive) runs as Multi IO. While Special IO is On, it gets the default set's TDrive, Kernal Replace and Debug too (and for a
-// SwiftLink program the default's REU), if that fits (IOS_LaunchMask); otherwise its own set alone. A program paired with TDrive
-// alone (TDrive Config) runs with the default set when that holds TDrive. Multi IO itself runs the saved set, without
+// A program the menu pairs with a Multi IO set (StructMenuItem.IOHndlrAssoc from IOH_MIOSet) runs as Multi IO, with the set its
+// row of IOSMenuSets gives under the default (IOS_LaunchSet, IOServices.h). Multi IO itself runs the saved set, without
 // MultiIOLaunchDrop. Any other handler runs as it asks (a cartridge, ASID, GEOS's, the C128's agent).
 // Sets MultiIOMask / MultiIOCfg for the launch; the menu sets them back to the saved set (MultiIOLoadSaved). Called by
 // IOHandlerSelectInit(), KERNALPreStart() and the agent's PreStart / C128 checks, so it reads only EEPROM and gives the same
@@ -278,17 +276,9 @@ FLASHMEM uint8_t TDriveSwift_Remap(uint8_t ioh)
    if (ioh < IOH_MIOSet) return ioh;
 
    const IOSMask Default = (EEPROM.read(eepAdNextIOHndlr) == IOH_MultiIO) ? Saved : 0;
-   uint8_t ProgCfg = Cfg;
-   const IOSMask ProgMask = IOS_MenuSet(ioh, &ProgCfg);
-   if (ProgMask == 0) return IOH_None;                         // not a set this board runs
-   if (!(ProgMask & ~IOS_TDriveBits) && (Default & IOS_TDriveBits))
-   {  // a TDrive program (TDrive Config) runs with the default
-      MultiIOMask = Default;
-      MultiIOCfg = Cfg;
-      return IOH_MultiIO;
-   }
-   IOSMask Mask = IOS_LaunchMask(Default, ProgMask);
-   if (!IOS_Fits(Mask, ProgCfg)) Mask = ProgMask;
+   IOSMask Mask;
+   uint8_t ProgCfg;
+   if (!IOS_LaunchSet(ioh, Default, Cfg, &Mask, &ProgCfg)) return IOH_None;   // not a set this board runs
    MultiIOMask = Mask;
    MultiIOCfg = ProgCfg;
    return IOH_MultiIO;

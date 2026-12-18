@@ -82,7 +82,7 @@ GEOS 64 and GEOS 128 start with the REU on a TR+, as "REU+USB Mouse/Disk", and w
 
 ## Programs launched from the menu
 
-Menu entries that need a Special IO name a set (`MIO_SwiftLink`, `MIO_MIDIDatel`, `MIO_REU`, `MIO_TDrive` and so on in Menu_Regs.h) and run as Multi IO with it. While Special IO is On, the program also keeps the default's TDrive, Kernal Replace and Debug, and a SwiftLink program the default's REU too, if that still fits (`IOS_LaunchMask`, `TDriveSwift_Remap`); otherwise the program's own set runs alone. A C128 launch leaves Kernal Replace out.
+Menu entries that need a Special IO name a set (`MIO_SwiftLink`, `MIO_MIDIDatel`, `MIO_REU`, `MIO_TDrive`, `MIO_SwiftLinkTDrive` and so on in Menu_Regs.h) and run as Multi IO with it. Each set is one row of `IOSMenuSets` in IOServices.h: its own services and cfg, whether it also has the board's TDrive (CCGMS, TDrive Config), and what it takes from the default set while Special IO is On. Sets that play well with others keep the default's TDrive, Kernal Replace and Debug, and a terminal the default's REU too, if that still fits; the REU tests take nothing and run exactly their set. A program's own TDrive replaces the default's, and TDrive Config runs the default set as it is when that holds TDrive. When the merge doesn't fit, the program's own set runs alone (`IOS_LaunchSet`, called from `TDriveSwift_Remap`). A C128 launch leaves Kernal Replace out.
 
 ## Not covered yet
 
