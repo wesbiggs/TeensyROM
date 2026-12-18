@@ -585,13 +585,51 @@ DirectRunFromTeensyMenu:
    jmp CtlWriteWaitDotsAnyKeyListMenuHighlightCur
  
    
-+  cmp #ChrDelete ;Delete highlighted file
++  cmp #'N' ;Rename highlighted file or folder
+   bne +
+   jsr PrintBanner ;SourcesColor
+   lda TblEscC+EscSourcesColor
+   sta $0286  ;set text color
+   ;header and the current name come from RenameCheck(), cursor left at the name's end
+   lda #rCtlRenameCheckWAIT
+   sta wRegControl+IO1Port
+   jsr WaitForTRDots
+   lda rwRegScratch+IO1Port ;non-zero: the name editor is up
+   beq RenameShowMsg
+RenameNextKey:
+   jsr CheckForIRQGetIn
+   beq RenameNextKey
+   cmp #ChrReturn
+   beq RenameIt
+   cmp #ChrStop
+   beq RenameBackToList ;cancel, nothing changed
+   sta rwRegScratch+IO1Port ;the TR keeps the name: send it the key
+   lda #rCtlRenameKeyWAIT
+   sta wRegControl+IO1Port
+   jsr WaitForTRNoDots ;a dot would land in the name
+   lda rwRegScratch+IO1Port ;what to print for the key, zero for nothing
+   beq RenameNextKey
+   jsr SendChar
+   jmp RenameNextKey
+RenameIt:
+   lda #rCtlRenameWAIT
+   sta wRegControl+IO1Port
+   jsr WaitForTRDots
+   lda rwRegScratch+IO1Port ;non-zero: renamed (or unchanged), listing reloaded
+   bne RenameBackToList
+RenameShowMsg:
+   jsr AnyKeyMsgWait ;refused or failed, leave the message up
+RenameBackToList:
+   jsr ListMenuItems ; reprint menu
+   jmp HighlightCurrent
+
++  cmp #ChrDelete ;Delete highlighted file or folder
    bne +
    jsr PrintBanner ;SourcesColor
    lda TblEscC+EscSourcesColor
    sta $0286  ;set text color
    ;header message comes from DeleteFileCheck()
-   lda #rCtlDeleteFileCheckWAIT ;shows the file, or why it can't go
+   lda #rCtlDeleteFileCheckWAIT ;shows the file or folder, or why it can't go
    sta wRegControl+IO1Port
    jsr WaitForTRDots
    lda rwRegScratch+IO1Port ;non-zero: it can, and the y/n prompt is up
@@ -1020,6 +1058,7 @@ WaitForTRWaitMsg:  ;Print Waiting message in upper right and waits
    lda #<MsgWaiting
    ldy #>MsgWaiting
    jsr PrintString
+WaitForTRNoDots:  ;waits with no message and no dots, for a wait the user shouldn't see
    ldy #$ff ;don't print dots
 WaitForTRMain   ;Main wait loop
    inc C64ScreenRAM+40*2-2 ;spinner @ top-1, right-1
