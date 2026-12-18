@@ -1463,7 +1463,8 @@ FLASHMEM void ShowExtPackages()
 #endif
 }
 
-// Delete the highlighted file or folder, from the main menu's INST/DEL key, and rename it, from Shift+N.
+// Delete the highlighted file or folder, from the main menu's INST/DEL key, and show its info page, from
+// Shift+I, where N renames it and INST/DEL deletes it.
 // Delete is two steps, like the NFC tag pair: the check shows the item and answers in rwRegScratch whether it
 // can go, the C64 asks the user, and the delete runs only on a yes. A folder goes with everything in it
 // (FileOps/FileOps.h); the check counts what that is first, and refuses one too deep or long for the walk, so
@@ -1657,6 +1658,62 @@ FLASHMEM void DeleteSelectedFile()
    IO1[rwRegScratch] = 1;
 }
 
+FLASHMEM static void ShowFileTime(const char *Label, bool Have, const DateTimeFields &Time)
+{
+   if (!Have) return;  //a drive that keeps no time for it, like the Teensy's own flash
+   char Text[FILEOPS_TIME_TEXT];
+   FileOpsTimeText(Text, 1900u + Time.year, Time.mon + 1u, Time.mday, Time.hour, Time.min, Time.sec);
+   SendMsgPrintfln(PSTR("%s%s"), Label, Text);
+}
+
+// The info page: what the item is, its size, and its times where the drive keeps them (FAT and exFAT do).
+// rwRegScratch is non-zero when the page is up and N or DEL can act on the item.
+FLASHMEM void FileInfo()
+{
+   char Path[MaxNamePathLength];
+   if (!ShowDriveSelection(PSTR("File Info:"), Path, sizeof Path)) return;
+
+   const bool Folder = SelectedIsFolder();
+   SendMsgPrintfln(PSTR("\rName:     %s"), SelectedDriveName());
+   File Item = SelectedFS()->open(Path);
+   if (!Item)
+   {
+      SendMsgPrintfln(PSTR("Couldn't open it\r"));
+      return;
+   }
+   DateTimeFields Created, Modified;
+   const bool HaveCreated = Item.getCreateTime(Created), HaveModified = Item.getModifyTime(Modified);
+   const uint64_t Bytes = Item.size();
+   Item.close();
+
+   if (Folder)
+   {
+      struct FileOpsIO IO;
+      InitMenuFsIO(&IO);
+      uint32_t Files, Folders;
+      bool Capped;
+      char Error[FILEOPS_ERROR_SIZE];
+      SendMsgPrintfln(PSTR("Type:     Folder"));
+      if (FileOpsCount(&IO, Path, sizeof Path, &Files, &Folders, &Capped, Error))
+         SendMsgPrintfln(PSTR("Holds:    %s%lu file%s, %lu folder%s"), Capped ? PSTR("over ") : PSTR(""),
+                         (unsigned long)Files, Files == 1 ? PSTR("") : PSTR("s"),
+                         (unsigned long)Folders, Folders == 1 ? PSTR("") : PSTR("s"));
+      else SendMsgPrintfln(PSTR("Holds:    %s"), Error);
+   }
+   else
+   {
+      char Size[FILEOPS_SIZE_TEXT];
+      FileOpsSizeText(Size, Bytes);
+      SendMsgPrintfln(PSTR("Type:     File"));
+      SendMsgPrintfln(PSTR("Size:     %s"), Size);
+   }
+   ShowFileTime(PSTR("Created:  "), HaveCreated, Created);
+   ShowFileTime(PSTR("Modified: "), HaveModified, Modified);
+
+   SendMsgPrintfln(PSTR("\rN    Rename\rDEL  Delete\rAny other key to go back"));
+   IO1[rwRegScratch] = 1;
+}
+
 FLASHMEM void RenameCheck()
 {
    char Path[MaxNamePathLength];
@@ -1800,6 +1857,7 @@ void (*StatusFunction[])() = //match RegStatusTypes order
    &RenameCheck,         // rsRenameCheck
    &RenameKey,           // rsRenameKey
    &RenameSelected,      // rsRename
+   &FileInfo,            // rsFileInfo
 };
 static_assert(sizeof(StatusFunction) / sizeof(StatusFunction[0]) == rsNumStatusTypes,
               "StatusFunction[] / RegStatusTypes count mismatch");

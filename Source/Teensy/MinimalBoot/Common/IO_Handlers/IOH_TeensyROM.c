@@ -1028,6 +1028,9 @@ void IO1Hndlr_TeensyROM(uint8_t Address, bool R_Wn)
                case rCtlRenameWAIT:
                   IO1[rwRegStatus] = rsRename; //work this in the main code
                   break;
+               case rCtlFileInfoWAIT:
+                  IO1[rwRegStatus] = rsFileInfo; //work this in the main code
+                  break;
                case rCtlMakeStrWAIT_First ... rCtlMakeStrWAIT_Last:
                   IO1[wRegControl] = Data; //preserve for later use
                   IO1[rwRegStatus] = rsMakeFilenameStr; //work this in the main code

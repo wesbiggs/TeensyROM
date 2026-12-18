@@ -108,6 +108,20 @@ int main(int argc, char **argv)
       printf("[%s]\n", Typed);
       return 0;
    }
+   if (argc == 3 && strcmp(argv[1], "size") == 0)
+   {
+      char Out[FILEOPS_SIZE_TEXT];
+      FileOpsSizeText(Out, strtoull(argv[2], NULL, 10));
+      printf("%s\n", Out);
+      return 0;
+   }
+   if (argc == 8 && strcmp(argv[1], "time") == 0)
+   {
+      char Out[FILEOPS_TIME_TEXT];
+      FileOpsTimeText(Out, atoi(argv[2]), atoi(argv[3]), atoi(argv[4]), atoi(argv[5]), atoi(argv[6]), atoi(argv[7]));
+      printf("%s\n", Out);
+      return 0;
+   }
    if (argc == 3 && strcmp(argv[1], "nameok") == 0)
    {
       if (!FileOpsNameOk(argv[2], Error))

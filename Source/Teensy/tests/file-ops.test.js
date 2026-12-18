@@ -220,3 +220,21 @@ test('the editor starts on the current name, unless it will not fit the line', {
   const full = 'y'.repeat(38);
   assert.equal(run(['type', full, '41', '14']).out, `00 14 [${'y'.repeat(37)}]`);
 });
+
+test('the info page gives a size in bytes and in 256-byte blocks', { skip }, (t) => {
+  const { run } = build(t);
+  const size = (n) => run(['size', String(n)]).out;
+  assert.equal(size(0), '0 bytes (0 blocks)');
+  assert.equal(size(1), '1 byte (1 block)');
+  assert.equal(size(256), '256 bytes (1 block)');
+  assert.equal(size(257), '257 bytes (2 blocks)');
+  assert.equal(size(174848), '174,848 bytes (683 blocks)');
+  assert.equal(size(1234567), '1,234,567 bytes (4,823 blocks)');
+  assert.equal(size(5000000000), '5,000,000,000 bytes (19,531,250 blocks)');
+});
+
+test('the info page shows a timestamp as date and time', { skip }, (t) => {
+  const { run } = build(t);
+  assert.equal(run(['time', '2026', '12', '18', '13', '5', '9']).out, '2026-12-18 13:05:09');
+  assert.equal(run(['time', '1980', '1', '1', '0', '0', '0']).out, '1980-01-01 00:00:00');
+});

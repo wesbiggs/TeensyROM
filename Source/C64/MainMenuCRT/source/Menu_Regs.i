@@ -294,8 +294,9 @@
    rsRenameCheck = 0x26 ;the highlighted SD/USB file or folder: show it and start the name editor; rwRegScratch says whether it can be renamed
    rsRenameKey = 0x27 ;one key of the name editor in rwRegScratch; answers there with what to print, or 0
    rsRename = 0x28 ;rename it to the typed name and reload the listing; rwRegScratch reports success
+   rsFileInfo = 0x29 ;the highlighted SD/USB file or folder's info page: name, size, times; rwRegScratch says whether it's up
 
-   rsNumStatusTypes = 0x29
+   rsNumStatusTypes = 0x2A
 
    rsReady = 0x5a ;FW->64 (Rd) update finished (done, abort, or otherwise)
    rsC64Message = 0xa5 ;FW->64 (Rd) message for the C64, set to continue when finished
@@ -382,9 +383,10 @@
    rCtlDeleteFileCheckWAIT = 61 ; show the highlighted SD/USB file or folder and, in rwRegScratch, whether it can be deleted
    rCtlDeleteFileWAIT = 62 ; delete it and reload the listing; rwRegScratch reports success
    rCtlOpenInHostWAIT = 63 ; Shift+S: open the selected file in the installed extension host (reboots), or say why not
-   rCtlRenameCheckWAIT = 64 ; Shift+N: show the highlighted SD/USB file or folder and start the name editor
+   rCtlRenameCheckWAIT = 64 ; N on the info page: show the highlighted SD/USB file or folder and start the name editor
    rCtlRenameKeyWAIT = 65 ; one key of the name editor, in rwRegScratch; the answer comes back there
    rCtlRenameWAIT = 66 ; rename it to the typed name and reload the listing; rwRegScratch reports success
+   rCtlFileInfoWAIT = 67 ; Shift+I: the highlighted SD/USB file or folder's info page, where N renames and DEL deletes
 
 
 

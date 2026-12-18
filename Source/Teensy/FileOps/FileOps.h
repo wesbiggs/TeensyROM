@@ -228,6 +228,48 @@ FLASHMEM static void FileOpsStartTyping(char *Typed, const char *Current)
    else Typed[0] = 0;
 }
 
+// The info page's size line: the exact byte count, and the C64-style count of 256-byte blocks it fills,
+// both with thousands separators. Out holds at least FILEOPS_SIZE_TEXT bytes.
+#define FILEOPS_SIZE_TEXT 72
+
+FLASHMEM static void FileOpsGrouped(char *Out, uint64_t Value)
+{
+   char Digits[21];
+   int Len = 0;
+   do
+   {
+      Digits[Len++] = (char)('0' + Value % 10);
+      Value /= 10;
+   } while (Value);
+   int Pos = 0;
+   for (int i = Len - 1; i >= 0; i--)
+   {
+      Out[Pos++] = Digits[i];
+      if (i && i % 3 == 0) Out[Pos++] = ',';
+   }
+   Out[Pos] = 0;
+}
+
+FLASHMEM static void FileOpsSizeText(char *Out, uint64_t Bytes)
+{
+   char ByteText[27], BlockText[27];  // 20 digits and 6 separators at most
+   FileOpsGrouped(ByteText, Bytes);
+   const uint64_t Blocks = Bytes / 256 + (Bytes % 256 ? 1 : 0);
+   FileOpsGrouped(BlockText, Blocks);
+   snprintf(Out, FILEOPS_SIZE_TEXT, PSTR("%s byte%s (%s block%s)"), ByteText, Bytes == 1 ? PSTR("") : PSTR("s"),
+            BlockText, Blocks == 1 ? PSTR("") : PSTR("s"));
+}
+
+// A timestamp as the info page shows it. Year is the full year, Month 1-12.
+#define FILEOPS_TIME_TEXT 24
+
+FLASHMEM static void FileOpsTimeText(char *Out, unsigned Year, unsigned Month, unsigned Day, unsigned Hour,
+                                     unsigned Minute, unsigned Second)
+{
+   snprintf(Out, FILEOPS_TIME_TEXT, PSTR("%04u-%02u-%02u %02u:%02u:%02u"), Year % 10000, Month % 100, Day % 100,
+            Hour % 100, Minute % 100, Second % 100);
+}
+
 enum FileOpsRenamed { FileOpsRenameFailed, FileOpsRenameDone, FileOpsRenameUnchanged };
 
 FLASHMEM static bool FileOpsJoin(char *Out, size_t Size, const char *Folder, const char *Name)
