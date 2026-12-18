@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: MIT
 // usb_mouse_harness: the USB mouse registers, driven from stdin one command a line,
 // as the USB host, the main loop and the IO ISR would drive them:
-//   report X Y B   the USB host delivers a report into the mouse controller
+//   report X Y B [W]  the USB host delivers a report into the mouse controller, W the wheel
 //   unplug, plug   the mouse leaves or returns
 //   poll           the main loop's PollUSBMouse
 //   init           InitUSBMouse, as the handler starts
+//   menuinit       InitUSBMouseMenu, as the TR menu's handler starts
+//   menupoll       the TR menu's main loop's PollUSBMouseMenu, printing the wheel and click
+//                  counts it keeps in the menu's registers
 //   r OFFSET       an IO read, printing the byte driven or "open"
 //   io1 r|w OFFSET a read or write through IOH_USBMouse's IO1 handler, printing as r does
 //   race AXIS      at the next poll's atomic write of AXIS's ready word, an IO read of
@@ -30,14 +33,15 @@ struct USBHIDInput
 
 static struct MouseController : USBHIDInput
 {
-   int X = 0, Y = 0;
+   int X = 0, Y = 0, Wheel = 0;
    uint8_t Buttons = 0;
    bool Available = false;
    bool available() { return Available; }
    int getMouseX() { return X; }
    int getMouseY() { return Y; }
+   int getWheel() { return Wheel; }
    uint8_t getButtons() { return Buttons; }
-   void mouseDataClear() { X = Y = 0; Buttons = 0; Available = false; }
+   void mouseDataClear() { X = Y = Wheel = 0; Buttons = 0; Available = false; }
 } usbHostMouse;
 
 static int Driven;
@@ -112,20 +116,30 @@ static bool FailSpuriously(volatile uint32_t *Word, uint32_t *Expected)
    return true;
 }
 
+// IOH_TeensyROM's IO1 registers rRegMenuWheel and rRegMenuClicks
+static volatile uint8_t MenuWheel, MenuClicks;
+
 int main()
 {
    char Line[64];
    while (fgets(Line, sizeof Line, stdin))
    {
-      int X, Y;
+      int X, Y, Wheel = 0;
       unsigned Value;
       char Dir;
-      if (sscanf(Line, "report %d %d %x", &X, &Y, &Value) == 3)
+      if (sscanf(Line, "report %d %d %x %d", &X, &Y, &Value, &Wheel) >= 3)
       {
          usbHostMouse.X = X;
          usbHostMouse.Y = Y;
+         usbHostMouse.Wheel = Wheel;
          usbHostMouse.Buttons = Value;
          usbHostMouse.Available = true;
+      }
+      else if (!strncmp(Line, "menuinit", 8)) InitUSBMouseMenu();
+      else if (!strncmp(Line, "menupoll", 8))
+      {
+         PollUSBMouseMenu(&MenuWheel, &MenuClicks);
+         printf("%02x %02x\n", MenuWheel, MenuClicks);
       }
       else if (!strncmp(Line, "unplug", 6)) usbHostMouse.Plugged = false;
       else if (!strncmp(Line, "plug", 4)) usbHostMouse.Plugged = true;
