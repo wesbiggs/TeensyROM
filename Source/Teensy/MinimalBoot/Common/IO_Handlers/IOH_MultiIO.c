@@ -2,7 +2,8 @@
 // "Multi IO" Special IO: runs the services in a set together. With None, it is all the Special IO list holds, so the settings page
 // shows it as Special IO On / Off (key a). The set is two bytes in EEPROM (eepAdMultiIOMask, eepAdMultiIOMask2: MIDI, SwiftLink,
 // REU, GeoRAM, USB Mouse, TDrive KERNAL, TDrive Agent, Kernal Replace, Debug, see RegMultiIOBits), its settings a third
-// (eepAdMultiIOCfg: the MIDI type). The settings page steps each service (keys h-o, RegMultiIORows).
+// (eepAdMultiIOCfg: the MIDI type, SwiftLink's browser, untested sets allowed). The settings page steps each service (keys h-p,
+// RegMultiIORows).
 //
 // At start the handler builds a table of which service answers each IO1 and IO2 register from the IO map in IOServices.h (the
 // same map that decides on the settings page which sets fit), then the IO handlers below pass each access on to that service's
@@ -242,7 +243,7 @@ FLASHMEM void MultiIOResetEEPROM()
    Serial.println("Multi IO settings reset: Special IO Off, no services");
 }
 
-// rsMultiIOChange (wRegMultiIOToggle): step one row of the set to its next setting that fits (IOS_StepRow) and save it, so what
+// rsMultiIOChange (wRegMultiIOToggle): step one row of the set to its next setting that is offered (IOS_StepRow) and save it, so what
 // the page shows is what runs. Nothing while Special IO is Off: the page greys the rows then, and the set waits as it was.
 FLASHMEM void MultiIOChange()
 {

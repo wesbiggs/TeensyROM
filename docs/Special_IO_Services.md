@@ -13,12 +13,13 @@ Prototype. Special IO is now **On** or **Off**. While it is On, the services pic
 ```
 
 - **a** (or **A**) switches Special IO On or Off. Off runs no Special IO; the rows below turn dark grey but keep their settings, so On brings them back.
-- **h-o** step one row to its next setting: MIDI Off, Datel/Siel, Sequential, Passport/Sent, Namesoft IRQ; the REU Off and On (it takes what RAM the rest of the set leaves, up to 512 KB, so the page names no size); TDrive Off, KERNAL, Agent; the rest Off and On. A setting that can't run beside the rest is skipped, and `--` marks a row with no setting but Off that fits. Each step is saved. While Special IO is Off, h-o change nothing.
+- **h-o** step one row to its next setting: MIDI Off, Datel/Siel, Sequential, Passport/Sent, Namesoft IRQ; SwiftLink Off, On (a terminal), Web (with the browser); the REU Off and On (it takes what RAM the rest of the set leaves, up to 512 KB, so the page names no size); TDrive Off, KERNAL, Agent; the rest Off and On. A setting that can't run beside the rest, or that would leave a set no one has tested while untested sets are hidden, is skipped, and `--` marks a row with no setting but Off that is offered. Each step is saved. While Special IO is Off, h-p change nothing.
+- **p** (Untested IO combos, under User Interface) is Hide or Allow: whether sets that fit but haven't been run on hardware are offered (see Tested sets below). Hide while the set is an untested one clears it.
 - On a TR the REU, Kernal Replace and TDrive KERNAL always show `--`, and TDrive steps Off, Agent.
 - Kernal Replace still loads the file picked with Shift-K below. It and TDrive KERNAL both serve the KERNAL from the bus snoop, so only one of them can be on.
 - Debug logs the IO accesses as before and answers none, so it runs beside anything. Its USB MIDI monitor stays off while MIDI is on, since both use the USB MIDI ports.
 
-The firmware sends the nine fields (`rsstMultiIO`); the page holds the keys and labels.
+The firmware sends the ten fields (`rsstMultiIO`); the page holds the keys and labels.
 
 ## The Special IO list
 
@@ -72,6 +73,10 @@ What that gives:
 - The agent with the mouse, but not with the REU.
 - TDrive KERNAL + SwiftLink + REU, and Kernal Replace + SwiftLink + REU.
 
+## Tested sets
+
+What fits is what could run. Only sets someone has run on hardware are offered by default (`IOS_SetStatus`: bit 0 possible, bit 1 tested; `IOS_Allowed`): no service or one, and the sets in `IOSTestedSets` for each board. Debug only logs, so it doesn't count. The TR+ list starts with the three sets TDrive 0.9.0.80/81 shipped as Special IOs of their own: TDrive KERNAL + SwiftLink, TDrive KERNAL + SwiftLink + REU, and TDrive KERNAL + REU. The TR lists single services only. With key p at Allow (`miocAllowUntested`, cfg bit 7) every set that fits is offered. The settings page, the saved set and menu launches all go by it, so a set comes apart only in tested steps (with TDrive KERNAL + SwiftLink + REU, SwiftLink or the REU goes before TDrive). Add a set to the list once it has run on that board.
+
 ## How Multi IO runs
 
 `IO_Handlers/IOH_MultiIO.c`. At start it builds a table of which service answers each IO1 and IO2 register from the same map, then each access goes to that service's own handler: one table read and one call more than the service alone. With Debug on, a wrapper logs each access after its owner has answered. The cycle callback is SwiftLink's when it is in the set. Init and polling run every service in the set, SwiftLink before the REU, Kernal Replace and TDrive KERNAL last. A set that doesn't fit (an edited EEPROM, another build's bits) runs nothing and says so on the serial log.
@@ -82,7 +87,7 @@ GEOS 64 and GEOS 128 start with the REU on a TR+, as "REU+USB Mouse/Disk", and w
 
 ## Programs launched from the menu
 
-Menu entries that need a Special IO name a set (`MIO_SwiftLink`, `MIO_MIDIDatel`, `MIO_REU`, `MIO_TDrive`, `MIO_SwiftLinkTDrive` and so on in Menu_Regs.h) and run as Multi IO with it. Each set is one row of `IOSMenuSets` in IOServices.h: its own services and cfg, whether it also has the board's TDrive (CCGMS, TDrive Config), and what it takes from the default set while Special IO is On. Sets that play well with others keep the default's TDrive, Kernal Replace and Debug, and a terminal the default's REU too, if that still fits; the REU tests take nothing and run exactly their set. A program's own TDrive replaces the default's, and TDrive Config runs the default set as it is when that holds TDrive. When the merge doesn't fit, the program's own set runs alone (`IOS_LaunchSet`, called from `TDriveSwift_Remap`). A C128 launch leaves Kernal Replace out.
+Menu entries that need a Special IO name a set (`MIO_SwiftLink`, `MIO_MIDIDatel`, `MIO_REU`, `MIO_TDrive`, `MIO_SwiftLinkTDrive` and so on in Menu_Regs.h) and run as Multi IO with it. Each set is one row of `IOSMenuSets` in IOServices.h: its own services and cfg, whether it also has the board's TDrive (CCGMS, TDrive Config), and what it takes from the default set while Special IO is On. Sets that play well with others keep the default's TDrive, Kernal Replace and Debug, and a terminal the default's REU too, if that still fits; the REU tests take nothing and run exactly their set. A program's own TDrive replaces the default's, and TDrive Config runs the default set as it is when that holds TDrive. When the merge isn't allowed (it doesn't fit, or it is untested while those are hidden), the program's own set runs alone, or without its TDrive if that pair isn't tested either (CCGMS on the TR) (`IOS_LaunchSet`, called from `TDriveSwift_Remap`). A C128 launch leaves Kernal Replace out.
 
 ## Not covered yet
 

@@ -11,6 +11,7 @@
 //   list                     the a/A list from IOH_None, stepping up until it wraps
 //   step OLD NEW             rwRegNextIOHndlr after the settings page writes NEW over OLD
 //   menuset MIO              "MASK CFG" a menu program's own set (IOS_MenuSet), from cfg 0
+//   status MASK CFG          IOS_SetStatus: 1 possible, plus 2 tested
 //   launch DEFMASK MIO CFG   "MASK CFG" the set a menu program with that set runs under the default set DEFMASK and saved CFG
 //                            (IOS_LaunchSet), or "none"
 //   describesize             IOS_DescribeSize
@@ -89,6 +90,7 @@ int main()
       std::string c = Cmd;
       if (c == "board") printf("%u\n", IOS_BoardBits);
       else if (c == "fits") printf("%s\n", IOS_Fits(Mask16(A), Num(B)) ? "fits" : "no");
+      else if (c == "status") printf("%u\n", IOS_SetStatus(Mask16(A), Num(B)));
       else if (c == "fitting")
       {
          std::string Out;

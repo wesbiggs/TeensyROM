@@ -199,9 +199,10 @@
    miocMIDIPassport = 2 ;    Passport/Sentech $DE08-$DE09
    miocMIDINamesoftIRQ = 3 ;    Namesoft $DE00-$DE03, IRQ
    miocSwiftWeb = 0b00000100 ; SwiftLink with the browser (ATBROWSE) and its 320 KB queue; clear: a terminal, 64 KB
+   miocAllowUntested = 0b10000000 ; offer and run sets that fit but no one has tested on hardware (IOS_Allowed)
 
 
-;enum RegMultiIORows  // wRegMultiIOToggle: the rows of the settings page, keys h-o, in key order (IOServices.h IOSRows)
+;enum RegMultiIORows  // wRegMultiIOToggle: the rows of the settings page, keys h-p, in key order (IOServices.h IOSRows)
    mrowMIDI = 0 ; h  Off, Datel/Siel, Sequential, Passport/Sent, Namesoft IRQ
    mrowSwiftLink = 1 ; i  Off, On (no browser), Web (with the browser)
    mrowREU = 2 ; j  Off, On
@@ -210,7 +211,8 @@
    mrowTDrive = 5 ; m  Off, KERNAL, Agent
    mrowDebug = 6 ; n  Off, On
    mrowUSBMouse = 7 ; o  Off, On
-   mrowNum = 8
+   mrowUntested = 8 ; p  Hide, Allow: sets that fit but aren't tested (miocAllowUntested)
+   mrowNum = 9
 
 
 ;enum RegVidTODClksMasks

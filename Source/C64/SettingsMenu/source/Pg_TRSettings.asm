@@ -51,8 +51,9 @@ ShowTRSettings:
    lda TblEscC+EscNameColor
    sta $0286  ;set text color
 
-   ;rows 5-9: Special IO and the Multi IO set. rsstMultiIO holds nine fields, each ending in a 0: Special IO On or Off (a),
-   ;then the setting of each row h-o (Off, On, a MIDI type, a TDrive, or -- where it can't fit beside the rest).
+   ;rows 5-9 and 21: Special IO and the Multi IO set. rsstMultiIO holds ten fields, each ending in a 0: Special IO On or Off (a),
+   ;then the setting of each row h-p (Off, On, a MIDI type, a TDrive, or -- where it can't fit beside the rest; p: whether sets
+   ;no one has tested are offered).
    ;Print each field next to its key in turn; while Special IO is Off the settings are kept, and shown in dark grey.
    lda #rsstMultiIO
    sta rwRegSerialString+IO1Port   ;selects message and resets to start of string
@@ -69,6 +70,7 @@ ShowTRSettings:
    +MultiIOField 8, 34  ;m TDrive
    +MultiIOField 9, 34  ;n Debug
    +MultiIOField 5, 34  ;o USB Mouse
+   +MultiIOField 21, 29 ;p untested sets: Hide / Allow
    lda TblEscC+EscNameColor
    sta $0286  ;set text color back
 
@@ -161,9 +163,9 @@ WaitTRSettingsKey:
    jsr WaitForTRWaitMsg
    jmp ShowTRSettings  
 
-+  cmp #'h'  ;h-o: step a row of the Multi IO set (RegMultiIORows: MIDI ... USB Mouse) to its next setting that fits
++  cmp #'h'  ;h-p: step a row of the Multi IO set (RegMultiIORows: MIDI ... USB Mouse, untested sets) to its next setting that fits
    bcc +
-   cmp #'o'+1
+   cmp #'p'+1
    bcs +
    sec
    sbc #'h'
@@ -302,6 +304,7 @@ MsgTRSettings:
    !tx EscC,EscArgSpaces+4, EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "e",   ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, "Show File Extensions:", ChrReturn
    !tx EscC,EscArgSpaces+4, EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "f",   ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, "TR+ Ext Reset Detect:", ChrReturn   
    !tx EscC,EscArgSpaces+4, EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "g",   ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, "RR/FC3-101/SS TR+REU:", ChrReturn
+   !tx EscC,EscArgSpaces+4, EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "p",   ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, "  Untested IO combos:", ChrReturn
    ;!tx EscC,EscArgSpaces+4, EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "f",   ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, "Reboot TeensyROM" , ChrReturn
    !tx 0 
 

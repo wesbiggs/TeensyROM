@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MIT
 // The "Multi IO" Special IO: the services the TeensyROM emulates beside the menu (MIDI, SwiftLink, the REU, GeoRAM, Kernal
 // Replace, TDrive, Debug, the USB mouse), run together as one set. With None it is all the Special IO list holds, so the settings
-// page shows it as Special IO On / Off (key a), and keys h-o set each service. The set is two bytes in EEPROM (eepAdMultiIOMask
-// and eepAdMultiIOMask2, RegMultiIOBits in Menu_Regs.h), its settings a third (eepAdMultiIOCfg: the MIDI type, and
-// whether SwiftLink has the browser).
+// page shows it as Special IO On / Off (key a), and keys h-p set each service. The set is two bytes in EEPROM (eepAdMultiIOMask
+// and eepAdMultiIOMask2, RegMultiIOBits in Menu_Regs.h), its settings a third (eepAdMultiIOCfg: the MIDI type,
+// whether SwiftLink has the browser, whether untested sets are allowed).
 //
 // This file is the IO map that decides which sets can run: which IO1 / IO2 registers each service answers, and what else only
 // one service can hold (the bus snoop, the cycle hook, the interrupt lines, the RAM banks). IOS_Map() also builds the table the
@@ -17,6 +17,10 @@
 #define IOSERVICES_H
 
 #include <stdint.h>
+
+#ifndef PROGMEM   // the host tests
+   #define PROGMEM
+#endif
 
 typedef uint16_t IOSMask;      // RegMultiIOBits
 
@@ -41,7 +45,7 @@ static const IOSMask IOS_BoardBits = mioMIDI | mioSwiftLink | mioGeoRAM | mioUSB
    ;
 
 #define IOS_TDriveBits   (mioTDriveKernal | mioTDriveAgent)
-#define IOS_SavedCfgBits (miocMIDITypeMask | miocSwiftWeb)
+#define IOS_SavedCfgBits (miocMIDITypeMask | miocSwiftWeb | miocAllowUntested)
 
 // The running set: what "Multi IO" runs, or will run when the menu starts a program (TDriveSwift_Remap, IOH_MultiIO.c). In the
 // menu it is the saved set (InitHndlr_TeensyROM, MultiIOChange). MultiIOLaunchDrop: services the next launch leaves out of the
@@ -177,8 +181,45 @@ static inline bool IOS_Fits(IOSMask Mask, uint8_t Cfg)
    return IOS_Map(Mask, Cfg, Own1, Own2);
 }
 
+// ---- Tested sets -------------------------------------------------------------------------------------------------------------
+// IOS_Fits says a set can run (possible). Only sets someone has run on real hardware are offered unless the user allows untested
+// ones (key p, miocAllowUntested): none or one service, and the sets listed here for each board. Debug only logs beside a set, so
+// it doesn't count. The TR+ list starts with the sets TDrive 0.9.0.80/81 shipped as Special IOs of their own; the TR has single
+// services only. Add a set once it has been run on that board.
+enum enumIOSSetStatus
+{
+   IOSS_Possible = 0x01,   // fits (IOS_Fits)
+   IOSS_Tested   = 0x02,   // run on this board's hardware
+};
+
+static const IOSMask IOSTestedSets[] PROGMEM =
+{
+#ifdef Fab04_TDrive
+   mioTDriveKernal | mioSwiftLink,
+   mioTDriveKernal | mioSwiftLink | mioREU,
+   mioTDriveKernal | mioREU,
+#endif
+   0   // end
+};
+
+static inline uint8_t IOS_SetStatus(IOSMask Mask, uint8_t Cfg)
+{
+   if (!IOS_Fits(Mask, Cfg)) return 0;
+   const IOSMask m = Mask & ~mioDebug;
+   if ((m & (m - 1)) == 0) return IOSS_Possible | IOSS_Tested;   // none or one service
+   for (uint8_t i = 0; IOSTestedSets[i]; i++) if (IOSTestedSets[i] == m) return IOSS_Possible | IOSS_Tested;
+   return IOSS_Possible;
+}
+
+// True when a set may be offered and run: tested, or possible while Cfg allows untested sets
+static inline bool IOS_Allowed(IOSMask Mask, uint8_t Cfg)
+{
+   const uint8_t St = IOS_SetStatus(Mask, Cfg);
+   return (St & IOSS_Tested) || ((St & IOSS_Possible) && (Cfg & miocAllowUntested));
+}
+
 // ---- The settings page's rows ------------------------------------------------------------------------------------------------
-// Keys h-o, one row each (RegMultiIORows). A row steps through its settings: Off, then each way of running its service. A
+// Keys h-p, one row each (RegMultiIORows); p is a row of a cfg bit only (untested sets: Hide or Allow). A row steps through its settings: Off, then each way of running its service. A
 // setting is the row's bits in the set and its bits in the cfg byte (the MIDI type). A key steps to the next setting
 // that fits with the rest of the set (Off always does); the page shows "--" for a row that is Off with no other setting that fits.
 struct stcIOSSetting
@@ -210,6 +251,7 @@ static const stcIOSSetting IOSSettings[] =
    { 0, 0, "Off" }, { mioTDriveKernal, 0, "KERNAL" }, { mioTDriveAgent, 0, "Agent" },                     // 14 m TDrive
    { 0, 0, "Off" }, { mioDebug, 0, "On" },                                                                // 17 n Debug
    { 0, 0, "Off" }, { mioUSBMouse, 0, "On" },                                                             // 19 o USB Mouse
+   { 0, 0, "Hide" }, { 0, miocAllowUntested, "Allow" },                                                   // 21 p untested sets
 };
 
 static const stcIOSRow IOSRows[mrowNum] =   // in RegMultiIORows order
@@ -222,6 +264,7 @@ static const stcIOSRow IOSRows[mrowNum] =   // in RegMultiIORows order
    { IOS_TDriveBits,   0,                14, 3,  6 },
    { mioDebug,         0,                17, 2,  3 },
    { mioUSBMouse,      0,                19, 2,  3 },
+   { 0,                miocAllowUntested, 21, 2,  5 },
 };
 
 // The setting a row is at, as an index into IOSSettings
@@ -236,16 +279,18 @@ static inline uint8_t IOS_RowSetting(IOSMask Mask, uint8_t Cfg, uint8_t Row)
    return R.First;   // Off
 }
 
-// The set and cfg with Row at setting n of its list (0: Off, which leaves the cfg as it was)
+// The set and cfg with Row at setting n of its list (0: Off, which leaves a service's cfg as it was)
 static inline void IOS_SetRow(IOSMask *Mask, uint8_t *Cfg, uint8_t Row, uint8_t n)
 {
    const stcIOSRow &R = IOSRows[Row];
    const stcIOSSetting &S = IOSSettings[R.First + n];
    *Mask = (*Mask & ~R.Bits) | S.Bits;
-   if (n) *Cfg = (*Cfg & ~R.CfgMask) | S.Cfg;
+   if (n || R.Bits == 0) *Cfg = (*Cfg & ~R.CfgMask) | S.Cfg;   // a row of cfg bits only (p) clears them at its first setting
 }
 
-// wRegMultiIOToggle: Row steps to its next setting that fits with the rest of the set; Off always does.
+// wRegMultiIOToggle: Row steps to its next setting that leaves a set that fits and is allowed (IOS_Allowed). Turning a service Off
+// can leave an untested set (TDrive KERNAL off SwiftLink + REU): then it is skipped too, so a set comes apart in tested steps.
+// Hiding untested sets while the set is one clears it.
 static inline void IOS_StepRow(IOSMask *Mask, uint8_t *Cfg, uint8_t Row)
 {
    if (Row >= mrowNum) return;
@@ -257,11 +302,12 @@ static inline void IOS_StepRow(IOSMask *Mask, uint8_t *Cfg, uint8_t Row)
       IOSMask m = *Mask;
       uint8_t c = *Cfg;
       IOS_SetRow(&m, &c, Row, n);
-      if (n == 0 || IOS_Fits(m, c)) { *Mask = m; *Cfg = c; return; }
+      if (IOS_Allowed(m, c)) { *Mask = m; *Cfg = c; return; }
+      if (Row == mrowUntested && n == 0) { *Mask = 0; *Cfg = c; return; }
    }
 }
 
-// True when Row could be switched on in this set: one of its settings past Off fits.
+// True when Row could be switched on in this set: one of its settings past Off leaves an allowed set.
 static inline bool IOS_RowCanRun(IOSMask Mask, uint8_t Cfg, uint8_t Row)
 {
    for (uint8_t n = 1; n < IOSRows[Row].Num; n++)
@@ -269,14 +315,14 @@ static inline bool IOS_RowCanRun(IOSMask Mask, uint8_t Cfg, uint8_t Row)
       IOSMask m = Mask;
       uint8_t c = Cfg;
       IOS_SetRow(&m, &c, Row, n);
-      if (IOS_Fits(m, c)) return true;
+      if (IOS_Allowed(m, c)) return true;
    }
    return false;
 }
 
 // ---- Saved settings ----------------------------------------------------------------------------------------------------------
-// The set and cfg as they can run. A set saved by another board or build may not fit here: that runs nothing, rather than a set
-// that collides. MultiIOEEPVer is the layout of the Multi IO bytes: on any other value in eepAdMultiIOVer, MultiIOResetEEPROM
+// The set and cfg as they can run. A set saved by another board or build may not fit here, or be untested here while untested
+// sets are hidden: that runs nothing, rather than a set that collides. MultiIOEEPVer is the layout of the Multi IO bytes: on any other value in eepAdMultiIOVer, MultiIOResetEEPROM
 // (IOH_MultiIO.c) puts Special IO Off and clears the set once, rather than reading older values into a newer meaning.
 #define MultiIOEEPVer 4
 static inline uint8_t IOS_SavedCfg(uint8_t Raw) { return Raw & IOS_SavedCfgBits; }
@@ -284,7 +330,7 @@ static inline IOSMask IOS_SavedMask(uint8_t Lo, uint8_t Hi, uint8_t Cfg)
 {
    const IOSMask Raw = (IOSMask)(Lo | ((IOSMask)Hi << 8));
    const IOSMask Mask = Raw & IOS_BoardBits;
-   return (Raw & ~((1u << IOS_NumServices) - 1)) || !IOS_Fits(Mask, Cfg) ? 0 : Mask;
+   return (Raw & ~((1u << IOS_NumServices) - 1)) || !IOS_Allowed(Mask, Cfg) ? 0 : Mask;
 }
 
 // ---- Menu programs as sets ----------------------------------------------------------------------------------------------
@@ -294,9 +340,6 @@ static inline IOSMask IOS_SavedMask(uint8_t Lo, uint8_t Hi, uint8_t Cfg)
 // terminal the default's REU too; a set with Keep 0 runs exactly as listed (the REU tests). A program paired with the REU alone
 // doesn't take the default's SwiftLink: its NMI and queues would only cost it RAM. When the merge doesn't fit, the program's own set
 // runs alone (IOS_LaunchSet).
-#ifndef PROGMEM
-   #define PROGMEM
-#endif
 #define IOS_LaunchKeep (IOS_TDriveBits | mioKernalReplace | mioDebug)
 
 enum enumIOSMenuSetFlags
@@ -344,7 +387,8 @@ static inline IOSMask IOS_MenuSet(uint8_t Assoc, uint8_t *Cfg)
 }
 
 // The set a menu program runs: Default is the saved set while Special IO is On (0 while it is Off), SavedCfg the saved cfg. False
-// when Assoc is no set this board runs. A program's own TDrive replaces the default's.
+// when Assoc is no set this board runs. A program's own TDrive replaces the default's. The merge runs only when it is allowed
+// (IOS_Allowed); otherwise the program's own set, or that without its TDrive.
 static inline bool IOS_LaunchSet(uint8_t Assoc, IOSMask Default, uint8_t SavedCfg, IOSMask *Mask, uint8_t *Cfg)
 {
    uint8_t c = SavedCfg;
@@ -354,7 +398,9 @@ static inline bool IOS_LaunchSet(uint8_t Assoc, IOSMask Default, uint8_t SavedCf
    if ((S.Flags & IOSF_UseDefault) && (Default & IOS_TDriveBits)) { *Mask = Default; *Cfg = SavedCfg; return true; }
    const IOSMask Keep = S.Keep & ~((Own & IOS_TDriveBits) ? IOS_TDriveBits : 0);
    const IOSMask Merged = Own | (Default & Keep);
-   *Mask = IOS_Fits(Merged, c) ? Merged : Own;
+   if (IOS_Allowed(Merged, c))   *Mask = Merged;
+   else if (IOS_Allowed(Own, c)) *Mask = Own;
+   else                          *Mask = Own & ~IOS_TDriveBits;   // CCGMS on the TR: SwiftLink beside the agent isn't tested
    *Cfg = c;
    return true;
 }
@@ -387,14 +433,14 @@ static inline uint8_t IOS_Step(uint8_t Old, uint8_t Written, uint8_t LastSelecta
 }
 
 // ---- The page's fields -------------------------------------------------------------------------------------------------------
-// rsstMultiIO: nine fields, each ending in a 0, that the settings page prints one at a time at its own place next to its key
+// rsstMultiIO: ten fields, each ending in a 0, that the settings page prints one at a time at its own place next to its key
 // (PrintSerialStringLoaded stops at each 0 and carries on from there): Special IO On / Off (a), then each row's setting in key
-// order (h-o), "--" for a row that is Off and can't be switched on. Fields are padded to the row's width so they overwrite the
+// order (h-p), "--" for a row that is Off and can't be switched on. Fields are padded to the row's width so they overwrite the
 // last ones on the C64 screen. The key letters and labels live in the settings page, since the TR's PETSCII conversion drops
 // reverse-video codes. a/A changes the first field without changing the set, so it is rewritten with each read (IOS_PutOnOff).
 // Buf takes IOS_DescribeSize bytes.
 #define IOS_OnOffWidth   3
-#define IOS_DescribeSize ((IOS_OnOffWidth + 1) + (13 + 1) + (3 + 1) + (3 + 1) + (3 + 1) + (3 + 1) + (6 + 1) + (3 + 1) + (3 + 1))
+#define IOS_DescribeSize ((IOS_OnOffWidth + 1) + (13 + 1) + (3 + 1) + (3 + 1) + (3 + 1) + (3 + 1) + (6 + 1) + (3 + 1) + (3 + 1) + (5 + 1))
 static inline char *IOS_PutField(char *p, const char *Text, uint8_t Width)
 {
    uint8_t n = 0;
