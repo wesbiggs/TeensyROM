@@ -35,6 +35,8 @@ namespace FTBenchItcm   // IOH_Debug.c's emulator in ITCM, whose bus answers to 
 #undef BASIC_EMU_FN
 #define BASIC_EMU_FN  FLASHMEM   // set-up and mailbox work, not the 6502 loop: no need for ITCM
 #include "../../../BasicAccel/TeensyCPU.h"
+#define TEENSY_CPU_TURBO_CONST PROGMEM
+#include "../../../BasicAccel/TeensyCPUTurbo.h"
 }
 using namespace FTBenchItcm;
 
@@ -69,6 +71,12 @@ stcIOHandlers IOHndlr_TeensyCPU =
 #define TCPU_FlushuS    20000    // the screen as the C64 shows it, at 50 Hz
 #define TCPU_CharCopy   0xc000   // where the menu copied the character ROM (MainMenu.asm, CharRomCopy)
 
+// The speed at launch, until a menu setting takes their place. Registers mode answers $D031 and
+// the SuperCPU pair; the default speed, TEENSY_CPU_TURBO_MAX, runs the 6502 ungoverned, as before.
+#define TCPU_TurboMode        TeensyCPUTurbo_Registers
+#define TCPU_TurboSpeed       TEENSY_CPU_TURBO_MAX
+#define TCPU_TurboNoBadlines  false
+
 enum TCPUStates { TCPU_Off, TCPU_Waiting, TCPU_Running };
 
 static uint8_t   tcpuState = TCPU_Off;
@@ -81,6 +89,9 @@ static uint32_t  tcpuIrqAtuS, tcpuFlushAtuS;
 static bool      tcpuDid;             // a mailbox command was answered in this poll
 static bool      tcpuHeld = false;    // the C64 is held: DMA_State is ours until it is let go
 static bool      tcpuParked = false;  // its 6510 runs the park loop: each transfer holds it, then lets it go
+static TeensyCPUTurboState tcpuTurbo;
+static TeensyCPUPace tcpuPace;
+static bool      tcpuScreenOn;        // $D011 bit 4 as last written, for the badline charge
 
 // The park loop: an NMI goes through the KERNAL's $FE43 (SEI, JMP ($0318)) to TCPU_ParkAt, which
 // counts itself in at TCPU_ParkFlag and then reads its own JMP and nothing else, so an immediate
@@ -122,6 +133,7 @@ static struct {
 #define TCPU_PcBuckets  (TCPU_PcRoms + 0x100)
 static uint32_t *tcpuPcHist = NULL;
 static uint32_t  tcpuPcSamples, tcpuPcJitter;
+static uint64_t  tcpuPcNextAt;         // the 6502's Cycles at the next sample: governed runs stop far more often
 
 static inline unsigned TCPU_PcBucket(uint16_t Pc)
 {
@@ -226,6 +238,7 @@ FLASHMEM uint8_t TCPU_BusRead(uint16_t Addr)
 {
    uint8_t Value;
    if (TeensyCPURead(Addr, &Value)) return Value;
+   if (TeensyCPUTurboRead(&tcpuTurbo, Addr, &Value)) return Value;
    TCPU_RunOut();
    if (tcpuState != TCPU_Running || !TCPU_Dma(DMA_READ, Addr, &Value, 1)) return 0xff;
    if ((Addr & 0xff0f) == 0xdc0d)
@@ -246,6 +259,12 @@ FLASHMEM void TCPU_BusWrite(uint16_t Addr, uint8_t Value)
       return;
    }
    if (tcpuState != TCPU_Running) return;
+   if (TeensyCPUTurboWrite(&tcpuTurbo, Addr, Value)) return;
+   if (Addr == 0xd011 && (bool)(Value & 0x10) != tcpuScreenOn)
+   {
+      tcpuScreenOn = Value & 0x10;
+      tcpuTurbo.Changed = true;
+   }
    if (Addr < 0xd000 || Addr >= 0xe000 || (Addr >= 0xd800 && Addr < 0xdc00))
    {
       if (tcpuRunLen && (tcpuRunAt + tcpuRunLen != Addr || tcpuRunLen == sizeof tcpuRun)) TCPU_RunOut();
@@ -461,6 +480,8 @@ FLASHMEM static __attribute__((noinline)) void TCPU_Start()  // noinline: BasicE
    memset(tcpuCia, 0, sizeof tcpuCia);
    tcpuIcr = tcpuIcrMask = 0;
    tcpuFlushAtuS = micros();
+   tcpuScreenOn = false;
+   TeensyCPUTurboReset(&tcpuTurbo, TCPU_TurboMode, TCPU_TurboSpeed, TCPU_TurboNoBadlines);
    TeensyCPUReset(&tcpuCpu);
    TeensyCPUTrapLine();
    if (!TCPU_Park()) return;
@@ -514,6 +535,9 @@ FLASHMEM static void TCPU_ProfEnd()
    Serial.printf(PSTR("TeensyCPU profile: %lu ms, %lu million 6502 cycles, %lu million instructions: %lu.%01lux a C64\n"),
                  WalluS / 1000, (uint32_t)(Cycles / 1000000), (uint32_t)((tcpuCpu.Instructions - tcpuProf.Instructions) / 1000000),
                  Speed10 / 10, Speed10 % 10);
+   if (tcpuTurbo.Speed >= TEENSY_CPU_TURBO_MAX) Serial.println(PSTR("  speed: maximum"));
+   else Serial.printf(PSTR("  speed: %ux a C64, badline timing %s\n"), TeensyCPUTurboMultiple[tcpuTurbo.Speed],
+                      tcpuTurbo.NoBadlines ? "off" : "on");
    TCPU_ProfLine(PSTR("the main loop, outside the emulator"), WalluS > SliceuS ? WalluS - SliceuS : 0, WalluS);
    TCPU_ProfLine(PSTR("6502 emulation"), RunuS - HookuS - DmaRunuS, WalluS);
    TCPU_ProfLine(PSTR("hooks"), HookuS, WalluS);
@@ -569,17 +593,40 @@ FLASHMEM static void TCPU_Slice()
       const uint32_t Ran = micros() - Began;
       if (Ran >= TCPU_SliceuS && (!(tcpuCpu.P & CPU6502_I) || Ran >= TCPU_SliceSEIuS)) break;
       TCPU_IrqUpdate();
-      uint32_t RunAt = ARM_DWT_CYCCNT;
-      tcpuProf.In = TCPU_InRun;
+      if (tcpuTurbo.Changed)
+      {
+         tcpuTurbo.Changed = false;
+         const bool Ntsc = MeasuredVidStd == rvtcNTSC;
+         TeensyCPUPaceSet(&tcpuPace, &tcpuTurbo, Ntsc ? NTSCBusFreq : PALBusFreq, Ntsc ? 263 * 65 : 312 * 63,
+                          tcpuScreenOn, micros(), tcpuCpu.Cycles);
+      }
       // the budget varies by up to 127 cycles, so a loop of 2048 cycles is not sampled at one PC
       tcpuPcJitter = tcpuPcJitter * 1103515245u + 12345u;
-      Cpu6502Stop Stop = BasicEmuRun(&tcpuCpu, tcpuCpu.Cycles + TCPU_RunCycles - 64 + (tcpuPcJitter >> 25));
+      const uint32_t Budget = TCPU_RunCycles - 64 + (tcpuPcJitter >> 25);
+      uint64_t Until = tcpuCpu.Cycles + Budget;
+      if (tcpuPace.Rate)
+      {
+         const uint64_t Allowed = TeensyCPUPaceAllowed(&tcpuPace, micros(), tcpuCpu.Cycles);
+         if (Allowed <= tcpuCpu.Cycles)   // ahead of the selected speed: wait, the IRQ timer still checked
+         {
+            if (Ran >= TCPU_SliceuS) break;   // even with I set: waiting needs no unbroken slice
+            continue;
+         }
+         if (Allowed < Until) Until = Allowed;
+      }
+      uint32_t RunAt = ARM_DWT_CYCCNT;
+      tcpuProf.In = TCPU_InRun;
+      Cpu6502Stop Stop = BasicEmuRun(&tcpuCpu, Until);
       tcpuProf.In = TCPU_InSlice;
       tcpuProf.Run += ARM_DWT_CYCCNT - RunAt;
-      if (Stop == Cpu6502_Budget && tcpuProf.On && tcpuPcHist && tcpuCpu.Cycles != BasicEmu.HookEnd)
+      if (Stop == Cpu6502_Budget && (!tcpuPace.Rate || tcpuCpu.Cycles >= tcpuPcNextAt))
       {
-         tcpuPcHist[TCPU_PcBucket(tcpuCpu.PC)]++;
-         tcpuPcSamples++;
+         tcpuPcNextAt = tcpuCpu.Cycles + Budget;
+         if (tcpuProf.On && tcpuPcHist && tcpuCpu.Cycles != BasicEmu.HookEnd)
+         {
+            tcpuPcHist[TCPU_PcBucket(tcpuCpu.PC)]++;
+            tcpuPcSamples++;
+         }
       }
       // here rather than by Cpu6502TakeNmi, whose check runs before every block
       if (Stop == Cpu6502_Budget && tcpuNmis)
