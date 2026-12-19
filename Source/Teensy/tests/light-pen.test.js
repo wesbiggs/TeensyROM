@@ -49,14 +49,17 @@ function run(args) {
 // the first frame may end before the first job has reached the pen's line
 const afterFirst = (frames) => frames.slice(1);
 
-test('aims land on the latch table VICE x64sc measures on a 6569, kept right of the X wrap', { skip }, () => {
+test('aims land on the latch table VICE x64sc measures on a 6569', { skip }, () => {
   // a CIA1 write 12 and 50 cycles after $D012 changes latched $02 and $9A; 4 units a cycle between
   for (const x of [2, 6, 0x9a]) assert.deepEqual(run(['pal', x, 150, 1]).summary.aim, [String(x), '150']);
   // between two cycles it takes the nearer, rounding up
   assert.deepEqual(run(['pal', 100, 150, 1]).summary.aim, ['102', '150']);
-  // $CE-$FA lie left of the X wrap, at the start of the line, before the visible part: the aim stops
-  // at the last cycle it allows, 3 from the end
+  // past the right end the aim stops at the last cycle it allows, 3 from the end of the line
   assert.deepEqual(run(['pal', 0xee, 150, 1]).summary.aim, [String(4 * 60 - 46), '150']);
+  // pen X runs unwrapped: the left border's edge, before X wraps to 0, is negative, and latches W - 6
+  assert.deepEqual(run(['pal', -6, 150, 1]).summary.aim, [String(252 - 6), '150']);
+  assert.deepEqual(run(['ntsc', -6, 150, 1]).summary.aim, [String(256 - 6), '150']);
+  for (const f of afterFirst(run(['pal', -6, 150, 10]).frames)) assert.deepEqual([f.x, f.y], [246, 150]);
 });
 
 for (const standard of ['pal', 'ntsc']) {
@@ -109,4 +112,27 @@ test('a pen that moves every frame still latches where it aimed whenever it latc
       assert.ok(f.x === f.aimX || (f.x === f.aimX + 4 && f.y === f.aimY), `${standard} frame ${f.frame} x ${f.x} aimed ${f.aimX}`);
     }
   }
+});
+
+test('dithering: the latch alternates either side of the aim, so averaging reads gets it to 2 pixels', { skip }, () => {
+  for (const standard of ['pal', 'ntsc']) {
+    for (const x of [100, 101, 102, 103, 50, 51]) {
+      const { frames, summary } = run([standard, x, 150, 41, 'dither', 'seed', 4]);
+      assert.deepEqual(summary.aim, [String(x), '150'], 'the register reports the aim itself');
+      const xs = afterFirst(frames).map((f) => {
+        assert.ok(!f.none, `${standard} x ${x}: frame ${f.frame} latched nothing`);
+        assert.equal(f.y, 150);
+        return f.x;
+      });
+      for (const v of xs) assert.ok(Math.abs(v - x) < 4, `${standard} x ${x}: latched ${v}, a strike step away at most`);
+      const mean = (a) => a.reduce((t, v) => t + v, 0) / a.length;
+      // any 8 reads in a row average to the aim exactly; any 5 within 8/5 pixels (0.8 units)
+      for (let i = 0; i + 8 <= xs.length; i++) assert.equal(mean(xs.slice(i, i + 8)), x, `${standard} x ${x} at ${i}`);
+      for (let i = 0; i + 5 <= xs.length; i++) assert.ok(Math.abs(mean(xs.slice(i, i + 5)) - x) <= 0.8, `${standard} x ${x} at ${i}`);
+    }
+  }
+});
+
+test('with dithering off an aim between strike steps latches the nearer step every frame', { skip }, () => {
+  for (const f of afterFirst(run(['pal', 101, 150, 20]).frames)) assert.equal(f.x, 102);
 });

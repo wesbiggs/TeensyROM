@@ -33,7 +33,7 @@ struct Sim
    int LatchX = -1, LatchY = -1;
    uint32_t Rng = 1;
    const volatile uint32_t *Aim = nullptr;
-   int LatchAim = -1;               // the aim in force when the latch fell, line << 8 | D
+   uint32_t LatchAim = 0;           // the aim in force when the latch fell (LightPen_PackAim)
    int FrameNo = 0, FramesWanted = 0;
 
    uint32_t Line() const { return (uint32_t)((T / G.CyclesPerLine) % G.LinesPerFrame); }
@@ -70,7 +70,7 @@ struct Sim
             Latched = true;
             LatchX = LightPen_LatchX(G, (uint8_t)D);
             LatchY = (uint8_t)L;
-            LatchAim = (int)*Aim;
+            LatchAim = *Aim;
          }
       }
       LPLow = Low;
@@ -86,10 +86,12 @@ struct Sim
       {
          if (LatchX < 0) printf("frame %d none\n", FrameNo);
          else printf("frame %d latch %d %d aim %d %d\n", FrameNo, LatchX, LatchY,
-                     LightPen_LatchX(G, LatchAim & 0xFF), (LatchAim >> 8) & 0xFF);
+                     (LightPen_LatchX(G, LightPen_AimD(LatchAim)) + LightPen_AimFrac(LatchAim)) % G.XWrap,
+                     LightPen_AimLine(LatchAim) & 0xFF);
       }
       FrameNo++;
-      LatchX = LatchY = LatchAim = -1;
+      LatchX = LatchY = -1;
+      LatchAim = 0;
       Latched = false;
       FrameEnded = true;
    }
@@ -140,7 +142,7 @@ int main(int argc, char **argv)
    Sim S;
    S.G = !strcmp(argv[1], "ntsc") ? LightPen_NTSC : LightPen_PAL;
    const int X = atoi(argv[2]), Y = atoi(argv[3]), Frames = atoi(argv[4]);
-   bool Move = false;
+   bool Move = false, Dither = false;
    for (int i = 5; i < argc; i++)
    {
       if (!strcmp(argv[i], "den")) S.DEN = true;
@@ -153,6 +155,7 @@ int main(int argc, char **argv)
       else if (!strcmp(argv[i], "ddrb")) S.DDRB = (uint8_t)strtol(argv[++i], NULL, 0);
       else if (!strcmp(argv[i], "seed")) S.Rng = atoi(argv[++i]);
       else if (!strcmp(argv[i], "move")) Move = true;
+      else if (!strcmp(argv[i], "dither")) Dither = true;
    }
 
    // the aim, as LightPen_SetPen makes it
@@ -162,7 +165,10 @@ int main(int argc, char **argv)
    {
       if (AX < LightPen_MinX(S.G)) AX = LightPen_MinX(S.G);
       if (AX > LightPen_MaxX(S.G)) AX = LightPen_MaxX(S.G);
-      Aim = ((uint32_t)LightPen_ClampLine(S.G, AY) << 8) | LightPen_StrikeD(S.G, (uint8_t)AX);
+      uint8_t D, Frac = 0;
+      if (Dither) D = LightPen_BaseD(S.G, (int16_t)AX, Frac);
+      else D = LightPen_StrikeD(S.G, (int16_t)AX);
+      Aim = LightPen_PackAim(LightPen_ClampLine(S.G, AY), D, Frac);
    };
    SetAim(X, Y);
 
@@ -173,6 +179,7 @@ int main(int argc, char **argv)
    S.LatchX = S.LatchY = -1;
 
    int Struck = 0, NoSync = 0, Skipped = 0;
+   uint8_t Carry = 0;
    uint32_t MaxHold = 0;
    S.Aim = &Aim;
    S.FramesWanted = Frames;
@@ -180,9 +187,10 @@ int main(int argc, char **argv)
    while (S.FrameNo < Frames)
    {
       SimBus B(S);
-      const LightPenJobResult R = LightPen_RunJob(B, S.G, Aim, Down);
+      const uint8_t Frac = LightPen_AimFrac(Aim);
+      const LightPenJobResult R = LightPen_RunJob(B, S.G, Aim, Down, LightPen_DitherUp(Carry, Frac));
       if (B.Held > MaxHold) MaxHold = B.Held;
-      if (R.Struck) Struck++;
+      if (R.Struck) { Struck++; Carry = LightPen_DitherCarry(Carry, Frac); }
       if (R.Status & LightPen_StatNoSync) NoSync++;
       if (R.Status & LightPen_StatSkipped) Skipped++;
 
@@ -193,12 +201,13 @@ int main(int argc, char **argv)
       {
          S.Tick();
          if (S.FrameEnded && Move)
-            SetAim(LightPen_MinX(S.G) + (S.FrameNo * 7) % (LightPen_MaxX(S.G) - LightPen_MinX(S.G)),
+            SetAim(LightPen_MinX(S.G) + (S.FrameNo * 7) % (LightPen_MaxX(S.G) - LightPen_MinX(S.G) + 1),
                    20 + (S.FrameNo * 37) % (S.G.LinesPerFrame - 40));
          S.FrameEnded = false;
       }
    }
-   printf("aim %d %d\n", LightPen_LatchX(S.G, Aim & 0xFF), (int)(Aim >> 8));
+   printf("aim %d %d\n", (LightPen_LatchX(S.G, LightPen_AimD(Aim)) + LightPen_AimFrac(Aim)) % S.G.XWrap,
+          (int)LightPen_AimLine(Aim));
    printf("struck %d\nnosync %d\nskipped %d\nmaxhold %u\nddrb %02x prb %02x\n", Struck, NoSync, Skipped, MaxHold,
           S.DDRB, S.PRB);
    return 0;
