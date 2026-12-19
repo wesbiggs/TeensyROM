@@ -113,6 +113,9 @@ struct stcIOHandlers
       #include "IO_Handlers/RAMBanks.c"
       #include "IO_Handlers/USBMouse.c"
       #include "IO_Handlers/IOH_USBMouse.c"
+   #ifdef Fab04_FullDMACapable
+      #include "IO_Handlers/IOH_LightPen.c"
+   #endif
       #include "IO_Handlers/TRBlockIO.c"
       #include "IO_Handlers/IOH_GeoRAM.c"
    #ifdef Fab04_REU
@@ -212,6 +215,9 @@ stcIOHandlers* IOHandler[] =  //Synch order/qty with enum enumIOHandlers
    &IOHndlr_ZaxxonSuper,        //IOH_ZaxxonSuper,
    &IOHndlr_GMod2,              //IOH_GMod2,
    &IOHndlr_MagicDesk2,         //IOH_MagicDesk2,
+#if defined(Fab04_FullDMACapable) && !defined(MinimumBuild)
+   &IOHndlr_LightPen,           //IOH_LightPen,
+#endif
 };
 static_assert(sizeof(IOHandler) / sizeof(IOHandler[0]) == IOH_Num_Handlers,
               "IOHandler[] / enumIOHandlers count mismatch");
