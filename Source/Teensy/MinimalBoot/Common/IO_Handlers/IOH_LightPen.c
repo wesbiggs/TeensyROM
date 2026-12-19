@@ -44,6 +44,11 @@
 //    +2  bit 0 pen down, bit 1 the last strike was skipped (DDRB not $00), bit 2 the last job lost sync,
 //        bit 3 dithering on; a write of bit 3 turns dithering on or off
 //    +3  strikes, counting up            +4..+6  "TRL"
+//  and, while the prototype is untested on hardware, what the jobs saw (each counts mod 256):
+//    +7  jobs run       +8  last $D011 read     +9  last DDRB read   +10 last line synced, low 8 bits
+//    +11 DMA_State now  +12 jobs that lost sync +13 strikes skipped  +14 jobs the thread started
+//    +15 times a pending start was given up as stuck   +16 the lead, in lines
+//  The same goes to the TR's USB serial port once a second while the pen is down.
 
 #include "LightPenJob.h"
 
@@ -75,6 +80,14 @@ stcIOHandlers IOHndlr_LightPen =
 
 static const char LightPen_ID[] = "TRL";
 
+struct LightPenDiag
+{
+   uint8_t Jobs, HiByte, DDRB, SyncLow, NoSync, Skipped, Starts, Stuck;
+};
+static volatile LightPenDiag LightPen_Diag;
+static volatile uint32_t LightPen_LastJobmS;  // when a job last ran, for the stuck check
+#define LightPen_StuckmS       100   // a start that no job has followed in this long is given up
+
 static LightPenGeom LightPen_Geom;
 // The aim, LightPen_PackAim: line, strike cycle and dither fraction in one load
 static volatile uint32_t LightPen_Aim;
@@ -82,6 +95,11 @@ static volatile uint8_t  LightPen_AimX;            // what the aim should latch,
 static volatile bool     LightPen_Down;
 static volatile bool     LightPen_Dither;          // off at start; the test program's D key turns it on
 static uint8_t           LightPen_Carry;           // the job's error diffusion carry
+// How many lines before the pen's line to ask for the bus: the safe DMA start can come lines later
+//  than asked, in a read-only loop at the next bad line, sprite fetch or interrupt.  A start that
+//  came after the pen's line doubles it; a run of starts that all came early shortens it.
+static LightPenLead      LightPen_Lead;
+static volatile bool     LightPen_Counted;         // this job came from a countdown, not the thread's first ask
 static volatile bool     LightPen_Active;          // a job or a countdown is pending; the ISR clears it
 static volatile uint32_t LightPen_CountdownCyc;    // PHI2 edges until the next job, 0 = none
 static volatile uint8_t  LightPen_Status, LightPen_Strikes;
@@ -112,8 +130,7 @@ FASTRUN static void LightPen_EndJob(uint32_t Countdown)
 }
 
 // One PHI2 cycle on the bus at a fixed address, for LightPen_RunJob.  Drives nothing, and returns
-//  false, when the VIC has BA low or the bus came back from it within the last three cycles
-//  (DMATransferISR's same three-cycle skip).  Either way it returns with the cycle's PHI2 high
+//  false, when the VIC has BA low or gave the bus back in the cycle before (LightPen_SettleAfterBA).  Either way it returns with the cycle's PHI2 high
 //  phase reached, so each call is one cycle.
 struct LightPenDMABus
 {
@@ -129,9 +146,19 @@ struct LightPenDMABus
       bool Used = false;
       if (Settle) Settle--;
       else Used = DMAByte(&Data);
-      if (!Used && !GP9_BA(ReadGPIO9)) Settle = 3;
+      if (!Used && !GP9_BA(ReadGPIO9)) Settle = LightPen_SettleAfterBA;
       while(!GP6_Phi2(ReadGPIO6)); //Find phi2 rising
       return Used;
+   }
+
+   FASTRUN void Idle()
+   {
+      while(GP6_Phi2(ReadGPIO6)); //Find phi2 falling
+      StartCycCnt = ARM_DWT_CYCCNT;
+      WaitUntil_nS(nS_DMABAWait);
+      if (!GP9_BA(ReadGPIO9)) Settle = LightPen_SettleAfterBA;
+      else if (Settle) Settle--;
+      while(!GP6_Phi2(ReadGPIO6)); //Find phi2 rising
    }
 };
 
@@ -141,16 +168,27 @@ FASTRUN void LightPen_DMAJob()
    if (!GP9_BA(ReadGPIO9)) return;  // bus not available, as DMATransferISR: come back next cycle
    if (!LightPen_Down) { LightPen_EndJob(0); return; }  // lifted while the countdown ran
 
+   LightPen_Diag.Jobs++;
    LightPenDMABus Bus;
    const uint8_t Frac = LightPen_AimFrac(LightPen_Aim);  // 0 unless dithering
    const LightPenJobResult R = LightPen_RunJob(Bus, LightPen_Geom, LightPen_Aim, LightPen_Down,
-                                               LightPen_DitherUp(LightPen_Carry, Frac));
+                                               LightPen_DitherUp(LightPen_Carry, Frac), LightPen_Lead.Lines);
+   // a job that found no clean line start before the pen's line (sprites fetched across every line
+   //  start it saw) also wants to start earlier
+   if (LightPen_Counted)
+      LightPen_AdaptLead(LightPen_Lead, R.Missed || (R.Status & LightPen_StatNoSync), R.Struck, R.Early);
    if (R.Struck)
    {
       LightPen_Strikes++;
       LightPen_Carry = LightPen_DitherCarry(LightPen_Carry, Frac);
    }
    LightPen_Status = R.Status;
+   LightPen_Diag.HiByte = R.HiByte;
+   LightPen_Diag.DDRB = R.DDRB;
+   LightPen_Diag.SyncLow = (uint8_t)R.SyncLine;
+   if (R.Status & LightPen_StatNoSync) LightPen_Diag.NoSync++;
+   if (R.Status & LightPen_StatSkipped) LightPen_Diag.Skipped++;
+   LightPen_LastJobmS = millis();
    LightPen_EndJob(R.Countdown);
 }
 
@@ -159,7 +197,11 @@ FASTRUN void CycleLightPen(bool R_Wn)
 {
    uint32_t Countdown = LightPen_CountdownCyc;
    if (Countdown == 0) return;
-   if (--Countdown == 0 && !LightPen_StartJob()) Countdown = 1;  // the bus is still being released: next cycle
+   if (--Countdown == 0)
+   {
+      if (LightPen_StartJob()) LightPen_Counted = true;
+      else Countdown = 1;  // the bus is still being released: next cycle
+   }
    LightPen_CountdownCyc = Countdown;
 }
 
@@ -167,7 +209,29 @@ FASTRUN void CycleLightPen(bool R_Wn)
 MASKEDRUN static void LightPen_StartFromThread()
 {
    __disable_irq();
-   if (!LightPen_Active && LightPen_StartJob()) LightPen_Active = true;
+   if (!LightPen_Active && LightPen_StartJob())
+   {
+      LightPen_Active = true;
+      LightPen_Counted = false;
+      LightPen_Diag.Starts++;
+   }
+   __enable_irq();
+}
+
+// A start that never became a job (the DMA never asserted) would leave Active set with no
+//  countdown, and no job would ever start again.  Give it up, from thread mode, masked.
+MASKEDRUN static void LightPen_GiveUpStuck()
+{
+   __disable_irq();
+   if (LightPen_Active && LightPen_CountdownCyc == 0 && DMAJob == &LightPen_DMAJob &&
+       DMA_State != DMA_S_TransferExecuting)
+   {
+      DMAJob = NULL;
+      DMA_AutoRun = false;
+      if (DMA_State > DMA_S_BeginStartStates) DMA_State = DMA_S_DisableReady;  // never asserted
+      LightPen_Active = false;
+      LightPen_Diag.Stuck++;
+   }
    __enable_irq();
 }
 
@@ -187,6 +251,8 @@ FLASHMEM void LightPen_SetPen(bool Down, int32_t X, int32_t Y)
    LightPen_AimX = (uint8_t)((LightPen_LatchX(G, D) + Frac) % G.XWrap);
    LightPen_Down = Down;
 
+   if (Down && LightPen_Active && millis() - LightPen_LastJobmS > LightPen_StuckmS &&
+       millis() - LightPen_LastStartmS > LightPen_StuckmS) LightPen_GiveUpStuck();
    if (!Down || LightPen_Active || millis() - LightPen_LastStartmS < LightPen_RetrymS) return;
    LightPen_StartFromThread();
    LightPen_LastStartmS = millis();
@@ -203,6 +269,12 @@ FLASHMEM void InitLightPen()
    LightPen_Strikes = 0;
    LightPen_Dither = false;
    LightPen_Carry = 0;
+   LightPen_Lead = LightPenLead();
+   LightPen_Counted = false;
+   LightPen_Diag.Jobs = LightPen_Diag.HiByte = LightPen_Diag.SyncLow = LightPen_Diag.NoSync = 0;
+   LightPen_Diag.Skipped = LightPen_Diag.Starts = LightPen_Diag.Stuck = 0;
+   LightPen_Diag.DDRB = 0xFF;
+   LightPen_LastJobmS = millis();
    LightPen_LastStartmS = millis() - LightPen_RetrymS;
    PollLightPen();
 }
@@ -235,6 +307,19 @@ FLASHMEM void PollLightPen()
    if (LightPen_MouseY >  HalfY * Per) LightPen_MouseY =  HalfY * Per;
    if (LightPen_MouseY < -HalfY * Per) LightPen_MouseY = -HalfY * Per;
    LightPen_SetPen(LightPen_Down, MidX + LightPen_MouseX / Per, MidY + LightPen_MouseY / Per);
+
+   static uint32_t LastLogmS;
+   if (LightPen_Down && millis() - LastLogmS >= 1000)
+   {
+      LastLogmS = millis();
+      Serial.printf(PSTR("LightPen: %s jobs %u starts %u strikes %u nosync %u skipped %u stuck %u"
+                         " d011 %02x ddrb %02x sync %02x dma %u aim %lu,%u status %02x lead %u\n"),
+                    G.CyclesPerLine == 63 ? "PAL" : "NTSC", LightPen_Diag.Jobs, LightPen_Diag.Starts,
+                    LightPen_Strikes, LightPen_Diag.NoSync, LightPen_Diag.Skipped, LightPen_Diag.Stuck,
+                    LightPen_Diag.HiByte, LightPen_Diag.DDRB, LightPen_Diag.SyncLow, DMA_State,
+                    (unsigned long)LightPen_AimLine(LightPen_Aim), LightPen_AimD(LightPen_Aim), LightPen_Status,
+                    LightPen_Lead.Lines);
+   }
 }
 
 void IO1Hndlr_LightPen(uint8_t Address, bool R_Wn)
@@ -251,4 +336,14 @@ void IO1Hndlr_LightPen(uint8_t Address, bool R_Wn)
    else if (Address == LightPen_RegStrikes) DataPortWriteWaitLog(LightPen_Strikes);
    else if (Address >= LightPen_RegID && Address < LightPen_RegID + sizeof(LightPen_ID) - 1)
       DataPortWriteWaitLog(LightPen_ID[Address - LightPen_RegID]);
+   else if (Address == 7) DataPortWriteWaitLog(LightPen_Diag.Jobs);
+   else if (Address == 8) DataPortWriteWaitLog(LightPen_Diag.HiByte);
+   else if (Address == 9) DataPortWriteWaitLog(LightPen_Diag.DDRB);
+   else if (Address == 10) DataPortWriteWaitLog(LightPen_Diag.SyncLow);
+   else if (Address == 11) DataPortWriteWaitLog(DMA_State);
+   else if (Address == 12) DataPortWriteWaitLog(LightPen_Diag.NoSync);
+   else if (Address == 13) DataPortWriteWaitLog(LightPen_Diag.Skipped);
+   else if (Address == 14) DataPortWriteWaitLog(LightPen_Diag.Starts);
+   else if (Address == 15) DataPortWriteWaitLog(LightPen_Diag.Stuck);
+   else if (Address == 16) DataPortWriteWaitLog((uint8_t)LightPen_Lead.Lines);
 }

@@ -24,11 +24,21 @@
 
 #define LightPen_FirstD        10    // earliest strike: the left border's edge, just before X wraps to 0 at D=12
 #define LightPen_LastDGap      3
+#define LightPen_SettleAfterBA 1     // cycles left alone after BA rises.  DMATransferISR leaves three, but the
+                                     //  VIC hands the bus back with BA, and three cost a sync on every line
+                                     //  where sprites 0-2 are fetched just before the line's first cycle
 #define LightPen_MaxSlip       1     // cycles a strike may land late (8 pixels) before it moves a line down instead     // keep the strike this many cycles off the end of the line
 #define LightPen_XOffset       46    // 4*D - 46 on a 6569
-#define LightPen_LeadCycles    24    // wake this long before the target line starts (async start + skip + margin)
+#define LightPen_LeadCycles    24    // and this many cycles more (the three-cycle skip, the release, margin)
 #define LightPen_MinCountdown  8     // a shorter wait stays on the bus instead
-#define LightPen_SyncLines     4     // give up a job that has not synced within this many lines
+#define LightPen_SyncLines     4     // give up a job that has not synced within this many lines past its wait
+// The DMA start waits for a safe cycle (a CPU read after a write, or BA low) so as not to cut a
+//  CPU write off, and in a read-only loop that can be lines away: a bad line, a sprite fetch or an
+//  interrupt.  So a job asks for the bus LeadLines before the pen's line, waits there on the bus,
+//  and the handler adapts LeadLines to how late the starts come (IOH_LightPen.c).
+#define LightPen_MinLeadLines  2
+#define LightPen_StartLeadLines 9    // a bad line comes every 8 lines across the text area
+#define LightPen_MaxLeadLines  80    // the start's own fallback, 5000 reads, is about 80 lines
 
 struct LightPenGeom
 {
@@ -111,17 +121,52 @@ static inline uint16_t LightPen_LinesAhead(const LightPenGeom &G, uint16_t From,
 }
 
 // After syncing on line From and spending Elapsed cycles since, how many PHI2 cycles to count
-//  off the bus before taking it again, to be back about LightPen_LeadCycles before line To
-//  starts.  0 means stay on the bus: To is this line or the next.  NextFrame counts a To equal to
-//  From as a whole frame away, for the strike that has just landed on it.
+//  off the bus before asking for it again, to ask LeadLines lines (and LightPen_LeadCycles) before
+//  line To starts.  0 means it is closer than that: stay on the bus.  NextFrame, after a strike or
+//  a skip on line From, puts To in the next frame even where it lies later in this one.
 static inline uint32_t LightPen_Countdown(const LightPenGeom &G, uint16_t From, uint32_t Elapsed, uint16_t To,
-                                          bool NextFrame)
+                                          bool NextFrame, uint16_t LeadLines)
 {
    uint32_t Lines = LightPen_LinesAhead(G, From, To);
-   if (Lines == 0 && NextFrame) Lines = G.LinesPerFrame;
-   if (Lines < 2) return 0;
-   const int32_t Wait = (int32_t)(Lines * G.CyclesPerLine) - (int32_t)Elapsed - LightPen_LeadCycles;
+   if (NextFrame && To >= From) Lines += G.LinesPerFrame;  // not again in this frame: the VIC latches once
+   const int32_t Wait = (int32_t)(Lines * G.CyclesPerLine) - (int32_t)Elapsed -
+                        (int32_t)(LeadLines * G.CyclesPerLine) - LightPen_LeadCycles;
    return Wait < LightPen_MinCountdown ? 0 : (uint32_t)Wait;
+}
+
+// The lead: double it after a start that came after the pen's line, and remember that a lead that
+//  short missed.  After a window of strikes that all came at least two lines early, shorten it by
+//  a line, but not to a length that has missed in the last LightPen_ForgetStrikes strikes: starts
+//  come at bad lines, sprite fetches or interrupts, so a lead just too short misses most frames.
+#define LightPen_AdaptWindow   16
+#define LightPen_ForgetStrikes 1024
+struct LightPenLead
+{
+   uint16_t Lines = LightPen_StartLeadLines;
+   uint16_t MinEarly = 0xFFFF;   // the fewest lines early in this window
+   uint8_t  Window = 0;          // strikes in this window
+   uint16_t Missed = 0;          // the longest lead that has missed lately, 0 for none
+   uint16_t SinceMiss = 0;       // strikes since then
+};
+
+static inline void LightPen_AdaptLead(LightPenLead &L, bool Missed, bool Struck, uint16_t Early)
+{
+   if (Missed)
+   {
+      if (L.Lines > L.Missed) L.Missed = L.Lines;
+      L.SinceMiss = 0;
+      L.Lines = L.Lines * 2 > LightPen_MaxLeadLines ? LightPen_MaxLeadLines : L.Lines * 2;
+      L.Window = 0;
+      L.MinEarly = 0xFFFF;
+      return;
+   }
+   if (!Struck) return;
+   if (L.Missed && ++L.SinceMiss >= LightPen_ForgetStrikes) L.Missed = 0;
+   if (Early < L.MinEarly) L.MinEarly = Early;
+   if (++L.Window < LightPen_AdaptWindow) return;
+   if (L.MinEarly > 1 && L.Lines > LightPen_MinLeadLines && L.Lines - 1 > L.Missed) L.Lines--;
+   L.Window = 0;
+   L.MinEarly = 0xFFFF;
 }
 
 // The full raster line from the low byte just read, given the previous low byte and the line's

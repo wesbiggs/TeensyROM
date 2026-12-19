@@ -46,8 +46,10 @@ function run(args) {
   return { frames, summary };
 }
 
-// the first frame may end before the first job has reached the pen's line
-const afterFirst = (frames) => frames.slice(1);
+// The first frames go to the first job's start and to the lead adapting to how late the DMA's
+// safe starts come; the harness reports the bus hold after the same 20 frames.
+const SETTLE = 20;
+const afterFirst = (frames) => frames.slice(SETTLE);
 
 test('aims land on the latch table VICE x64sc measures on a 6569', { skip }, () => {
   // a CIA1 write 12 and 50 cycles after $D012 changes latched $02 and $9A; 4 units a cycle between
@@ -59,39 +61,53 @@ test('aims land on the latch table VICE x64sc measures on a 6569', { skip }, () 
   // pen X runs unwrapped: the left border's edge, before X wraps to 0, is negative, and latches W - 6
   assert.deepEqual(run(['pal', -6, 150, 1]).summary.aim, [String(252 - 6), '150']);
   assert.deepEqual(run(['ntsc', -6, 150, 1]).summary.aim, [String(256 - 6), '150']);
-  for (const f of afterFirst(run(['pal', -6, 150, 10]).frames)) assert.deepEqual([f.x, f.y], [246, 150]);
+  for (const f of afterFirst(run(['pal', -6, 150, 40, 'den']).frames)) assert.deepEqual([f.x, f.y], [246, 150]);
 });
 
 for (const standard of ['pal', 'ntsc']) {
   test(`${standard}: with the pen held still every frame latches where it aims, and CIA1's port is put back`, { skip }, () => {
     for (const [x, line] of [[100, 150], [14, 60], [170, 200], [50, 2]]) {
       for (const seed of [1, 2, 3]) {
-        const { frames, summary } = run([standard, x, line, 40, 'seed', seed]);
+        const { frames, summary } = run([standard, x, line, 80, 'seed', seed, 'den']);
         for (const f of afterFirst(frames)) {
           assert.ok(!f.none, `frame ${f.frame} latched nothing (x ${x} line ${line} seed ${seed})`);
           assert.deepEqual([f.x, f.y], [f.aimX, f.aimY], `frame ${f.frame}`);
         }
         assert.deepEqual(summary.ddrb, ['00', 'prb', '00']);
         assert.deepEqual(summary.nosync, ['0']);
-        assert.ok(+summary.maxhold[0] <= 100, `held the bus ${summary.maxhold[0]} cycles`);
+        // a bad line comes every 8 lines across the text area, and the safe start waits for one.  In
+        //  the top border a read-only loop gives none for ~70 lines, so the start waits out its 5000
+        //  reads and the lead grows to cover them: the bus is held up to the longest lead
+        const most = line < 60 ? (80 + 2) * 65 : 10 * 65;
+        assert.ok(+summary.settledhold[0] <= most, `held the bus ${summary.settledhold[0]} cycles`);
       }
     }
   });
 }
 
+test('a top-border aim latches every frame, and an interrupt a few lines before it shortens the hold', { skip }, () => {
+  // the job counts lines from its sync, which can come late in the frame before: the count wraps
+  const { frames, summary } = run(['pal', 50, 2, 80, 'seed', 1, 'den', 'irq', 300]);
+  for (const f of afterFirst(frames)) assert.deepEqual([f.x, f.y], [f.aimX, f.aimY], `frame ${f.frame}`);
+  assert.ok(+summary.settledhold[1] < 20 * 63, `held the bus ${summary.settledhold[1]} cycles on average`);
+});
+
 test('on a bad line the strike moves one line down, at the same X', { skip }, () => {
   // yscroll 3: line 131 ($83) is a bad line, and the VIC holds the bus across the visible part of it
-  const { frames, summary } = run(['pal', 60, 131, 30, 'den', 'yscroll', 3]);
-  for (const f of afterFirst(frames)) assert.deepEqual([f.x, f.y], [f.aimX, f.aimY + 1], `frame ${f.frame}`);
-  assert.ok(+summary.maxhold[0] <= 150, `held the bus ${summary.maxhold[0]} cycles`);
-  // a line that is not a bad line is struck where aimed, screen on or not
-  for (const f of afterFirst(run(['pal', 60, 132, 30, 'den', 'yscroll', 3]).frames)) {
+  const { frames } = run(['pal', 60, 131, 80, 'den', 'yscroll', 3]);
+  for (const f of afterFirst(frames)) {
+    if (f.none) continue;  // the lead still finding its length
+    assert.deepEqual([f.x, f.y], [f.aimX, f.aimY + 1], `frame ${f.frame}`);
+  }
+  assert.ok(afterFirst(frames).filter((f) => !f.none).length >= 55);
+  // a line that is not a bad line is struck where aimed
+  for (const f of afterFirst(run(['pal', 60, 132, 80, 'den', 'yscroll', 3]).frames)) {
     assert.deepEqual([f.x, f.y], [f.aimX, f.aimY]);
   }
 });
 
 test('lines from 256 latch their low 8 bits, as $D014 has no ninth', { skip }, () => {
-  for (const f of afterFirst(run(['pal', 30, 280, 20]).frames)) assert.deepEqual([f.x, f.y], [30, 280 - 256]);
+  for (const f of afterFirst(run(['pal', 30, 280, 60, 'irq', 270]).frames)) assert.deepEqual([f.x, f.y], [30, 280 - 256]);
 });
 
 test('a program driving port B (DDRB not $00) is left alone: no strike and no write', { skip }, () => {
@@ -103,7 +119,7 @@ test('a program driving port B (DDRB not $00) is left alone: no strike and no wr
 
 test('a pen that moves every frame still latches where it aimed whenever it latches', { skip }, () => {
   for (const standard of ['pal', 'ntsc']) {
-    const { frames } = run([standard, 0, 0, 300, 'move', 'den', 'seed', 7]);
+    const { frames } = run([standard, 0, 0, 300, 'move', 'den', 'seed', 7, 'quickstart']);
     const latched = frames.filter((f) => !f.none);
     assert.ok(latched.length > frames.length * 0.8, `${standard}: only ${latched.length} of ${frames.length} frames latched`);
     for (const f of latched) {
@@ -117,7 +133,7 @@ test('a pen that moves every frame still latches where it aimed whenever it latc
 test('dithering: the latch alternates either side of the aim, so averaging reads gets it to 2 pixels', { skip }, () => {
   for (const standard of ['pal', 'ntsc']) {
     for (const x of [100, 101, 102, 103, 50, 51]) {
-      const { frames, summary } = run([standard, x, 150, 41, 'dither', 'seed', 4]);
+      const { frames, summary } = run([standard, x, 150, 61, 'dither', 'seed', 4, 'den']);
       assert.deepEqual(summary.aim, [String(x), '150'], 'the register reports the aim itself');
       const xs = afterFirst(frames).map((f) => {
         assert.ok(!f.none, `${standard} x ${x}: frame ${f.frame} latched nothing`);
@@ -134,5 +150,30 @@ test('dithering: the latch alternates either side of the aim, so averaging reads
 });
 
 test('with dithering off an aim between strike steps latches the nearer step every frame', { skip }, () => {
-  for (const f of afterFirst(run(['pal', 101, 150, 20]).frames)) assert.equal(f.x, 102);
+  for (const f of afterFirst(run(['pal', 101, 150, 40, 'den']).frames)) assert.equal(f.x, 102);
+});
+
+test('the DMA\'s safe start can come lines late: the job asks early enough and waits on the bus', { skip }, () => {
+  // a read-only loop: with the screen off and no interrupt, the start waits 5000 reads (~80 lines);
+  // with the screen on, for the next bad line; with an interrupt, for its pushes
+  for (const args of [['pal', 100, 150, 200], ['ntsc', 100, 150, 200], ['pal', 100, 150, 200, 'den'],
+                      ['pal', 100, 280, 200, 'irq', 270], ['pal', 100, 60, 200, 'irq', 30]]) {
+    const { frames } = run(args);
+    const settled = afterFirst(frames);
+    const latched = settled.filter((f) => !f.none);
+    assert.ok(latched.length >= settled.length - 2, `${args.join(' ')}: ${settled.length - latched.length} frames missed`);
+    for (const f of latched) assert.deepEqual([f.x, f.y], [f.aimX, f.aimY], `${args.join(' ')} frame ${f.frame}`);
+  }
+});
+
+test('sprite fetches across the line start: the job syncs on a line before them and counts through', { skip }, () => {
+  // a crosshair sprite on the pen's line: sprite 0-2 fetches end just before a line's first cycle
+  // (BA low in cycles 54-61 from the sync cycle), sprites 3-7 straddle it (0-9)
+  for (const [from, to] of [[54, 59], [54, 61], [0, 9]]) {
+    const { frames } = run(['pal', 100, 150, 200, 'den', 'sprite', 140, 21, from, to, 'seed', 3]);
+    const settled = afterFirst(frames);
+    const latched = settled.filter((f) => !f.none);
+    assert.ok(latched.length >= settled.length - 4, `sprite BA ${from}-${to}: ${settled.length - latched.length} frames missed`);
+    for (const f of latched) assert.deepEqual([f.x, f.y], [f.aimX, f.aimY]);
+  }
 });

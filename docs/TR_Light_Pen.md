@@ -10,7 +10,11 @@ TR+ only (Fab 0.4): it needs full DMA. The handler is [`IOH_LightPen.c`](../Sour
 ## How it works
 The VIC's LP input is wired to CIA1 port B bit 4 and control port 1's fire line, not to the cartridge port. So the TR takes the bus by DMA and, in the cycle the beam passes the aim, writes CIA1's DDRB with bit 4 set while PRB's bit 4 is 0: PB4 drives low, and the VIC latches. A second write puts DDRB back. The CPU is halted throughout, so it never sees PB4 low.
 
-To land on the right cycle, the job reads `$D012` once a cycle until it changes: that cycle is the first of a line. It counts on to the aim's cycle in the aim's line, strikes, releases the bus and leaves a countdown that the handler's cycle handler counts down. The next job starts about 24 cycles before the aim's line a frame later, and syncs on `$D012` again.
+The TR can't take the bus in just any cycle: the firmware's safe start (`DMA_S_StartAsynch`) waits for a moment when halting the CPU can't cut an instruction short, which is a write followed by a read, a cycle in which the VIC already holds the bus (a bad line or a sprite fetch), or 5000 reads in a row. A program that only reads, such as a loop polling `$D012`, gives no write, so the start comes at the next bad line, sprite fetch or interrupt, which can be lines after it was asked for.
+
+So the job asks for the bus a lead of some lines before the aim's line, and holds it until the strike. Once it has the bus it reads `$D012` once a cycle until it changes: that cycle is the first of a line. From there it counts cycles, one per bus cycle, to the aim's cycle in the aim's line, so the count stays exact across bad lines and sprite fetches. It strikes, puts the port back, releases the bus and leaves a countdown that the handler's cycle handler counts down to the next start, a frame later.
+
+The lead adapts. A start that comes after the aim's line doubles it, and that length is remembered as one that missed. After 16 strikes in a row that each came at least two lines early, it shortens by one line, but not to a length that missed in the last 1024 strikes. It starts at 9 lines and stays between 2 and 80.
 
 Measured in VICE x64sc, a write `D` cycles after `$D012` changes latches `$D013 = (4·D − 46) mod W` (W = 252 PAL, 256 NTSC) on a 6569, one less on an 8565, 8562 or 8564, and `$D014` = the line.
 
@@ -23,8 +27,8 @@ A DMA write lands on a whole cycle, so a strike's X moves in steps of 4 in `$D01
 * The aim reaches the left border's edge, before X wraps to 0 (`$D013` `$F6`-`$FA` PAL, `$F9`-`$FD` NTSC). An average across the wrap means nothing, as it does for a real pen.
 * On a bad line the VIC holds the bus across the visible part of the line, so the strike moves to the next line: Y is one line low there (1 line in 8 of the text area).
 * It strikes only while CIA1's DDRB is `$00`. It leaves PRB's latch at `$00`, as the KERNAL leaves it.
-* The CPU is halted for up to about 90 cycles a frame while the pen is down (about 145 on a bad line), from about 20 cycles before the aim's line to its column.
-* Untested on hardware. A real CIA may put the latch a cycle off VICE's table: `LightPen_XTrim` corrects that.
+* The CPU is halted from the start to the strike while the pen is down. Where a bad line comes every 8 lines, that is about 10 lines a frame (around 600 cycles). In the top and bottom borders a program that only reads gives no start for many lines, so the lead grows to cover the 5000-read wait, and the CPU can be halted for up to about 80 lines (about 5000 cycles, a quarter of the frame). An interrupt or a sprite a few lines before the aim cuts that short.
+* The first hardware test (a C64 with a TR+) gave no strikes: the old job asked for the bus 24 cycles before the aim's line, and the safe start always came later than that. The lead above replaces it; it is not yet tested on hardware. A real CIA may also put the latch a cycle off VICE's table: `LightPen_XTrim` corrects that.
 
 ## Registers
 Read-only, at `$DE00` while the handler runs:
@@ -36,6 +40,18 @@ Read-only, at `$DE00` while the handler runs:
 | `+2` | bit 0 pen down, bit 1 last strike skipped (DDRB not `$00`), bit 2 last job lost sync, bit 3 dithering on; writing bit 3 turns dithering on or off |
 | `+3` | strikes, counting up |
 | `+4`-`+6` | `TRL` |
+| `+7` | jobs run (each takes the bus once), counting up |
+| `+8` | the last job's `$D011` |
+| `+9` | the last job's CIA1 DDRB |
+| `+10` | the line the last job synced on, low 8 bits |
+| `+11` | the firmware's `DMA_State` (0 idle, 3 a job running; 7-9 waiting for the safe start) |
+| `+12` | jobs that lost sync, counting up |
+| `+13` | strikes skipped because DDRB was not `$00`, counting up |
+| `+14` | starts asked for, counting up |
+| `+15` | starts given up after 100 ms with no bus, counting up |
+| `+16` | the lead, in lines |
+
+The test program shows `+7` to `+16` and the status byte on rows 11 to 13. While the pen is down, the TR also prints the same counters to its USB serial port once a second, as a line starting `LightPen:`.
 
 ## Touch screen
 `LightPen_SetPen(Down, X, Y)` takes an absolute position in latch units, X unwrapped (negative for the left border before the wrap) so the axis is continuous. A USB touch panel reports absolute positions as a HID digitizer, which USBHost_t36's `DigitizerController` reads; mapping its range onto the visible part of the frame (PAL `$D013` 12 to 171 and lines 51 to 250 for the text window) is the remaining step.
