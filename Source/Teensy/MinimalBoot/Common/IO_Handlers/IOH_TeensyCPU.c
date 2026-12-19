@@ -29,6 +29,13 @@
 // some machines writes one DRAM row's cells into another, while a running 6510 drives every one.
 // It leaves for the TR menu as the TDrive handler does: the button, or a SYS 64738 (VIO_MENU),
 // which ends in SetUpMainMenuROM and TeensyCPU_Stop.
+//
+// A program can move between the two CPUs (BasicAccel/TeensyCPUHandoff.h). One that asks for 1 MHz
+// ($D030 bit 0 clear, or speed 0 at $D031), or sets up an interrupt only the real chips can deliver,
+// goes back to the 6510 at its next instruction, with its RAM and registers: the mode is then
+// TCPU_Native, the TDrive handlers answer the 6510's LOAD and SAVE, and a snoop on the bus watches
+// for a write to $D030/$D031 that asks for speed again. Once that has held for TCPU_TakeoverDelayuS,
+// the 6510 is parked again and its RAM and registers read back into the emulator.
 
 namespace FTBenchItcm   // IOH_Debug.c's emulator in ITCM, whose bus answers to TCPULive
 {
@@ -37,6 +44,8 @@ namespace FTBenchItcm   // IOH_Debug.c's emulator in ITCM, whose bus answers to 
 #include "../../../BasicAccel/TeensyCPU.h"
 #define TEENSY_CPU_TURBO_CONST PROGMEM
 #include "../../../BasicAccel/TeensyCPUTurbo.h"
+#define TEENSY_CPU_HANDOFF_CONST PROGMEM
+#include "../../../BasicAccel/TeensyCPUHandoff.h"
 }
 using namespace FTBenchItcm;
 
@@ -46,13 +55,15 @@ extern uint32_t XferSize;
 
 void InitHndlr_TeensyCPU();
 void PollingHndlr_TeensyCPU();
+void IO1Hndlr_TeensyCPU(uint8_t Address, bool R_Wn);
+void IO2Hndlr_TeensyCPU(uint8_t Address, bool R_Wn);
 
 stcIOHandlers IOHndlr_TeensyCPU =
 {
   "TeensyCPU",       //Name of handler (IOHNameLength max)
   &InitHndlr_TeensyCPU,     //Called once at handler startup
-  NULL,                     //IO1 R/W handler: the mailbox is answered in the emulator
-  NULL,                     //IO2 R/W handler
+  &IO1Hndlr_TeensyCPU,      //IO1 R/W handler: TDrive's mailbox, for the 6510 once a program is back on it
+  &IO2Hndlr_TeensyCPU,      //IO2 R/W handler: TDrive's window then; the resume code while a program moves to the 6510
   NULL,                     //ROML Read handler, in addition to any ROM data sent
   NULL,                     //ROMH Read handler, in addition to any ROM data sent
   &PollingHndlr_TeensyCPU,  //Polled in main routine: runs the 6502
@@ -71,13 +82,24 @@ stcIOHandlers IOHndlr_TeensyCPU =
 #define TCPU_FlushuS    20000    // the screen as the C64 shows it, at 50 Hz
 #define TCPU_CharCopy   0xc000   // where the menu copied the character ROM (MainMenu.asm, CharRomCopy)
 
-// The speed at launch, until a menu setting takes their place. Registers mode answers $D031 and
-// the SuperCPU pair; the default speed, TEENSY_CPU_TURBO_MAX, runs the 6502 ungoverned, as before.
-#define TCPU_TurboMode        TeensyCPUTurbo_Registers
+// The speed at launch, until a menu setting takes their place. TurboEnable mode answers $D030,
+// $D031 and the SuperCPU pair; the default speed, TEENSY_CPU_TURBO_MAX, runs the 6502 ungoverned,
+// as before.
+#define TCPU_TurboMode        TeensyCPUTurbo_Enable
 #define TCPU_TurboSpeed       TEENSY_CPU_TURBO_MAX
 #define TCPU_TurboNoBadlines  false
+// A request for speed from the 6510 must stand this long before the program moves to the emulator:
+// a program that turns turbo off around each frame's raster work, or a C128 program that runs at
+// 2 MHz in the border, asks again within a frame and never pays for the move.
+#define TCPU_TakeoverDelayuS  25000
 
-enum TCPUStates { TCPU_Off, TCPU_Waiting, TCPU_Running };
+enum TCPUStates { TCPU_Off, TCPU_Waiting, TCPU_Running, TCPU_Native };
+
+// Why the program goes back to the 6510
+enum TCPUHandBacks { TCPU_HB_None, TCPU_HB_Slow, TCPU_HB_Raster, TCPU_HB_Cia, TCPU_HB_Nmi };
+static const char tcpuHandBackWhy[][40] PROGMEM = {
+   "", "1 MHz asked for", "a VIC interrupt set up ($D01A)", "a CIA1 interrupt other than timer A", "a CIA2 NMI set up ($DD0D)",
+};
 
 static uint8_t   tcpuState = TCPU_Off;
 static Cpu6502   tcpuCpu;
@@ -92,17 +114,28 @@ static bool      tcpuParked = false;  // its 6510 runs the park loop: each trans
 static TeensyCPUTurboState tcpuTurbo;
 static TeensyCPUPace tcpuPace;
 static bool      tcpuScreenOn;        // $D011 bit 4 as last written, for the badline charge
+static uint8_t   tcpuHandBack;        // TCPUHandBacks: set by a bus write, acted on at the next stop
 
-// The park loop: an NMI goes through the KERNAL's $FE43 (SEI, JMP ($0318)) to TCPU_ParkAt, which
-// counts itself in at TCPU_ParkFlag and then reads its own JMP and nothing else, so an immediate
-// hold always stops it on a read. The VIC never sees $1000-$1FFF of banks 0 and 2, so the video
-// flush never writes it. A later NMI (RESTORE, or CIA2's) comes back to the same loop and counts
-// itself again, and each count is an NMI for the emulated 6502: read at each video flush, taken
-// at the next stop on the run budget.
+// Read by the bus ISR: plain globals, in DTCM
+static volatile bool tcpuNative;      // the program runs on the 6510: TDrive's IO1/IO2 answer it
+static volatile bool tcpuStubOn;      // IO2 serves tcpuStub, the resume code
+static uint8_t   tcpuStub[TEENSY_CPU_STUB_LEN];
+static volatile uint16_t tcpuSnoopLog[16];   // the 6510's writes to $D030/$D031: register << 8 | value
+static volatile uint8_t tcpuSnoopHead;
+static uint8_t   tcpuSnoopTail;
+static uint16_t  tcpuSnoopSkip;       // $D030 on a C128, where it is the machine's own 2 MHz switch
+static bool      tcpuWant;            // the 6510 asked for speed at tcpuWantAtuS
+static uint32_t  tcpuWantAtuS;
+
+// The park routine (TeensyCPUHandoff.h): an NMI goes through the KERNAL's $FE43 (SEI, JMP ($0318))
+// or the RAM vector to TCPU_ParkAt, which saves the 6510's registers on its stack, counts itself in
+// at TCPU_ParkFlag and then reads only itself, so an immediate hold always stops it on a read. The
+// VIC never sees $1000-$1FFF of banks 0 and 2, so the video flush never writes it. A later NMI
+// (RESTORE, or CIA2's) comes back to the same loop and counts itself again, and each count is an
+// NMI for the emulated 6502: read at each video flush, taken at the next stop on the run budget.
 #define TCPU_ParkOn    1         // 0 to hold the C64 for the whole run, as before
-#define TCPU_ParkAt    0x1ff0
-#define TCPU_ParkFlag  0x1fff
-static const uint8_t tcpuParkLoop[] = { 0xee, TCPU_ParkFlag & 0xff, TCPU_ParkFlag >> 8, 0x4c, (TCPU_ParkAt + 3) & 0xff, (TCPU_ParkAt + 3) >> 8 };
+#define TCPU_ParkAt    TEENSY_CPU_PARK_AT
+#define TCPU_ParkFlag  TEENSY_CPU_PARK_COUNT
 static const uint8_t tcpuNmiEntry[] = { 0x78, 0x6c, 0x18, 0x03 };
 static uint8_t tcpuNmiCount, tcpuNmis;  // TCPU_ParkFlag as last read; its counts not yet taken
 
@@ -259,7 +292,11 @@ FLASHMEM void TCPU_BusWrite(uint16_t Addr, uint8_t Value)
       return;
    }
    if (tcpuState != TCPU_Running) return;
-   if (TeensyCPUTurboWrite(&tcpuTurbo, Addr, Value)) return;
+   if (TeensyCPUTurboWrite(&tcpuTurbo, Addr, Value))
+   {
+      if (tcpuTurbo.Speed == 0) tcpuHandBack = TCPU_HB_Slow;   // 1 MHz is the 6510's own
+      return;
+   }
    if (Addr == 0xd011 && (bool)(Value & 0x10) != tcpuScreenOn)
    {
       tcpuScreenOn = Value & 0x10;
@@ -274,10 +311,15 @@ FLASHMEM void TCPU_BusWrite(uint16_t Addr, uint8_t Value)
    }
    TCPU_RunOut();
    TCPU_Dma(DMA_WRITE, Addr, &Value, 1);
+   // Interrupts the real chips raise reach only the 6510: the write has gone to the chip, and the
+   // program follows it to the 6510, where the interrupt it set up will be taken.
+   if (Addr == 0xd01a && (Value & 0x0f)) tcpuHandBack = TCPU_HB_Raster;
+   else if (Addr == 0xdd0d && (Value & 0x9f) > 0x80) tcpuHandBack = TCPU_HB_Nmi;
    if ((Addr & 0xff00) != 0xdc00) return;
    uint8_t R = Addr & 0x0f;
    if (R == 0xd)
    {
+      if ((Value & 0x9e) > 0x80) tcpuHandBack = TCPU_HB_Cia;   // timer B, TOD alarm, serial or FLAG
       if (Value & 0x80) tcpuIcrMask |= Value & 0x1f;
       else tcpuIcrMask &= (uint8_t)~(Value & 0x1f);
    }
@@ -287,6 +329,53 @@ FLASHMEM void TCPU_BusWrite(uint16_t Addr, uint8_t Value)
 }
 
 FLASHMEM bool TeensyCPU_Running() { return TCPULive && tcpuState == TCPU_Running; }
+
+// While the program runs on the 6510 its LOAD and SAVE reach TDrive as under the TDrive handler.
+// While the emulator runs, the parked 6510 never reaches IO1 or IO2, and before that, in the launch,
+// its cold start must find no drive there.
+FASTRUN void IO1Hndlr_TeensyCPU(uint8_t Address, bool R_Wn)
+{
+   if (tcpuNative) IO1Hndlr_TDrive(Address, R_Wn);
+}
+
+FASTRUN void IO2Hndlr_TeensyCPU(uint8_t Address, bool R_Wn)
+{
+   if (tcpuStubOn)
+   {
+      if (R_Wn) DataPortWriteWaitLog(tcpuStub[Address]);
+      return;
+   }
+   if (tcpuNative) IO2Hndlr_TDrive(Address, R_Wn);
+}
+
+// fBusSnoopLate while the program runs on the 6510: its writes to $D030/$D031, for the polling
+// handler. One test on a write cycle, nothing on a read; a match waits for the data, as an IO1
+// write handler does.
+FASTRUN void TCPU_Snoop(uint16_t Address, bool R_Wn)
+{
+   if (R_Wn || (Address & 0xfffe) != 0xd030 || Address == tcpuSnoopSkip) return;
+   const uint8_t Head = tcpuSnoopHead;
+   tcpuSnoopLog[Head & 15] = (uint16_t)((Address & 1) << 8 | DataPortWaitRead());
+   tcpuSnoopHead = (uint8_t)(Head + 1);
+}
+
+FLASHMEM static void TCPU_SnoopOn()
+{
+   tcpuSnoopSkip = (TimingVidTODClks & rvtcC128) ? 0xd030 : 0;
+   tcpuSnoopTail = tcpuSnoopHead;
+   __disable_irq();
+   const bool Free = fBusSnoopLate == NULL || fBusSnoopLate == &TCPU_Snoop;
+   if (Free) fBusSnoopLate = &TCPU_Snoop;
+   __enable_irq();
+   if (!Free) Serial.println("TeensyCPU: the bus's late snoop is taken; $D030/$D031 are not watched");
+}
+
+FLASHMEM static void TCPU_SnoopOff()
+{
+   __disable_irq();
+   if (fBusSnoopLate == &TCPU_Snoop) fBusSnoopLate = NULL;
+   __enable_irq();
+}
 
 // The remote protocol's memory commands, while the emulated 6502 runs BASIC: the C64's RAM is the
 // emulator's copy, which flushes what is written here to the C64 and would overwrite what DMA put
@@ -318,6 +407,10 @@ FLASHMEM bool TeensyCPU_RemoteMem(bool Write, uint16_t Addr, uint8_t *Buf, uint3
 FLASHMEM __attribute__((noinline)) void TeensyCPU_Stop()  // noinline: BasicEmu.h, BasicEmuHeapP
 {
    TCPU_Phi2(true);
+   TCPU_SnoopOff();
+   tcpuNative = tcpuStubOn = false;
+   tcpuHandBack = TCPU_HB_None;
+   tcpuWant = false;
    TCPULive = false;
    tcpuState = TCPU_Off;
    tcpuRunLen = 0;
@@ -347,6 +440,54 @@ FLASHMEM void InitHndlr_TeensyCPU()
    tcpuState = TCPU_Waiting;          // the C64 is still in the launch handshake
 }
 
+// The park routine and both NMI vectors to it, the C64 held
+FLASHMEM static bool TCPU_ParkWrite()
+{
+   uint8_t Code[TEENSY_CPU_PARK_LEN], Vector[2] = { TCPU_ParkAt & 0xff, TCPU_ParkAt >> 8 };
+   memcpy(Code, TeensyCPUParkCode, sizeof Code);   // from flash: the bus ISR reads a DMA's buffer
+   return TCPU_Dma(DMA_WRITE, TCPU_ParkAt, Code, sizeof Code) && TCPU_Dma(DMA_WRITE, 0x0318, Vector, 2) &&
+          TCPU_Dma(DMA_WRITE, 0xfffa, Vector, 2);   // RAM's own vector, for a KERNAL banked out
+}
+
+// An NMI on the 6510, which must not be held; true once *Count (TCPU_ParkFlag) is not 0 or the
+// time is up, false if a DMA failed
+FLASHMEM static bool TCPU_Nmi(uint16_t CountAt, uint8_t *Count)
+{
+   const uint8_t Was = *Count;
+   SetNMIAssert;                     // on the running CPU: an edge seen while held may be lost
+   delayMicroseconds(20);
+   SetNMIDeassert;
+   // The 6510 takes the NMI within an instruction, and the code it reaches writes; until it is
+   // done, an immediate hold could land on a write, so the first look waits well past that.
+   delayMicroseconds(200);
+   for (uint32_t Began = millis(); *Count == Was && millis() - Began < 100; delayMicroseconds(500))
+      if (!TCPU_Dma(DMA_READ, CountAt, Count, 1)) return false;
+   return true;
+}
+
+// The held C64 let go and parked: *Flag is the park routine's count, 0 if it never got there
+FLASHMEM static bool TCPU_ParkEnter(uint8_t *Flag)
+{
+   if (!CloseDMA())
+   {
+      TCPU_Fail("could not let the C64 go");
+      return false;
+   }
+   tcpuHeld = false;
+   tcpuParked = true;
+   *Flag = 0;
+   return TCPU_Nmi(TCPU_ParkFlag, Flag);
+}
+
+// The parked 6510's $01: TEENSY_CPU_PARK_IO while the 6502's I/O goes to the bus, PARK_RAM while
+// DMA must reach the RAM under I/O. The park loop stores it within a pass; no DMA meanwhile.
+FLASHMEM static bool TCPU_ParkPort(uint8_t Bits)
+{
+   if (!TCPU_Dma(DMA_WRITE, TEENSY_CPU_PARK_PORT, &Bits, 1)) return false;
+   delayMicroseconds(50);
+   return true;
+}
+
 // The held C64's 6510 into the park loop, and the C64 let go. Left held, as before the park
 // loop, if the KERNAL does not take an NMI the stock way or the loop never counts itself in.
 FLASHMEM static bool TCPU_Park()
@@ -358,26 +499,8 @@ FLASHMEM static bool TCPU_Park()
       Serial.println("TeensyCPU: the KERNAL's NMI entry is not the stock one; the C64 stays held");
       return true;
    }
-   uint8_t Vector[2] = { TCPU_ParkAt & 0xff, TCPU_ParkAt >> 8 }, Flag = 0;
-   if (!TCPU_Dma(DMA_WRITE, TCPU_ParkAt, (uint8_t *)tcpuParkLoop, sizeof tcpuParkLoop) ||
-       !TCPU_Dma(DMA_WRITE, TCPU_ParkFlag, &Flag, 1) || !TCPU_Dma(DMA_WRITE, 0x0318, Vector, 2) ||
-       !TCPU_Dma(DMA_WRITE, 0xfffa, Vector, 2))   // RAM's own vector, for a KERNAL banked out
-      return false;
-   if (!CloseDMA())
-   {
-      TCPU_Fail("could not let the C64 go");
-      return false;
-   }
-   tcpuHeld = false;
-   SetNMIAssert;                     // on the running CPU: an edge seen while held may be lost
-   delayMicroseconds(20);
-   SetNMIDeassert;
-   // The 6510 takes the NMI within an instruction; until it reaches the loop, an immediate hold
-   // could land on a write, so the first look waits well past that.
-   delayMicroseconds(200);
-   tcpuParked = true;
-   for (uint32_t Began = millis(); !Flag && millis() - Began < 100; delayMicroseconds(500))
-      if (!TCPU_Dma(DMA_READ, TCPU_ParkFlag, &Flag, 1)) return false;
+   uint8_t Flag = 0;
+   if (!TCPU_ParkWrite() || !TCPU_ParkEnter(&Flag)) return false;
    tcpuNmiCount = Flag;
    tcpuNmis = 0;
    if (Flag) return true;
@@ -488,6 +611,163 @@ FLASHMEM static __attribute__((noinline)) void TCPU_Start()  // noinline: BasicE
    TCPULive = true;
    Serial.printf("TeensyCPU: running, %u bytes of program, the C64 %s\n", tcpuProgram ? tcpuProgramLen : 0,
                  tcpuParked ? "parked" : "held");
+}
+
+static void TCPU_ProfEnd();
+
+// The parked 6510 back to the program at R: the RAM DMA can reach and the registers. Full writes
+// every byte of the emulator's RAM, the RAM under I/O first while the park loop has $01 at $34;
+// otherwise only what the park changed (Saved: the park routine's bytes, then $0318 and $FFFA's
+// two each). Then an NMI brings the 6510 to the resume code in IO2, where it spins on reads only
+// while the park routine, the vectors and the stack page get their bytes back, and goes. False,
+// with the 6510 still parked, if R leaves no room for the RTI frame on the stack page.
+FLASHMEM static bool TCPU_Resume(const TeensyCPURegs *R, bool Full, const uint8_t *Saved)
+{
+   uint8_t Frame[3], Tail[TEENSY_CPU_TAIL_LEN];
+   uint16_t FrameAt, TailAt;
+   if (!TeensyCPUResumeCode(R, tcpuStub, Frame, &FrameAt, Tail, &TailAt))
+   {
+      Serial.printf("TeensyCPU: S=$%02x leaves no room to resume the 6510; the program stays here\n", R->S);
+      return false;
+   }
+   TCPU_RunOut();
+   if (Full && (!TCPU_ParkPort(TEENSY_CPU_PARK_RAM) || !TCPU_Dma(DMA_WRITE, 0xd000, &BasicEmu.Ram[0xd000], 0x1000) ||
+                !TCPU_ParkPort(TEENSY_CPU_PARK_IO)))
+      return false;
+   uint8_t Vector[2] = { TEENSY_CPU_STUB_AT & 0xff, TEENSY_CPU_STUB_AT >> 8 }, Count = 0;
+   if (!TCPU_Dma(DMA_READ, TEENSY_CPU_STUB_COUNT, &Count, 1) || !TCPU_Dma(DMA_WRITE, 0x0318, Vector, 2) ||
+       !TCPU_Dma(DMA_WRITE, 0xfffa, Vector, 2))
+      return false;
+   tcpuStubOn = true;
+   const uint8_t Was = Count;
+   if (!TCPU_Nmi(TEENSY_CPU_STUB_COUNT, &Count)) return false;
+   if (Count == Was)
+   {
+      tcpuStubOn = false;
+      TCPU_Fail("the 6510 did not leave the park loop");
+      return false;
+   }
+   if (Full)
+   {
+      memset(BasicEmu.Dirty, 0xff, sizeof BasicEmu.Dirty);
+      BasicEmuFlushAll();
+      TCPU_RunOut();
+   }
+   else if (!TCPU_Dma(DMA_WRITE, TCPU_ParkAt, (uint8_t *)Saved, TEENSY_CPU_PARK_LEN) ||
+            !TCPU_Dma(DMA_WRITE, 0x0318, (uint8_t *)Saved + TEENSY_CPU_PARK_LEN, 2) ||
+            !TCPU_Dma(DMA_WRITE, 0xfffa, (uint8_t *)Saved + TEENSY_CPU_PARK_LEN + 2, 2))
+      return false;
+   if (!TCPU_Dma(DMA_WRITE, FrameAt, Frame, sizeof Frame) || !TCPU_Dma(DMA_WRITE, TailAt, Tail, sizeof Tail)) return false;
+   tcpuStub[TEENSY_CPU_STUB_SPIN] = TEENSY_CPU_STUB_GO;
+   delayMicroseconds(100);   // the 6510 leaves the IO2 page within a few instructions
+   tcpuStubOn = false;
+   tcpuParked = false;
+   return true;
+}
+
+// From the emulator to the 6510, at a stop between two of the 6502's instructions
+FLASHMEM static void TCPU_HandBack()
+{
+   const uint8_t Why = tcpuHandBack;
+   tcpuHandBack = TCPU_HB_None;
+   if (!tcpuParked)
+   {
+      Serial.printf("TeensyCPU: %s, but the C64 is held, not parked; the program stays here\n", tcpuHandBackWhy[Why]);
+      return;
+   }
+   TeensyCPURegs R = { tcpuCpu.PC, tcpuCpu.A, tcpuCpu.X, tcpuCpu.Y, tcpuCpu.S, tcpuCpu.P, BasicEmu.Ddr, BasicEmu.Port };
+   TCPU_ProfEnd();
+   if (!TCPU_Resume(&R, true, NULL)) return;
+   TCPULive = false;
+   tcpuState = TCPU_Native;
+   tcpuNative = true;
+   tcpuWant = false;
+   TCPU_SnoopOn();
+   Serial.printf("TeensyCPU: %s; the program runs on the 6510 from $%04x\n", tcpuHandBackWhy[Why], R.PC);
+}
+
+// CIA1 timer A's latch as the KERNAL sets it: the 6510 may have set another, which no read shows
+#define TCPU_JiffyLatchPAL   0x4025
+#define TCPU_JiffyLatchNTSC  0x4295
+
+// From the 6510 to the emulator: park it, read its registers and its RAM, and go on from there
+FLASHMEM static __attribute__((noinline)) void TCPU_TakeOver()
+{
+   if (!HoldC64())
+   {
+      Serial.println("TeensyCPU: could not hold the C64; the program stays on the 6510");
+      return;
+   }
+   tcpuHeld = true;
+   uint8_t Saved[TEENSY_CPU_PARK_LEN + 4];   // what the park routine and its two vectors cover
+   if (!TCPU_Dma(DMA_READ, TCPU_ParkAt, Saved, TEENSY_CPU_PARK_LEN) ||
+       !TCPU_Dma(DMA_READ, 0x0318, Saved + TEENSY_CPU_PARK_LEN, 2) ||
+       !TCPU_Dma(DMA_READ, 0xfffa, Saved + TEENSY_CPU_PARK_LEN + 2, 2))   // the KERNAL's, where it is in
+      return;
+   tcpuNative = false;            // TDrive's IO1/IO2 go quiet: the 6510 stops in the park loop
+   TCPU_SnoopOff();
+   uint8_t Flag = 0;
+   if (!TCPU_ParkWrite() || !TCPU_ParkEnter(&Flag)) return;
+   uint8_t S = 0, Stack[8], Irq = 0;
+   if (!Flag || !TCPU_Dma(DMA_READ, TEENSY_CPU_PARK_S, &S, 1)) return TCPU_Fail("the 6510 did not reach the park loop");
+   for (int i = 0; i < 8; i++)
+      if (!TCPU_Dma(DMA_READ, (uint16_t)(0x100 + (uint8_t)(S + 1 + i)), &Stack[i], 1)) return;
+   TeensyCPURegs R;
+   TeensyCPUParkRegs(S, Stack, &R);
+   if (!TCPU_Dma(DMA_READ, 0xd01a, &Irq, 1)) return;
+   if (Irq & 0x0f)   // its own raster or sprite interrupts: no use to it here
+   {
+      Serial.println("TeensyCPU: speed asked for with VIC interrupts on ($D01A); the program stays on the 6510");
+      if (TCPU_Resume(&R, false, Saved))
+      {
+         tcpuNative = true;
+         TCPU_SnoopOn();
+      }
+      return;
+   }
+   if (!TCPU_ParkPort(TEENSY_CPU_PARK_RAM) || !TCPU_Dma(DMA_READ, 2, &BasicEmu.Ram[2], 0x10000 - 2) ||
+       !TCPU_ParkPort(TEENSY_CPU_PARK_IO))
+      return;
+   memcpy(&BasicEmu.Ram[TCPU_ParkAt], Saved, TEENSY_CPU_PARK_LEN);
+   memcpy(&BasicEmu.Ram[0x0318], Saved + TEENSY_CPU_PARK_LEN, 2);
+   memcpy(&BasicEmu.Ram[0xfffa], Saved + TEENSY_CPU_PARK_LEN + 2, 2);
+   uint8_t *Io = BasicEmu.IoLast, Cra = 0;
+   if (!TCPU_Dma(DMA_READ, 0xd011, &Io[0x011], 1) || !TCPU_Dma(DMA_READ, 0xd015, &Io[0x015], 1) ||
+       !TCPU_Dma(DMA_READ, 0xd018, &Io[0x018], 1) || !TCPU_Dma(DMA_READ, 0xdd00, &Io[0xd00], 1) ||
+       !TCPU_Dma(DMA_READ, 0xdc0e, &Cra, 1))
+      return;
+   Io[0x01a] = Irq;
+   BasicEmu.Ddr = R.Ddr;
+   BasicEmu.Port = R.Port;
+   BasicEmuRemap();
+   memset(BasicEmu.Dirty, 0, sizeof BasicEmu.Dirty);
+#ifdef CPU6502_RUN_CACHE
+   Cpu6502CacheReset(&BasicEmu.Cache);
+   memset(BasicEmu.VarSlot, 0, sizeof BasicEmu.VarSlot);
+#endif
+   memset(&BasicEmu.FinMemo, 0, sizeof BasicEmu.FinMemo);
+   tcpuCpu.PC = R.PC;
+   tcpuCpu.A = R.A;
+   tcpuCpu.X = R.X;
+   tcpuCpu.Y = R.Y;
+   tcpuCpu.S = R.S;
+   tcpuCpu.P = R.P;
+   const uint16_t Latch = MeasuredVidStd == rvtcNTSC ? TCPU_JiffyLatchNTSC : TCPU_JiffyLatchPAL;
+   tcpuCia[4] = (uint8_t)Latch;
+   tcpuCia[5] = (uint8_t)(Latch >> 8);
+   tcpuCia[0xe] = Cra;
+   tcpuIcr = 0;
+   tcpuIcrMask = 1;
+   tcpuIrqAtuS = micros() + TCPU_TimerAuS();
+   TCPUIrq = false;
+   tcpuNmiCount = Flag;
+   tcpuNmis = 0;
+   tcpuScreenOn = Io[0x011] & 0x10;
+   tcpuTurbo.Changed = true;
+   tcpuHandBack = TCPU_HB_None;
+   tcpuState = TCPU_Running;
+   TCPULive = true;
+   Serial.printf("TeensyCPU: speed asked for; the program runs here from $%04x\n", R.PC);
 }
 
 FLASHMEM static void TCPU_ProfBegin()
@@ -619,6 +899,7 @@ FLASHMEM static void TCPU_Slice()
       Cpu6502Stop Stop = BasicEmuRun(&tcpuCpu, Until);
       tcpuProf.In = TCPU_InSlice;
       tcpuProf.Run += ARM_DWT_CYCCNT - RunAt;
+      if (tcpuHandBack && Stop == Cpu6502_Budget) break;
       if (Stop == Cpu6502_Budget && (!tcpuPace.Rate || tcpuCpu.Cycles >= tcpuPcNextAt))
       {
          tcpuPcNextAt = tcpuCpu.Cycles + Budget;
@@ -654,6 +935,12 @@ FLASHMEM static void TCPU_Slice()
       }
       else if (Stop != Cpu6502_Budget) TCPU_Fail(Stop == Cpu6502_Jam ? "the 6502 met a JAM" : "the 6502 met ANE or LXA, which it does not run");
    }
+   if (tcpuHandBack && tcpuState == TCPU_Running)
+   {
+      TCPU_Phi2(true);   // the resume code is served from IO2 by isrPHI2
+      TCPU_HandBack();
+      tcpuFlushAtuS = micros();
+   }
    if (tcpuState == TCPU_Running && micros() - tcpuFlushAtuS >= TCPU_FlushuS)
    {
       uint32_t FlushAt = ARM_DWT_CYCCNT;
@@ -675,9 +962,37 @@ FLASHMEM static void TCPU_Slice()
    tcpuProf.Slice += ARM_DWT_CYCCNT - SliceAt;
 }
 
+// The 6510's writes to $D030/$D031 as the turbo registers take them; a request for speed that
+// stands for TCPU_TakeoverDelayuS moves the program to the emulator
+FLASHMEM static void TCPU_NativePoll()
+{
+   for (uint8_t Head = tcpuSnoopHead; tcpuSnoopTail != Head;)
+   {
+      if ((uint8_t)(Head - tcpuSnoopTail) > 16) tcpuSnoopTail = (uint8_t)(Head - 16);   // lapped: the last 16 stand
+      const uint16_t E = tcpuSnoopLog[tcpuSnoopTail++ & 15];
+      if (!TeensyCPUTurboWrite(&tcpuTurbo, (uint16_t)(0xd030 + (E >> 8)), (uint8_t)E)) continue;
+      tcpuWant = tcpuTurbo.Speed != 0;
+      tcpuWantAtuS = micros();
+   }
+   if (tcpuWant && micros() - tcpuWantAtuS >= TCPU_TakeoverDelayuS)
+   {
+      tcpuWant = false;
+      TCPU_TakeOver();
+   }
+}
+
 FLASHMEM void PollingHndlr_TeensyCPU()
 {
    if (tcpuState == TCPU_Waiting && fBusSnoop != &HandshakeSnoop) TCPU_Start();
+   if (tcpuState == TCPU_Native)
+   {
+      TCPU_NativePoll();
+      if (tcpuState == TCPU_Native)
+      {
+         if (vio != NULL) PollingHndlr_TDrive();   // the 6510's LOAD and SAVE
+         return;
+      }
+   }
    tcpuDid = false;
    if (tcpuState == TCPU_Running) TCPU_Slice();
    if (vio != NULL) TD_PollCommon(tcpuDid);

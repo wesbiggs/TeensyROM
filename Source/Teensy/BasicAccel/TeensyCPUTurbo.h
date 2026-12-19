@@ -18,6 +18,8 @@
 // from it.
 //
 // The default speed may also be TEENSY_CPU_TURBO_MAX, which no register can select: no governor.
+// Speed 0, 1 MHz, is the C64's own: IOH_TeensyCPU.c hands the program back to the 6510 for it,
+// and watches the 6510's writes to these registers for a request to come back.
 #ifndef TEENSY_CPU_TURBO_H
 #define TEENSY_CPU_TURBO_H
 
