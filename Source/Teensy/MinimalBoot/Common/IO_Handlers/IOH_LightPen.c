@@ -81,7 +81,7 @@ static volatile uint32_t LightPen_Aim;
 static volatile uint8_t  LightPen_AimX;            // what the aim should latch, for the registers
 static volatile bool     LightPen_Down;
 static volatile bool     LightPen_Dither;          // off at start; the test program's D key turns it on
-static uint8_t           LightPen_DitherCarry;     // the job's error diffusion carry
+static uint8_t           LightPen_Carry;           // the job's error diffusion carry
 static volatile bool     LightPen_Active;          // a job or a countdown is pending; the ISR clears it
 static volatile uint32_t LightPen_CountdownCyc;    // PHI2 edges until the next job, 0 = none
 static volatile uint8_t  LightPen_Status, LightPen_Strikes;
@@ -144,11 +144,11 @@ FASTRUN void LightPen_DMAJob()
    LightPenDMABus Bus;
    const uint8_t Frac = LightPen_AimFrac(LightPen_Aim);  // 0 unless dithering
    const LightPenJobResult R = LightPen_RunJob(Bus, LightPen_Geom, LightPen_Aim, LightPen_Down,
-                                               LightPen_DitherUp(LightPen_DitherCarry, Frac));
+                                               LightPen_DitherUp(LightPen_Carry, Frac));
    if (R.Struck)
    {
       LightPen_Strikes++;
-      LightPen_DitherCarry = LightPen_DitherCarry(LightPen_DitherCarry, Frac);
+      LightPen_Carry = LightPen_DitherCarry(LightPen_Carry, Frac);
    }
    LightPen_Status = R.Status;
    LightPen_EndJob(R.Countdown);
@@ -202,7 +202,7 @@ FLASHMEM void InitLightPen()
    LightPen_Status = 0;
    LightPen_Strikes = 0;
    LightPen_Dither = false;
-   LightPen_DitherCarry = 0;
+   LightPen_Carry = 0;
    LightPen_LastStartmS = millis() - LightPen_RetrymS;
    PollLightPen();
 }
