@@ -10,7 +10,11 @@
 // once a frame.  The CIA1 PB4 pin falls when DDRB bit 4 is 1 and PRB bit 4 is 0.
 //
 //   light_pen_harness ntsc|pal X LINE FRAMES [den] [yscroll N] [sprite LINE0 LINES FROM TO]
-//                     [ddrb V] [seed N] [move]
+//                     [ddrb V] [seed N] [move] [dither] [quickstart] [irq LINE]
+//
+// The DMA start is the firmware's safe one: it asserts only at a cycle where BA is low, after a
+// CPU write (an interrupt's pushes, on line LINE with irq), or after 5000 cycles of reads, so a
+// read-only loop with the screen off is the slowest case.  quickstart asserts within 1-5 cycles.
 //
 // prints one line per frame: "frame F latch X Y" or "frame F none", then a summary:
 //   "aim X LINE" "struck N" "nosync N" "skipped N" "maxhold CYCLES" "ddrb V prb V"
@@ -129,10 +133,17 @@ struct SimBus
             S.Pins();
          }
       }
-      if (!Used && S.BALow()) Settle = 3;
+      if (!Used && S.BALow()) Settle = LightPen_SettleAfterBA;
       Held++;
       S.Tick();
       return Used;
+   }
+   void Idle()
+   {
+      if (S.BALow()) Settle = LightPen_SettleAfterBA;
+      else if (Settle) Settle--;
+      Held++;
+      S.Tick();
    }
 };
 
@@ -142,7 +153,8 @@ int main(int argc, char **argv)
    Sim S;
    S.G = !strcmp(argv[1], "ntsc") ? LightPen_NTSC : LightPen_PAL;
    const int X = atoi(argv[2]), Y = atoi(argv[3]), Frames = atoi(argv[4]);
-   bool Move = false, Dither = false;
+   bool Move = false, Dither = false, QuickStart = false;
+   int IrqLine = -1;
    for (int i = 5; i < argc; i++)
    {
       if (!strcmp(argv[i], "den")) S.DEN = true;
@@ -156,6 +168,8 @@ int main(int argc, char **argv)
       else if (!strcmp(argv[i], "seed")) S.Rng = atoi(argv[++i]);
       else if (!strcmp(argv[i], "move")) Move = true;
       else if (!strcmp(argv[i], "dither")) Dither = true;
+      else if (!strcmp(argv[i], "quickstart")) QuickStart = true;
+      else if (!strcmp(argv[i], "irq")) IrqLine = atoi(argv[++i]);
    }
 
    // the aim, as LightPen_SetPen makes it
@@ -180,6 +194,11 @@ int main(int argc, char **argv)
 
    int Struck = 0, NoSync = 0, Skipped = 0;
    uint8_t Carry = 0;
+   LightPenLead Lead;
+   bool Counted = false;
+   const int SettleFrames = 20;     // the lead adapts over the first frames
+   uint64_t HeldSettled = 0;
+   uint32_t MaxHoldSettled = 0;
    uint32_t MaxHold = 0;
    S.Aim = &Aim;
    S.FramesWanted = Frames;
@@ -188,27 +207,46 @@ int main(int argc, char **argv)
    {
       SimBus B(S);
       const uint8_t Frac = LightPen_AimFrac(Aim);
-      const LightPenJobResult R = LightPen_RunJob(B, S.G, Aim, Down, LightPen_DitherUp(Carry, Frac));
+      const LightPenJobResult R = LightPen_RunJob(B, S.G, Aim, Down, LightPen_DitherUp(Carry, Frac), Lead.Lines);
+      if (Counted) LightPen_AdaptLead(Lead, R.Missed || (R.Status & LightPen_StatNoSync), R.Struck, R.Early);
+      if (getenv("LPDEBUG"))
+         fprintf(stderr, "f%d line%u job: struck %d line %u early %u missed %d status %x countdown %u held %u lead %u counted %d\n",
+                 S.FrameNo, S.Line(), R.Struck, R.Line, R.Early, R.Missed, R.Status, R.Countdown, B.Held, Lead.Lines, Counted);
       if (B.Held > MaxHold) MaxHold = B.Held;
+      if (S.FrameNo >= SettleFrames) { HeldSettled += B.Held; if (B.Held > MaxHoldSettled) MaxHoldSettled = B.Held; }
       if (R.Struck) { Struck++; Carry = LightPen_DitherCarry(Carry, Frac); }
       if (R.Status & LightPen_StatNoSync) NoSync++;
       if (R.Status & LightPen_StatSkipped) Skipped++;
 
-      // off the bus: the release cycle, the countdown, the stale ISR entry, then the safe start's wait
-      uint32_t Wait = R.Countdown ? R.Countdown : 20000;  // a lost job: the thread retries ~20 mS later
-      Wait += 1 + S.Rand(2) + 1 + S.Rand(4);
-      while (Wait-- && S.FrameNo < Frames)
+      // off the bus: the release cycle, the countdown and the stale ISR entry; a lost job's next
+      // start is the thread's, ~20 mS later
+      Counted = R.Countdown != 0;
+      uint32_t Wait = (Counted ? R.Countdown : 20000) + 1 + S.Rand(2);
+      auto Step = [&]()
       {
          S.Tick();
          if (S.FrameEnded && Move)
             SetAim(LightPen_MinX(S.G) + (S.FrameNo * 7) % (LightPen_MaxX(S.G) - LightPen_MinX(S.G) + 1),
                    20 + (S.FrameNo * 37) % (S.G.LinesPerFrame - 40));
          S.FrameEnded = false;
+      };
+      while (Wait-- && S.FrameNo < Frames) Step();
+      // the safe start: BA low, a CPU write (then its read), or 5000 cycles of reads
+      if (QuickStart) for (uint32_t n = 1 + S.Rand(5); n; n--) Step();
+      else
+      {
+         uint32_t Reads = 0;
+         while (S.FrameNo < Frames && !S.BALow() && !((int)S.Line() == IrqLine && S.Cyc() < 8) && Reads++ < 5000) Step();
+         Step();  // the assert lands in the next PHI2 low
       }
+      Step();     // the ISR entry that runs the job
    }
    printf("aim %d %d\n", (LightPen_LatchX(S.G, LightPen_AimD(Aim)) + LightPen_AimFrac(Aim)) % S.G.XWrap,
           (int)LightPen_AimLine(Aim));
-   printf("struck %d\nnosync %d\nskipped %d\nmaxhold %u\nddrb %02x prb %02x\n", Struck, NoSync, Skipped, MaxHold,
-          S.DDRB, S.PRB);
+   printf("struck %d\nnosync %d\nskipped %d\nmaxhold %u\nddrb %02x prb %02x\nlead %u\n", Struck, NoSync, Skipped,
+          MaxHold, S.DDRB, S.PRB, Lead.Lines);
+   // after the first SettleFrames frames: the most a job held the bus, and the mean per frame
+   printf("settledhold %u %u\n", MaxHoldSettled,
+          Frames > SettleFrames ? (unsigned)(HeldSettled / (Frames - SettleFrames)) : 0u);
    return 0;
 }
