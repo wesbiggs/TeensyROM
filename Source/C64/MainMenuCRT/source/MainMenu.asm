@@ -1013,7 +1013,10 @@ PrgLoaderSize
 ;KERNAL back and asks (rwRegScratch nonzero) for a probe of the serial bus, done here with the C64's own KERNAL, so the
 ;program finds the right numbers in $DE16/$DE17 from its first instruction. Each number from 8 up that no drive answers
 ;is offered with another PreStart (rwRegScratch = the number); the answer is how many drives still wait. $ff: none left.
-;(teensyrom-tdrive's tests/menuprobe_vice.py runs this routine in VICE from here, comment to rts; its docs/DESIGN.md 37)
+;(teensyrom-tdrive's tests/menuprobe_vice.py runs this routine in VICE and tests/test_menuprobe.py in py65, from here, comment to
+;TDriveDataUp's rts; its docs/DESIGN.md 37 and 72)
+;A DATA line still low before the LISTEN is a stuck bus (docs/DESIGN.md 72): the KERNAL's LISTEN would wait for good, so the
+;number is offered as free at once, with $40 added so the firmware can say why on its serial port.
 TDriveProbe:
    lda rwRegScratch+IO1Port
    beq TDriveProbeDone ;nothing to probe
@@ -1023,6 +1026,8 @@ TDriveProbeNext:
    lda smcTDriveProbeDev+1
    cmp #31
    bcs TDriveProbeOut
+   jsr TDriveDataUp
+   bcc TDriveProbeStuck
    lda #0
    sta $90 ;ST
 smcTDriveProbeDev
@@ -1040,6 +1045,11 @@ smcTDriveProbeDev
 TDriveProbeOut:
    lda #$ff ;8-30 all taken
    bne TDriveProbeTell
+TDriveProbeStuck:
+   lda smcTDriveProbeDev+1
+   ora #$40 ;free because DATA is stuck low, not probed
+   inc smcTDriveProbeDev+1
+   bne TDriveProbeTell
 TDriveProbeFree:
    lda smcTDriveProbeDev+1
    inc smcTDriveProbeDev+1
@@ -1052,6 +1062,28 @@ TDriveProbeTell:
    bne TDriveProbeNext ;a drive still waits for a number
 TDriveProbeDone:
    rts
+
+;C=1: the serial DATA line is up (nobody holds it). C=0: still low after about 1 s, with the C64 itself letting go of it.
+;Nobody is addressed between transactions, so every device lets go of DATA then (a 1541 switched on with the C64 may hold it
+;through its own reset for a while).
+TDriveDataUp:
+   lda $dd00
+   and #$df ;DATA out released
+   sta $dd00
+   ldy #200 ;200 x 256 reads of 19 cycles: about 1 s
+TDriveDataUpWait:
+   lda $dd00
+   cmp $dd00
+   bne TDriveDataUpWait ;read until two agree
+   asl ;C = DATA in
+   bcs TDriveDataUpDone
+   dex
+   bne TDriveDataUpWait
+   dey
+   bne TDriveDataUpWait
+TDriveDataUpDone:
+   rts
+
 
 AnyKeyErrMsgWait:
    lda #rpudSIDPauseMask    ;Pause SID playback on error
