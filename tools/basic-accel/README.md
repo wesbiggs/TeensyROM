@@ -217,10 +217,39 @@ Machine code, which none of the BASIC hooks help, runs at about a third of that.
 with 32-bit arithmetic, built to print the jiffies it takes to reach its winning nonce, hashed its
 412 nonces in 2734 jiffies on that C64 under TeensyCPU, against 167952 on VICE's NTSC C64: 61×.
 
+## Speed: the Ultimate 64's turbo registers
+
+`TeensyCPUTurbo.h` answers the turbo registers of the Ultimate 64 and C64 Ultimate
+([their documentation](https://1541u-documentation.readthedocs.io/en/latest/config/turbo_mode.html))
+and holds the 6502 to the speed they select. The Ultimate keeps the VIC, SID and CIAs on the
+C64's clock and gives its CPU extra slots in each cycle, with every I/O access taking a full one.
+Here the chips are the real ones and each I/O access is already a bus cycle, so the 6502 is
+governed instead: it may run as many cycles as real time, at the selected multiple of the
+C64's clock, has paid for, and waits when it is ahead. The governor checks between runs of the
+core, so an I/O access lands within a few microseconds of where it would at that speed, not on its
+cycle. A lag of more than 2 ms (a long pass of the main loop) is dropped rather than caught up.
+
+| Register | Modes | |
+|---|---|---|
+| `$D031` | Registers, TurboEnable | bits 0-3: speed index 0-15 (1, 2, 3, 4, 5, 6, 8, 10, 12, 14, 16, 20, 24, 32, 40, 48x, the U64's table); bit 7: badline timing off |
+| `$D030` | TurboEnable | write bit 0: 0 = 1x with badline timing, 1 = the default speed; read bit 0: turbo on |
+| `$D07A`, `$D07B` | Registers, TurboEnable | write: 1x, 20x (the SuperCPU's pair) |
+
+In Manual mode none is answered, and they reach the VIC as before (on a C128, `$D030` is its own
+2 MHz switch, which TurboEnable mode keeps from it). The default speed may also be maximum, which
+no register selects: no governor, as before. Badline timing on charges the governor the 25 x 40
+cycles a frame the C64's badlines take, as an average while the screen is on: the core does not
+know where the raster is. `IOH_TeensyCPU.c` sets the mode and the default (`TCPU_TurboMode`,
+`TCPU_TurboSpeed`, `TCPU_TurboNoBadlines`; for now Registers mode at maximum speed, so a
+program's `POKE 53297,N` sets the speed); the profile prints the speed a command ran at.
+`turbo.test.js` checks the registers in each mode and the governor's arithmetic.
+
 ## Limitations
 
 - **No C64 timing.** The jiffy IRQ is timed from the real clock, but raster effects, SID playback,
   delay loops and anything else timed by counting cycles run at the 6502's speed, not the C64's.
+  A turbo register can bring that speed down to 1x (see [Speed](#speed-the-ultimate-64s-turbo-registers)),
+  but only to within a few microseconds, never to the cycle.
 - **Only the jiffy IRQ.** The emulated 6502 gets CIA1 timer A's interrupt, timed on the Teensy.
   The real chips' IRQ line reaches only the parked 6510, so raster interrupts (`$D01A`), CIA1's
   timer B and the TOD alarm never reach the program.
