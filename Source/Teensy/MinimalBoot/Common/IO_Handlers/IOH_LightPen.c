@@ -35,9 +35,14 @@
 //  stand-in for a touch screen: LightPen_SetPen takes absolute positions, which is what a USB
 //  touch panel (USBHost_t36's DigitizerController) would give.
 //
-// Registers, read-only, in IO1 at $DE00, so a test program can compare aim and latch:
+// Dithering (off at start): strikes land 8 pixels apart, but $D013 counts 2 pixels.  With it on,
+//  the job alternates between the strike cycles either side of the aim so that a program that
+//  averages its reads gets the aim to 2 pixels (LightPenMath.h, LightPen_BaseD).
+//
+// Registers in IO1 at $DE00, so a test program can compare aim and latch:
 //    +0  the $D013 value aimed at        +1  the line aimed at, low 8 bits
-//    +2  bit 0 pen down, bit 1 the last strike was skipped (DDRB not $00), bit 2 the last job lost sync
+//    +2  bit 0 pen down, bit 1 the last strike was skipped (DDRB not $00), bit 2 the last job lost sync,
+//        bit 3 dithering on; a write of bit 3 turns dithering on or off
 //    +3  strikes, counting up            +4..+6  "TRL"
 
 #include "LightPenJob.h"
@@ -64,16 +69,19 @@ stcIOHandlers IOHndlr_LightPen =
 #define LightPen_RegStatus   2
 #define LightPen_RegStrikes  3
 #define LightPen_RegID       4
+#define LightPen_StatDither  0x08
 #define LightPen_CountsPerStep 2     // USB mouse counts per $D013 unit (2 pixels) or raster line
 #define LightPen_RetrymS       20    // a job that lost sync is tried again a frame or so later
 
 static const char LightPen_ID[] = "TRL";
 
 static LightPenGeom LightPen_Geom;
-// The aim, packed so the job reads line and cycle from one load: line << 8 | strike cycle
+// The aim, LightPen_PackAim: line, strike cycle and dither fraction in one load
 static volatile uint32_t LightPen_Aim;
 static volatile uint8_t  LightPen_AimX;            // what the aim should latch, for the registers
 static volatile bool     LightPen_Down;
+static volatile bool     LightPen_Dither;          // off at start; the test program's D key turns it on
+static uint8_t           LightPen_DitherCarry;     // the job's error diffusion carry
 static volatile bool     LightPen_Active;          // a job or a countdown is pending; the ISR clears it
 static volatile uint32_t LightPen_CountdownCyc;    // PHI2 edges until the next job, 0 = none
 static volatile uint8_t  LightPen_Status, LightPen_Strikes;
@@ -134,8 +142,14 @@ FASTRUN void LightPen_DMAJob()
    if (!LightPen_Down) { LightPen_EndJob(0); return; }  // lifted while the countdown ran
 
    LightPenDMABus Bus;
-   const LightPenJobResult R = LightPen_RunJob(Bus, LightPen_Geom, LightPen_Aim, LightPen_Down);
-   if (R.Struck) LightPen_Strikes++;
+   const uint8_t Frac = LightPen_AimFrac(LightPen_Aim);  // 0 unless dithering
+   const LightPenJobResult R = LightPen_RunJob(Bus, LightPen_Geom, LightPen_Aim, LightPen_Down,
+                                               LightPen_DitherUp(LightPen_DitherCarry, Frac));
+   if (R.Struck)
+   {
+      LightPen_Strikes++;
+      LightPen_DitherCarry = LightPen_DitherCarry(LightPen_DitherCarry, Frac);
+   }
    LightPen_Status = R.Status;
    LightPen_EndJob(R.Countdown);
 }
@@ -157,17 +171,20 @@ MASKEDRUN static void LightPen_StartFromThread()
    __enable_irq();
 }
 
-// Absolute position in latch units: X as $D013 would read it, Y as a raster line.  Down is the
-//  pen on the screen (a touch, or the mouse's left button).  Thread mode.
+// Absolute position in latch units: X in $D013 units unwrapped (LightPen_MinX is negative, the left
+//  border before X wraps), Y as a raster line.  Down is the pen on the screen (a touch, or the
+//  mouse's left button).  Thread mode.
 FLASHMEM void LightPen_SetPen(bool Down, int32_t X, int32_t Y)
 {
    const LightPenGeom &G = LightPen_Geom;
    if (X < LightPen_MinX(G)) X = LightPen_MinX(G);
    if (X > LightPen_MaxX(G)) X = LightPen_MaxX(G);
    const uint16_t Line = LightPen_ClampLine(G, Y);
-   const uint8_t D = LightPen_StrikeD(G, (uint8_t)X);
-   LightPen_Aim = ((uint32_t)Line << 8) | D;
-   LightPen_AimX = LightPen_LatchX(G, D);
+   uint8_t D, Frac = 0;
+   if (LightPen_Dither) D = LightPen_BaseD(G, (int16_t)X, Frac);
+   else D = LightPen_StrikeD(G, (int16_t)X);
+   LightPen_Aim = LightPen_PackAim(Line, D, Frac);
+   LightPen_AimX = (uint8_t)((LightPen_LatchX(G, D) + Frac) % G.XWrap);
    LightPen_Down = Down;
 
    if (!Down || LightPen_Active || millis() - LightPen_LastStartmS < LightPen_RetrymS) return;
@@ -184,6 +201,8 @@ FLASHMEM void InitLightPen()
    LightPen_Active = false;
    LightPen_Status = 0;
    LightPen_Strikes = 0;
+   LightPen_Dither = false;
+   LightPen_DitherCarry = 0;
    LightPen_LastStartmS = millis() - LightPen_RetrymS;
    PollLightPen();
 }
@@ -220,10 +239,15 @@ FLASHMEM void PollLightPen()
 
 void IO1Hndlr_LightPen(uint8_t Address, bool R_Wn)
 {
-   if (!R_Wn) return;
+   if (!R_Wn)
+   {  // the next PollLightPen re-aims with it
+      if (Address == LightPen_RegStatus) LightPen_Dither = DataPortWaitRead() & LightPen_StatDither;
+      return;
+   }
    if (Address == LightPen_RegAimX) DataPortWriteWaitLog(LightPen_AimX);
-   else if (Address == LightPen_RegAimY) DataPortWriteWaitLog((uint8_t)(LightPen_Aim >> 8));
-   else if (Address == LightPen_RegStatus) DataPortWriteWaitLog(LightPen_Status | (LightPen_Down ? LightPen_StatPenDown : 0));
+   else if (Address == LightPen_RegAimY) DataPortWriteWaitLog((uint8_t)LightPen_AimLine(LightPen_Aim));
+   else if (Address == LightPen_RegStatus) DataPortWriteWaitLog(LightPen_Status | (LightPen_Down ? LightPen_StatPenDown : 0) |
+                                                                  (LightPen_Dither ? LightPen_StatDither : 0));
    else if (Address == LightPen_RegStrikes) DataPortWriteWaitLog(LightPen_Strikes);
    else if (Address >= LightPen_RegID && Address < LightPen_RegID + sizeof(LightPen_ID) - 1)
       DataPortWriteWaitLog(LightPen_ID[Address - LightPen_RegID]);

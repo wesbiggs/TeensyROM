@@ -26,11 +26,12 @@ struct LightPenJobResult
    uint8_t  Status;      // LightPen_StatSkipped / LightPen_StatNoSync, or 0 after a strike
 };
 
-// Aim and Down are read again after the strike, for where to be a frame later: thread mode may
-//  have moved the pen while the job ran.
+// Aim (LightPen_PackAim) and Down are read again after the strike, for where to be a frame later:
+//  thread mode may have moved the pen while the job ran.  Late puts the strike a cycle after the
+//  aim's base cycle, for dithering.
 template<class Bus>
 static inline LightPenJobResult LightPen_RunJob(Bus &B, const LightPenGeom &G, const volatile uint32_t &Aim,
-                                               const volatile bool &Down)
+                                               const volatile bool &Down, bool Late = false)
 {
    LightPenJobResult R = { false, 0, 0, 0, 0 };
    const uint32_t MaxCycles = (uint32_t)G.CyclesPerLine * LightPen_SyncLines;
@@ -44,8 +45,9 @@ static inline LightPenJobResult LightPen_RunJob(Bus &B, const LightPenGeom &G, c
    Hi = Byte & 0x80;
 
    const uint32_t AimNow = Aim;
-   uint16_t StrikeLine = AimNow >> 8;
-   const uint8_t StrikeD = AimNow & 0xFF;
+   uint16_t StrikeLine = LightPen_AimLine(AimNow);
+   uint8_t StrikeD = LightPen_AimD(AimNow) + (Late ? 1 : 0);
+   if (StrikeD > G.CyclesPerLine - LightPen_LastDGap) StrikeD = G.CyclesPerLine - LightPen_LastDGap;
    bool Moved = false;  // the strike has already moved a line down
 
    for (;;)
@@ -97,14 +99,14 @@ static inline LightPenJobResult LightPen_RunJob(Bus &B, const LightPenGeom &G, c
       if (HaveDDRB && DDRB != 0x00)
       {  // a program is driving port B: leave it alone, and look again next frame
          R.Status = LightPen_StatSkipped;
-         R.Countdown = Down ? LightPen_Countdown(G, Line, D, Aim >> 8, true) : 0;
+         R.Countdown = Down ? LightPen_Countdown(G, Line, D, LightPen_AimLine(Aim), true) : 0;
          return R;
       }
       if (!R.Struck)
       {  // a bad line (or sprite fetches) held the bus in the strike cycle: the next line takes it, once
          if (Moved || Line + 1 >= G.LinesPerFrame - 1)
          {
-            R.Countdown = Down ? LightPen_Countdown(G, Line, D, Aim >> 8, true) : 0;
+            R.Countdown = Down ? LightPen_Countdown(G, Line, D, LightPen_AimLine(Aim), true) : 0;
             return R;
          }
          Moved = true;
@@ -118,7 +120,7 @@ static inline LightPenJobResult LightPen_RunJob(Bus &B, const LightPenGeom &G, c
       while (!B.Cycle(LightPen_CIA1DDRB, false, Restore)) D++;
       D++;
 
-      R.Countdown = Down ? LightPen_Countdown(G, Line, D, Aim >> 8, true) : 0;
+      R.Countdown = Down ? LightPen_Countdown(G, Line, D, LightPen_AimLine(Aim), true) : 0;
       return R;
    }
 }

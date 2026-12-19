@@ -22,7 +22,7 @@
 #define LightPen_CIA1DDRB      0xDC03
 #define LightPen_PB4           0x10
 
-#define LightPen_FirstD        12    // first cycle after the X wrap: the left part of the line
+#define LightPen_FirstD        10    // earliest strike: the left border's edge, just before X wraps to 0 at D=12
 #define LightPen_LastDGap      3
 #define LightPen_MaxSlip       1     // cycles a strike may land late (8 pixels) before it moves a line down instead     // keep the strike this many cycles off the end of the line
 #define LightPen_XOffset       46    // 4*D - 46 on a 6569
@@ -50,20 +50,50 @@ static inline uint8_t LightPen_LatchX(const LightPenGeom &G, uint8_t D)
    return (uint8_t)(X % G.XWrap);
 }
 
-static inline uint8_t LightPen_MinX(const LightPenGeom &G) { return LightPen_LatchX(G, LightPen_FirstD); }
-static inline uint8_t LightPen_MaxX(const LightPenGeom &G)
+// Pen X runs unwrapped, in $D013 units: 4*D - 46, so the strip of left border before the X wrap
+//  is negative (-6 latches $D013 = W-6) and the axis stays continuous for a mouse or touch panel.
+static inline int16_t LightPen_MinX(const LightPenGeom &) { return 4 * LightPen_FirstD - LightPen_XOffset; }
+static inline int16_t LightPen_MaxX(const LightPenGeom &G)
 {
-   return LightPen_LatchX(G, G.CyclesPerLine - LightPen_LastDGap);
+   return 4 * (G.CyclesPerLine - LightPen_LastDGap) - LightPen_XOffset;
 }
 
-// The strike cycle for a $D013 value, nearest first, kept to the part of the line after the X wrap
-static inline uint8_t LightPen_StrikeD(const LightPenGeom &G, uint8_t X)
+// The strike cycle nearest a pen X (unwrapped), for when dithering is off
+static inline uint8_t LightPen_StrikeD(const LightPenGeom &G, int16_t X)
 {
    int32_t D = ((int32_t)X + LightPen_XOffset + 2) / 4 + LightPen_XTrim;
    if (D < LightPen_FirstD) D = LightPen_FirstD;
    if (D > G.CyclesPerLine - LightPen_LastDGap) D = G.CyclesPerLine - LightPen_LastDGap;
    return (uint8_t)D;
 }
+
+// Dithering, for 2-pixel X from 8-pixel strikes: the aim's base cycle D latches the step at or
+//  below the aim, and Frac (0-3, in $D013 units of 2 pixels) is how far the aim lies above it.
+//  Error diffusion picks D+1 in Frac frames of every 4, spread as evenly as they go, so an average
+//  of any N reads lands within 8/N pixels of the aim, and of 4 or 8 reads exactly on it.
+static inline uint8_t LightPen_BaseD(const LightPenGeom &G, int16_t X, uint8_t &Frac)
+{
+   int32_t Units = (int32_t)X + LightPen_XOffset + 4 * LightPen_XTrim;
+   if (Units < 0) Units = 0;
+   int32_t D = Units / 4;
+   Frac = (uint8_t)(Units % 4);
+   if (D < LightPen_FirstD) { D = LightPen_FirstD; Frac = 0; }
+   if (D >= G.CyclesPerLine - LightPen_LastDGap) { D = G.CyclesPerLine - LightPen_LastDGap; Frac = 0; }
+   return (uint8_t)D;
+}
+
+// Whether this frame's strike goes a cycle late, and the carry after a strike that landed
+static inline bool LightPen_DitherUp(uint8_t Carry, uint8_t Frac) { return Carry + Frac >= 4; }
+static inline uint8_t LightPen_DitherCarry(uint8_t Carry, uint8_t Frac) { return (uint8_t)((Carry + Frac) & 3); }
+
+// The aim, packed for the job to read in one load: line << 16 | Frac << 8 | D
+static inline uint32_t LightPen_PackAim(uint16_t Line, uint8_t D, uint8_t Frac)
+{
+   return ((uint32_t)Line << 16) | ((uint32_t)(Frac & 3) << 8) | D;
+}
+static inline uint16_t LightPen_AimLine(uint32_t Aim) { return (uint16_t)(Aim >> 16); }
+static inline uint8_t LightPen_AimD(uint32_t Aim) { return (uint8_t)Aim; }
+static inline uint8_t LightPen_AimFrac(uint32_t Aim) { return (uint8_t)((Aim >> 8) & 3); }
 
 // Lines that latch: not line 0 (its $D012 changes a cycle later, so it can't be the sync line
 //  for a strike on itself) and not the last (the VIC doesn't latch there)
