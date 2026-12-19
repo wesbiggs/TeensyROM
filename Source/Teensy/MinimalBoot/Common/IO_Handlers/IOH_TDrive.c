@@ -875,8 +875,11 @@ FLASHMEM void TDrive_PreStart(bool agent)
 // The menu clears rwRegScratch before PreStart; a nonzero answer there asks for the probe. For each number from 8 up that
 // no drive answers, the menu writes it to rwRegScratch and runs PreStart again; the answer is how many units still wait
 // (0: done). TD_ProbeEnd (0xff: the menu ran out of numbers) also ends it. Every end hooks the replacement KERNAL back in.
+// A number with TD_ProbeStuck added was not probed: the DATA line was low before the LISTEN (docs/DESIGN.md 72).
 #define TD_ProbeEnd 0xff
+#define TD_ProbeStuck 0x40      // added to a number the menu offers without a LISTEN: the bus's DATA line stayed low (docs/DESIGN.md 72)
 static bool tdProbing = false;
+static bool tdProbeStuck = false;
 static bool (*tdProbeSnoop)(uint16_t Address, bool R_Wn) = NULL;
 
 FLASHMEM static void TD_ProbeBegin()
@@ -887,6 +890,7 @@ FLASHMEM static void TD_ProbeBegin()
    tdProbeSnoop = fBusSnoop;        // the KERNAL check InitHndlr_KERNALReplace_PreStart() just hooked (NULL if no image)
    fBusSnoop = NULL;
    tdProbing = true;
+   tdProbeStuck = false;
 }
 
 FLASHMEM static void TD_ProbeFinish()
@@ -898,6 +902,9 @@ FLASHMEM static void TD_ProbeFinish()
    TD_BannerUnits(KernalBin, 8192, true);   // the probed numbers, so the banner need not probe again
    TD_BannerRegs(true, true);
    Serial.printf("TDrive: bus probe gave dev %d (SD), %d (USB)\n", vio->vd.dev[0], vio->vd.dev[1]);
+   if (tdProbeStuck)
+      Serial.println("TDrive: the serial bus's DATA line is held low with nobody addressed (a fault in the C64's serial port, or a "
+                     "device holding it): numbers taken as free without probing; pin them with \"U0>\"+CHR$(n)");
 }
 
 // true: this PreStart call was a probe step, answered in rwRegScratch; false: an ordinary PreStart (rwRegScratch = 0)
@@ -910,6 +917,7 @@ FLASHMEM bool TDrive_ProbeStep()
       TD_BannerRegs(false, false);
       return false;
    }
+   if (dev != TD_ProbeEnd && (dev & TD_ProbeStuck)) { tdProbeStuck = true; dev &= ~TD_ProbeStuck; }
    int left = (dev == TD_ProbeEnd) ? 0 : vio_probe_free(vio, dev);
    if (!left) TD_ProbeFinish();
    IO1[rwRegScratch] = (uint8_t)left;
