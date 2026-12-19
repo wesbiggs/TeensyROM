@@ -359,23 +359,24 @@ FASTRUN void TCPU_Snoop(uint16_t Address, bool R_Wn)
    tcpuSnoopHead = (uint8_t)(Head + 1);
 }
 
+// Masked while it reads and sets fBusSnoopLate, which another owner may hold: false if one does
+MASKEDRUN static bool TCPU_SnoopSet(bool On)
+{
+   __disable_irq();
+   const bool Ours = fBusSnoopLate == NULL || fBusSnoopLate == &TCPU_Snoop;
+   if (Ours) fBusSnoopLate = On ? &TCPU_Snoop : NULL;
+   __enable_irq();
+   return Ours;
+}
+
 FLASHMEM static void TCPU_SnoopOn()
 {
    tcpuSnoopSkip = (TimingVidTODClks & rvtcC128) ? 0xd030 : 0;
    tcpuSnoopTail = tcpuSnoopHead;
-   __disable_irq();
-   const bool Free = fBusSnoopLate == NULL || fBusSnoopLate == &TCPU_Snoop;
-   if (Free) fBusSnoopLate = &TCPU_Snoop;
-   __enable_irq();
-   if (!Free) Serial.println("TeensyCPU: the bus's late snoop is taken; $D030/$D031 are not watched");
+   if (!TCPU_SnoopSet(true)) Serial.println("TeensyCPU: the bus's late snoop is taken; $D030/$D031 are not watched");
 }
 
-FLASHMEM static void TCPU_SnoopOff()
-{
-   __disable_irq();
-   if (fBusSnoopLate == &TCPU_Snoop) fBusSnoopLate = NULL;
-   __enable_irq();
-}
+FLASHMEM static void TCPU_SnoopOff() { TCPU_SnoopSet(false); }
 
 // The remote protocol's memory commands, while the emulated 6502 runs BASIC: the C64's RAM is the
 // emulator's copy, which flushes what is written here to the C64 and would overwrite what DMA put
