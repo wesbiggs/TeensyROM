@@ -149,6 +149,14 @@ FASTRUN void CycleLightPen(bool R_Wn)
    LightPen_CountdownCyc = Countdown;
 }
 
+// The first job of a press, from thread mode: masked so the ISR can't end a job between the test and the start
+MASKEDRUN static void LightPen_StartFromThread()
+{
+   __disable_irq();
+   if (!LightPen_Active && LightPen_StartJob()) LightPen_Active = true;
+   __enable_irq();
+}
+
 // Absolute position in latch units: X as $D013 would read it, Y as a raster line.  Down is the
 //  pen on the screen (a touch, or the mouse's left button).  Thread mode.
 FLASHMEM void LightPen_SetPen(bool Down, int32_t X, int32_t Y)
@@ -163,9 +171,7 @@ FLASHMEM void LightPen_SetPen(bool Down, int32_t X, int32_t Y)
    LightPen_Down = Down;
 
    if (!Down || LightPen_Active || millis() - LightPen_LastStartmS < LightPen_RetrymS) return;
-   __disable_irq();
-   if (!LightPen_Active && LightPen_StartJob()) LightPen_Active = true;
-   __enable_irq();
+   LightPen_StartFromThread();
    LightPen_LastStartmS = millis();
 }
 
