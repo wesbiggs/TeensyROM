@@ -207,6 +207,12 @@ volatile uint8_t DMA_State = DMA_S_DisableReady;
 //lands, rather than waiting on thread mode for each step.  Only a job that stages its transfer
 //before starting DMA may set it: a pause started while it is set would run the last staged transfer.
 volatile bool DMA_AutoRun = false;
+#if defined(Fab04_FullDMACapable) && !defined(MinimumBuild)
+//An IO handler's own bus job, run by DMATransferISR in place of the staged transfer.  Set it only
+//with DMA_AutoRun, in the same masked step that starts the DMA, and clear it when the job ends: the
+//job owns every cycle until it sets DMA_S_StartDisable (IOH_LightPen.c).
+void (*volatile DMAJob)() = NULL;
+#endif
 
 bool (*fBusSnoop)(uint16_t Address, bool R_Wn) = NULL;    //Bus snoop routine, return true to skip out of phi2 isr
 #if defined(Fab04_FullDMACapable) && !defined(MinimumBuild)

@@ -486,6 +486,9 @@ enum enumIOHandlers //Synch order/qty with IOHandler[] (IOHandlers.h)
    IOH_ZaxxonSuper,
    IOH_GMod2,
    IOH_MagicDesk2,
+#if defined(Fab04_FullDMACapable) && !defined(MinimumBuild)
+   IOH_LightPen,          //appended so no saved or listed handler number moves; started from its menu item
+#endif
    
    
    IOH_Num_Handlers       //always last

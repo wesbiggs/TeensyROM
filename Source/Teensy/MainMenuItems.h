@@ -49,6 +49,9 @@
 #include "TRMenuFiles/ROMs/DMACheck.prg.h"
 #include "TRMenuFiles/ROMs/cia_tod.prg.h"
 #include "TRMenuFiles/ROMs/TODCheck.prg.h"
+#ifdef Fab04_FullDMACapable
+#include "TRMenuFiles/ROMs/LightPenTest.prg.h"
+#endif
 #include "TRMenuFiles/ROMs/Load8Run.prg.h"
 #include "TRMenuFiles/ROMs/c128basic.prg.h"
 #include "TRMenuFiles/ROMs/retromate_teensyrom.prg.h"
@@ -168,6 +171,9 @@ StructMenuItem dirTest_Diags[] =
    rtFilePrg  , IOH_None         , (char*)"CIA TimeOfDay clock check(BASIC)" , (uint8_t*)cia_tod_prg                , sizeof(cia_tod_prg) ,
    rtFilePrg  , IOH_None         , (char*)"CIA TimeOfDay clock check(assy)"  , (uint8_t*)TODCheck_prg               , sizeof(TODCheck_prg) ,
    rtFilePrg  , IOH_TR_BASIC     , (char*)"DMA Pause Check"                  , (uint8_t*)DMACheck_prg               , sizeof(DMACheck_prg) , 
+#ifdef Fab04_FullDMACapable
+   rtFilePrg  , IOH_LightPen     , (char*)"Light Pen Test (USB mouse pen)"   , (uint8_t*)LightPenTest_prg           , sizeof(LightPenTest_prg) ,
+#endif
 #ifdef Fab04_REU
    rtFilePrg  , IOH_REU          , (char*)"CMD 1750-1750XL REU Test    +REU" , (uint8_t*)reutest_prg                , sizeof(reutest_prg) , 
    rtFilePrg  , IOH_REU          , (char*)"REU-Checker v1.0            +REU" , (uint8_t*)reu_checker_v1_0_prg       , sizeof(reu_checker_v1_0_prg) , 
