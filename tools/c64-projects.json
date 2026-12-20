@@ -112,6 +112,16 @@
       ]
     },
     {
+      "name": "LightPenGames",
+      "description": "Two light pen demo games, Prism Pop (gem matching) and Loaf Lob (catapult): .prg files to load with the USB Mouse Light Pen Special IO or a real light pen; not embedded in the firmware",
+      "dir": "Source/C64/LightPenGames",
+      "steps": [
+        { "assembler": "acme", "source": "source/PrismPop.asm", "output": "PrismPop.prg", "format": "cbm", "report": "PrismPopReport", "labels": "PrismPopLabels" },
+        { "assembler": "acme", "source": "source/LoafLob.asm", "output": "LoafLob.prg", "format": "cbm", "report": "LoafLobReport", "labels": "LoafLobLabels" }
+      ],
+      "headers": []
+    },
+    {
       "name": "C128FastTest",
       "description": "C128 2MHz bus/memory soak test, in the Test+Diags menu; runs on a C128 in C64 mode",
       "dir": "Source/C64/C128FastTest",
