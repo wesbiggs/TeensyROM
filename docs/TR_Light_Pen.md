@@ -52,8 +52,15 @@ Read-only, at `$DE00` while the handler runs:
 | `+14` | starts asked for, counting up |
 | `+15` | starts given up after 100 ms with no bus, counting up |
 | `+16` | the lead, in lines |
+| `+17` | touch panel calibration (see Touch screen) |
 
 The test program shows `+7` to `+16` and the status byte on rows 11 to 13. While the pen is down, the TR also prints the same counters to its USB serial port once a second, as a line starting `LightPen:`.
 
 ## Touch screen
-`LightPen_SetPen(Down, X, Y)` takes an absolute position in latch units, X unwrapped (negative for the left border before the wrap) so the axis is continuous. A USB touch panel reports absolute positions as a HID digitizer, which USBHost_t36's `DigitizerController` reads; mapping its range onto the visible part of the frame (PAL `$D013` 12 to 171 and lines 51 to 250 for the text window) is the remaining step.
+**USB Touchscreen Light Pen** is the second Special IO setting (TR+ only), and **Test + Diags → Light Pen Test (USB touchscreen)** starts the test program with it. A touch holds the pen to the screen where the finger lands, and lifting it lifts the pen. It is untested: no panel has been tried yet.
+
+The panel is read as a USB HID digitizer, the Touch Screen, Pen or Digitizer collection a touch panel reports ([`LightPenTouch.h`](../Source/Teensy/MinimalBoot/Common/IO_Handlers/LightPenTouch.h)). USBHost_t36's own `DigitizerController` only takes a vendor collection, so this reads the standard one. It keeps the first contact of each report, so one finger steers the pen. A panel that offers both a mouse and a digitizer interface also gives the TR a mouse, which this setting ignores.
+
+The panel's position becomes the pen's through two reference points. Until a calibration sets them, the panel's whole range stands for the whole visible frame, borders included (PAL lines 16 to 299, NTSC 22 to 262), which is close for an HDMI converter that shows the frame edge to edge. To calibrate, press **C** in the test program: the yellow cross moves to a target near the top left; touch it and lift, then do the same where it moves, near the bottom right. Rows 15 and 16 show the state. Two touches too close together are ignored. The calibration lasts until the handler restarts; it is not saved yet.
+
+Register `+17` carries it: bits 0-1 the step (0 none, 1 or 2 waiting for that target's touch), bit 5 a panel connected, bit 6 the touch screen setting, bit 7 calibrated. Writing 1 starts a calibration, and 0 cancels it and goes back to the panel's range. While the pen is down, the serial log adds a `LightPen touch:` line with the panel's raw position and range.

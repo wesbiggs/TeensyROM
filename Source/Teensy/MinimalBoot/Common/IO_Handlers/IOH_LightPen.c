@@ -31,9 +31,12 @@
 //  - it only strikes while CIA1's DDRB is $00, so a program driving port B is left alone.  It
 //    leaves PRB's latch at $00, the value the KERNAL leaves there.
 //
-// The pen's position comes from the USB mouse for now (left button = pen on the screen), as a
-//  stand-in for a touch screen: LightPen_SetPen takes absolute positions, which is what a USB
-//  touch panel (USBHost_t36's DigitizerController) would give.
+// Two Special IO settings run this handler, and differ only in where the pen's position comes from:
+//  - USB Mouse Light Pen: the USB mouse moves it from the middle of the screen, and the left button
+//    holds it to the screen;
+//  - USB Touchscreen Light Pen: a USB touch panel (LightPenTouch.h) over the C64's picture, a touch
+//    holding the pen to the screen where it lands.  Its position maps to the pen's through a
+//    two-touch calibration (register +17), or until then the panel's whole range to the frame.
 //
 // Dithering (off at start): strikes land 8 pixels apart, but $D013 counts 2 pixels.  With it on,
 //  the job alternates between the strike cycles either side of the aim so that a program that
@@ -48,6 +51,9 @@
 //    +7  jobs run       +8  last $D011 read     +9  last DDRB read   +10 last line synced, low 8 bits
 //    +11 DMA_State now  +12 jobs that lost sync +13 strikes skipped  +14 jobs the thread started
 //    +15 times a pending start was given up as stuck   +16 the lead, in lines
+//    +17 calibration, for a touch panel: bits 0-1 the step (0 none, 1 or 2 waiting for a touch on
+//        that target, which the aim shows), bit 5 a panel connected, bit 6 touch panel input, bit 7
+//        calibrated; writing 1 starts a calibration, 0 cancels it and goes back to the panel's range
 //  The same goes to the TR's USB serial port once a second while the pen is down.
 
 #include "LightPenJob.h"
@@ -56,6 +62,8 @@ void InitLightPen();
 void IO1Hndlr_LightPen(uint8_t Address, bool R_Wn);
 void PollLightPen();
 void CycleLightPen(bool R_Wn);
+
+void InitLightPenTouch();
 
 stcIOHandlers IOHndlr_LightPen =
 {
@@ -69,11 +77,28 @@ stcIOHandlers IOHndlr_LightPen =
   &CycleLightPen,       //called at the end of EVERY c64 cycle
 };
 
+stcIOHandlers IOHndlr_LightPenTouch =
+{
+  "USB Touchscreen Light Pen", //Name of handler, as Special IO shows it
+  &InitLightPenTouch,   //Called once at handler startup
+  &IO1Hndlr_LightPen,   //IO1 R/W handler
+  NULL,                 //IO2 R/W handler
+  NULL,                 //ROML Read handler, in addition to any ROM data sent
+  NULL,                 //ROMH Read handler, in addition to any ROM data sent
+  &PollLightPen,        //Polled in main routine
+  &CycleLightPen,       //called at the end of EVERY c64 cycle
+};
+
 #define LightPen_RegAimX     0
 #define LightPen_RegAimY     1
 #define LightPen_RegStatus   2
 #define LightPen_RegStrikes  3
 #define LightPen_RegID       4
+#define LightPen_RegCal      17
+#define LightPen_CalStepMask 0x03
+#define LightPen_CalPanel    0x20
+#define LightPen_CalTouch    0x40
+#define LightPen_CalDone     0x80
 #define LightPen_StatDither  0x08
 #define LightPen_CountsPerStep 2     // USB mouse counts per $D013 unit (2 pixels) or raster line
 #define LightPen_RetrymS       20    // a job that lost sync is tried again a frame or so later
@@ -108,6 +133,15 @@ static volatile bool     LightPen_WantBus;
 static volatile uint32_t LightPen_WaitCyc;
 static volatile uint8_t  LightPen_Status, LightPen_Strikes;
 static int32_t  LightPen_MouseX, LightPen_MouseY;  // USB counts, from the centre of the range
+// The touch panel (USB Touchscreen Light Pen)
+static bool             LightPen_FromTouch;        // this handler is the touch screen one
+static LightPenTouchCal LightPen_Cal;              // panel units to the pen's
+static bool             LightPen_CalSet;           // the calibration came from touches, not the panel's range
+static uint8_t          LightPen_CalStep;          // 0 none, 1 or 2 waiting for that target's touch
+static volatile int8_t  LightPen_CalRequest = -1;  // a write to +17 waiting for thread mode, -1 none
+static bool             LightPen_TouchWasDown;
+static volatile bool    LightPen_PanelSeen;        // a touch panel is connected, for register +17
+static int32_t          LightPen_TouchX, LightPen_TouchY;  // the panel's last position
 static uint32_t LightPen_LastStartmS;
 
 FASTRUN void LightPen_DMAJob();
@@ -311,7 +345,17 @@ FLASHMEM void LightPen_SetPen(bool Down, int32_t X, int32_t Y)
    LightPen_LastStartmS = millis();
 }
 
-FLASHMEM void InitLightPen()
+FLASHMEM static void InitLightPenShared();
+
+FLASHMEM void InitLightPenTouch()
+{
+   InitLightPenShared();
+   LightPen_FromTouch = true;
+   PollLightPen();
+}
+
+// The mouse setting, and the shared start of both
+FLASHMEM static void InitLightPenShared()
 {
    LightPen_Geom = (TimingVidTODClks & rvtcNTSC) ? LightPen_NTSC : LightPen_PAL;
    usbHostMouse.mouseDataClear();
@@ -330,27 +374,42 @@ FLASHMEM void InitLightPen()
    LightPen_Diag.DDRB = 0xFF;
    LightPen_LastJobmS = millis();
    LightPen_LastStartmS = millis() - LightPen_RetrymS;
+   LightPen_CalSet = false;
+   LightPen_CalStep = 0;
+   LightPen_CalRequest = -1;
+   LightPen_TouchWasDown = false;
+   LightPen_TouchX = LightPen_TouchY = 0;
+   LightPen_PanelSeen = false;
+   LightPen_Cal = LightPen_TouchDefault(LightPen_Geom, 0, 1, 0, 1);  // until the panel reports its range
+   usbHostTouch.Clear();
+}
+
+FLASHMEM void InitLightPen()
+{
+   InitLightPenShared();
+   LightPen_FromTouch = false;
    PollLightPen();
 }
 
 // The USB mouse as the pen: movement moves it from the middle of the screen, the left button presses it
-FLASHMEM void PollLightPen()
+FLASHMEM static void LightPen_FromMouse(bool &Down, int32_t &X, int32_t &Y)
 {
+   Down = LightPen_Down;
    if (static_cast<USBHIDInput &>(usbHostMouse) && usbHostMouse.available())
    {
       NVIC_DISABLE_IRQ(IRQ_USBHS);
       asm volatile("dsb\n\tisb" ::: "memory");
-      const int32_t X = usbHostMouse.getMouseX();
-      const int32_t Y = usbHostMouse.getMouseY();
+      const int32_t MX = usbHostMouse.getMouseX();
+      const int32_t MY = usbHostMouse.getMouseY();
       const uint8_t Buttons = usbHostMouse.getButtons();
       usbHostMouse.mouseDataClear();
       asm volatile("" ::: "memory");
       NVIC_ENABLE_IRQ(IRQ_USBHS);
-      LightPen_MouseX += X;
-      LightPen_MouseY += Y;
-      LightPen_Down = Buttons & 1;
+      LightPen_MouseX += MX;
+      LightPen_MouseY += MY;
+      Down = Buttons & 1;
    }
-   else if (!static_cast<USBHIDInput &>(usbHostMouse)) LightPen_Down = false;
+   else if (!static_cast<USBHIDInput &>(usbHostMouse)) Down = false;
 
    const LightPenGeom &G = LightPen_Geom;
    const int32_t MidX = (LightPen_MinX(G) + LightPen_MaxX(G)) / 2, MidY = G.LinesPerFrame / 2;
@@ -360,7 +419,87 @@ FLASHMEM void PollLightPen()
    if (LightPen_MouseX < -HalfX * Per) LightPen_MouseX = -HalfX * Per;
    if (LightPen_MouseY >  HalfY * Per) LightPen_MouseY =  HalfY * Per;
    if (LightPen_MouseY < -HalfY * Per) LightPen_MouseY = -HalfY * Per;
-   LightPen_SetPen(LightPen_Down, MidX + LightPen_MouseX / Per, MidY + LightPen_MouseY / Per);
+   X = MidX + LightPen_MouseX / Per;
+   Y = MidY + LightPen_MouseY / Per;
+}
+
+// The touch panel as the pen: a touch holds it to the screen where it lands.  While calibrating,
+//  the pen sits on the target (the test program's aim cross shows it) and a touch's release records
+//  where the panel saw it.
+FLASHMEM static void LightPen_FromPanel(bool &Down, int32_t &X, int32_t &Y)
+{
+   Down = LightPen_Down;
+   const bool Connected = static_cast<USBHIDInput &>(usbHostTouch);
+   if (usbHostTouch.Available())
+   {
+      NVIC_DISABLE_IRQ(IRQ_USBHS);
+      asm volatile("dsb\n\tisb" ::: "memory");
+      Down = usbHostTouch.Down;
+      const int32_t RX = usbHostTouch.X, RY = usbHostTouch.Y;
+      const int32_t MinX = usbHostTouch.MinX, MaxX = usbHostTouch.MaxX;
+      const int32_t MinY = usbHostTouch.MinY, MaxY = usbHostTouch.MaxY;
+      usbHostTouch.Clear();
+      asm volatile("" ::: "memory");
+      NVIC_ENABLE_IRQ(IRQ_USBHS);
+      if (MaxX > MinX && MaxY > MinY)
+      {
+         LightPen_TouchX = RX;
+         LightPen_TouchY = RY;
+         if (!LightPen_CalSet) LightPen_Cal = LightPen_TouchDefault(LightPen_Geom, MinX, MaxX, MinY, MaxY);
+      }
+   }
+   if (!Connected) Down = false;
+   LightPen_PanelSeen = Connected;
+
+   const int8_t Request = LightPen_CalRequest;
+   if (Request >= 0)
+   {
+      LightPen_CalRequest = -1;
+      LightPen_CalStep = Request ? 1 : 0;
+      if (!Request)
+      {  // back to the panel's range; the next report sets it
+         LightPen_CalSet = false;
+         LightPen_Cal = LightPen_TouchDefault(LightPen_Geom, 0, 1, 0, 1);
+      }
+   }
+
+   if (LightPen_CalStep)
+   {
+      int16_t TX, TY;
+      LightPen_TouchTarget(LightPen_Geom, LightPen_CalStep - 1, TX, TY);
+      if (LightPen_TouchWasDown && !Down)
+      {  // released on the target: that is where the panel puts it
+         static LightPenTouchCal Taken;
+         const uint8_t N = LightPen_CalStep - 1;
+         Taken.RawX[N] = LightPen_TouchX;
+         Taken.RawY[N] = LightPen_TouchY;
+         Taken.PenX[N] = TX;
+         Taken.PenY[N] = TY;
+         if (N == 0) LightPen_CalStep = 2;
+         else
+         {
+            if (LightPen_TouchCalUsable(Taken)) { LightPen_Cal = Taken; LightPen_CalSet = true; }
+            LightPen_CalStep = 0;
+         }
+         LightPen_TouchTarget(LightPen_Geom, LightPen_CalStep ? LightPen_CalStep - 1 : 0, TX, TY);
+      }
+      LightPen_TouchWasDown = Down;
+      X = TX;
+      Y = TY;
+      return;
+   }
+   LightPen_TouchWasDown = Down;
+   LightPen_TouchToPen(LightPen_Cal, LightPen_TouchX, LightPen_TouchY, X, Y);
+}
+
+FLASHMEM void PollLightPen()
+{
+   bool Down;
+   int32_t X, Y;
+   if (LightPen_FromTouch) LightPen_FromPanel(Down, X, Y);
+   else LightPen_FromMouse(Down, X, Y);
+   LightPen_SetPen(Down, X, Y);
+   const LightPenGeom &G = LightPen_Geom;
 
    static uint32_t LastLogmS;
    if (LightPen_Down && millis() - LastLogmS >= 1000)
@@ -373,6 +512,10 @@ FLASHMEM void PollLightPen()
                     LightPen_Diag.HiByte, LightPen_Diag.DDRB, LightPen_Diag.SyncLow, DMA_State,
                     (unsigned long)LightPen_AimLine(LightPen_Aim), LightPen_AimD(LightPen_Aim), LightPen_Status,
                     LightPen_LeadFor(LightPen_Leads, LightPen_AimLine(LightPen_Aim)).Lines);
+      if (LightPen_FromTouch)
+         Serial.printf(PSTR("LightPen touch: panel %ld,%ld of %ld-%ld,%ld-%ld, %s\n"),
+                       (long)LightPen_TouchX, (long)LightPen_TouchY, (long)usbHostTouch.MinX, (long)usbHostTouch.MaxX,
+                       (long)usbHostTouch.MinY, (long)usbHostTouch.MaxY, LightPen_CalSet ? "calibrated" : "panel range");
    }
 }
 
@@ -381,6 +524,7 @@ void IO1Hndlr_LightPen(uint8_t Address, bool R_Wn)
    if (!R_Wn)
    {  // the next PollLightPen re-aims with it
       if (Address == LightPen_RegStatus) LightPen_Dither = DataPortWaitRead() & LightPen_StatDither;
+      else if (Address == LightPen_RegCal) LightPen_CalRequest = DataPortWaitRead() ? 1 : 0;
       return;
    }
    if (Address == LightPen_RegAimX) DataPortWriteWaitLog(LightPen_AimX);
@@ -400,4 +544,7 @@ void IO1Hndlr_LightPen(uint8_t Address, bool R_Wn)
    else if (Address == 14) DataPortWriteWaitLog(LightPen_Diag.Starts);
    else if (Address == 15) DataPortWriteWaitLog(LightPen_Diag.Stuck);
    else if (Address == 16) DataPortWriteWaitLog((uint8_t)LightPen_LeadFor(LightPen_Leads, LightPen_AimLine(LightPen_Aim)).Lines);
+   else if (Address == LightPen_RegCal) DataPortWriteWaitLog(LightPen_CalStep | (LightPen_CalSet ? LightPen_CalDone : 0) |
+                                                               (LightPen_FromTouch ? LightPen_CalTouch : 0) |
+                                                               (LightPen_PanelSeen ? LightPen_CalPanel : 0));
 }

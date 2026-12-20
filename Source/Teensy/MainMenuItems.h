@@ -173,6 +173,7 @@ StructMenuItem dirTest_Diags[] =
    rtFilePrg  , IOH_TR_BASIC     , (char*)"DMA Pause Check"                  , (uint8_t*)DMACheck_prg               , sizeof(DMACheck_prg) , 
 #ifdef Fab04_FullDMACapable
    rtFilePrg  , IOH_LightPen     , (char*)"Light Pen Test (USB mouse pen)"   , (uint8_t*)LightPenTest_prg           , sizeof(LightPenTest_prg) ,
+   rtFilePrg  , IOH_LightPenTouch, (char*)"Light Pen Test (USB touchscreen)" , (uint8_t*)LightPenTest_prg           , sizeof(LightPenTest_prg) ,
 #endif
 #ifdef Fab04_REU
    rtFilePrg  , IOH_REU          , (char*)"CMD 1750-1750XL REU Test    +REU" , (uint8_t*)reutest_prg                , sizeof(reutest_prg) , 

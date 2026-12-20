@@ -460,6 +460,7 @@ enum enumIOHandlers //Synch order/qty with IOHandler[] (IOHandlers.h)
    #endif
    #ifdef Fab04_FullDMACapable
       IOH_LightPen,        //TR+ only: needs full DMA
+      IOH_LightPenTouch,   //TR+ only
    #endif
 
    //*not* manually selectable, see LastSelectableIOH
@@ -496,7 +497,7 @@ enum enumIOHandlers //Synch order/qty with IOHandler[] (IOHandlers.h)
 
 //127 max.  Used in IOH_TeensyROM.c for Special IO display/select
 #if !defined(MinimumBuild) && defined(Fab04_FullDMACapable)
-   #define LastSelectableIOH  IOH_LightPen
+   #define LastSelectableIOH  IOH_LightPenTouch
 #elif !defined(MinimumBuild) && defined(USB_MIDI_SERIAL_KEYBOARD)
    #define LastSelectableIOH  IOH_UsbKbd
 #else

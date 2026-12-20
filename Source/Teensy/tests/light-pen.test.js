@@ -193,3 +193,40 @@ test('sprite fetches across the line start: the job syncs on a line before them 
     for (const f of latched) assert.deepEqual([f.x, f.y], [f.aimX, f.aimY]);
   }
 });
+
+function touch(args) {
+  const ran = spawnSync(harness(), ['touch', ...args.map(String)], { encoding: 'utf8' });
+  assert.equal(ran.status, 0, ran.stderr);
+  const out = { target: [], default: [], calibrated: [] };
+  for (const line of ran.stdout.trim().split('\n')) {
+    const [key, ...rest] = line.split(' ');
+    if (key === 'target') out.target[+rest[0]] = rest.slice(1).map(Number);
+    else if (key === 'usable') out.usable = rest[0] === '1';
+    else out[key].push(rest.map(Number));
+  }
+  return out;
+}
+
+test('a touch panel\'s range stands for the whole frame until it is calibrated', { skip }, () => {
+  // PAL: the pen's X runs -6 to 198 ($D013 units, unwrapped), lines 16 to 299 are on screen
+  const pal = touch(['pal', 0, 4095, 0, 4095, 0, 0, 4095, 4095]);
+  assert.deepEqual(pal.default, [[-6, 16], [198, 299]]);
+  const ntsc = touch(['ntsc', 0, 1023, 0, 599, 0, 0, 1023, 599]);
+  assert.deepEqual(ntsc.default, [[-6, 22], [206, 262]]);
+});
+
+test('two calibration touches map a picture that does not fill the panel', { skip }, () => {
+  // a converter that shows the frame inset: pen X -6..198 at panel 100..900, lines 16..299 at 50..550.
+  //  The targets (19,51) and (173,264) land at about (198,112) and (802,488)
+  const t = touch(['pal', 0, 1023, 0, 599, 'cal', 198, 112, 802, 488, 500, 300, 100, 50, 900, 550]);
+  assert.deepEqual(t.target, [[19, 51], [173, 264]]);
+  assert.ok(t.usable);
+  const near = ([x, y], [ex, ey]) => Math.abs(x - ex) <= 1 && Math.abs(y - ey) <= 1;
+  for (const [got, want] of [[t.calibrated[0], [96, 158]], [t.calibrated[1], [-6, 16]], [t.calibrated[2], [198, 299]]]) {
+    assert.ok(near(got, want), `calibrated ${got} for ${want}`);
+  }
+  // uncalibrated, the same picture is off by up to 20 lines and 20 units
+  assert.ok(!near(t.default[1], [-6, 16]));
+  // two touches in the same spot give nothing to map from, and are not used
+  assert.equal(touch(['pal', 0, 1023, 0, 599, 'cal', 500, 300, 505, 302]).usable, false);
+});

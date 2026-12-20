@@ -150,8 +150,53 @@ struct SimBus
    }
 };
 
+// light_pen_harness touch ntsc|pal PMINX PMAXX PMINY PMAXY [cal RX0 RY0 RX1 RY1] [RAWX RAWY]...:
+//  a touch panel with those logical ranges.  Prints the two calibration targets, "target N X Y",
+//  "usable 0|1" for the calibration, then for each raw position "default X Y" (the panel's range
+//  standing for the frame) and "calibrated X Y".  The calibration's touches landed at RX0,RY0 and
+//  RX1,RY1, or where the default mapping puts the targets, one panel unit off on each axis.
+static int TouchMain(int argc, char **argv)
+{
+   const LightPenGeom G = !strcmp(argv[2], "ntsc") ? LightPen_NTSC : LightPen_PAL;
+   const int32_t MinX = atoi(argv[3]), MaxX = atoi(argv[4]), MinY = atoi(argv[5]), MaxY = atoi(argv[6]);
+   const LightPenTouchCal Def = LightPen_TouchDefault(G, MinX, MaxX, MinY, MaxY);
+   // where a touch on each target lands on the panel: invert the default mapping
+   LightPenTouchCal Cal;
+   for (uint8_t N = 0; N < 2; N++)
+   {
+      int16_t TX, TY;
+      LightPen_TouchTarget(G, N, TX, TY);
+      printf("target %u %d %d\n", N, TX, TY);
+      const int16_t PX[2] = { Def.PenX[0], Def.PenX[1] }, PY[2] = { Def.PenY[0], Def.PenY[1] };
+      const int32_t RX[2] = { Def.RawX[0], Def.RawX[1] }, RY[2] = { Def.RawY[0], Def.RawY[1] };
+      // raw = R0 + (pen - P0) * (R1 - R0) / (P1 - P0), the default mapping backwards
+      Cal.RawX[N] = RX[0] + (int32_t)((int64_t)(TX - PX[0]) * (RX[1] - RX[0]) / (PX[1] - PX[0])) + 1;
+      Cal.RawY[N] = RY[0] + (int32_t)((int64_t)(TY - PY[0]) * (RY[1] - RY[0]) / (PY[1] - PY[0])) + 1;
+      Cal.PenX[N] = TX;
+      Cal.PenY[N] = TY;
+   }
+   int First = 7;
+   if (argc >= 12 && !strcmp(argv[7], "cal"))
+   {  // the touches on the two targets landed here instead
+      Cal.RawX[0] = atoi(argv[8]);  Cal.RawY[0] = atoi(argv[9]);
+      Cal.RawX[1] = atoi(argv[10]); Cal.RawY[1] = atoi(argv[11]);
+      First = 12;
+   }
+   printf("usable %d\n", LightPen_TouchCalUsable(Cal) ? 1 : 0);
+   for (int i = First; i + 1 < argc; i += 2)
+   {
+      int32_t X, Y;
+      LightPen_TouchToPen(Def, atoi(argv[i]), atoi(argv[i + 1]), X, Y);
+      printf("default %ld %ld\n", (long)X, (long)Y);
+      LightPen_TouchToPen(Cal, atoi(argv[i]), atoi(argv[i + 1]), X, Y);
+      printf("calibrated %ld %ld\n", (long)X, (long)Y);
+   }
+   return 0;
+}
+
 int main(int argc, char **argv)
 {
+   if (argc >= 7 && !strcmp(argv[1], "touch")) return TouchMain(argc, argv);
    if (argc < 5) { fprintf(stderr, "usage\n"); return 2; }
    Sim S;
    S.G = !strcmp(argv[1], "ntsc") ? LightPen_NTSC : LightPen_PAL;

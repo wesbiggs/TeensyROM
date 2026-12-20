@@ -37,6 +37,10 @@
    USBHIDParser hid2(myusbHost);
    USBHIDParser hid3(myusbHost);  //need all 3?
    MouseController usbHostMouse(myusbHost);
+#ifdef Fab04_FullDMACapable
+   #include "IO_Handlers/LightPenTouch.h"
+   LightPenTouchInput usbHostTouch(myusbHost);  //USB Touchscreen Light Pen
+#endif
 
    USBSerial USBHostSerial(myusbHost);   //update HostSerialType to match, defined in PN532_UHSU.h
    //USBSerial           USBHostSerial(myusbHost);    // only for those Serial devices who transfer <=64 bytes (like T3.x, FTDI...)
@@ -180,6 +184,7 @@ stcIOHandlers* IOHandler[] =  //Synch order/qty with enum enumIOHandlers
    #endif
    #ifdef Fab04_FullDMACapable
       &IOHndlr_LightPen,           //IOH_LightPen,
+      &IOHndlr_LightPenTouch,      //IOH_LightPenTouch,
    #endif
       
    //*not* manually selectable, see LastSelectableIOH
