@@ -144,9 +144,13 @@ static inline uint32_t LightPen_Countdown(const LightPenGeom &G, uint16_t From, 
    return Wait < LightPen_MinCountdown ? 0 : (uint32_t)Wait;
 }
 
-// The lead: double it after a start that came after the pen's line, and remember that a lead that
-//  short missed.  After a window of strikes that each had room, shorten it by a line, but not to a
-//  length that has missed in the last LightPen_ForgetStrikes strikes.
+// The lead: double it after a start that came after the strike it was asked for (LightPen_StartLate,
+//  not a start that came early), and remember that a lead that short missed.  After a window of
+//  strikes that each had room, shorten it by a line, but not to a length that has missed in the
+//  last LightPen_ForgetStrikes strikes.  Each band of 32 lines keeps its own lead: in the text area
+//  a bad line every 8 lines gives a start, while an aim in the top border may have to reach back
+//  to the frame before's last bad line, and a pen that moves between them would otherwise keep
+//  the longest lead everywhere.
 #define LightPen_AdaptWindow   16
 #define LightPen_ForgetStrikes 1024
 struct LightPenLead
@@ -166,6 +170,19 @@ static inline bool LightPen_LeadRoom(const LightPenGeom &G, uint32_t Waited, uin
 {
    if (Early < 2) return false;
    return Waited <= LightPen_LeadCycles + 8 || Waited >= 2u * G.CyclesPerLine + LightPen_LeadCycles;
+}
+
+#define LightPen_LeadBandShift 5
+#define LightPen_LeadBands     10    // 312 lines in bands of 32
+struct LightPenLeads
+{
+   LightPenLead Band[LightPen_LeadBands];
+};
+
+static inline LightPenLead &LightPen_LeadFor(LightPenLeads &L, uint16_t Line)
+{
+   uint16_t B = Line >> LightPen_LeadBandShift;
+   return L.Band[B < LightPen_LeadBands ? B : LightPen_LeadBands - 1];
 }
 
 static inline void LightPen_AdaptLead(LightPenLead &L, bool Missed, bool Struck, bool Room)

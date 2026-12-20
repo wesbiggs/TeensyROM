@@ -30,7 +30,9 @@ struct LightPenJobResult
    uint16_t SyncLine;    // the last line synced on (0 if none)
    uint16_t Reads;       // bus cycles the job used
    uint16_t Early;       // lines from the first sync to the pen's line: how early the start came
-   bool     Missed;      // the start came after the pen's line: next frame, with a longer lead
+   bool     Missed;      // the sync came after the pen's line, or too early to wait on: no strike this frame
+   bool     SyncLate;    // the job had the bus before the pen's line but synced after it (sprite
+                         //  fetches across every line start): a longer lead, as for a late start
 };
 
 // Aim (LightPen_PackAim) and Down are read again after the strike, for where to be a frame later:
@@ -44,7 +46,7 @@ static inline LightPenJobResult LightPen_RunJob(Bus &B, const LightPenGeom &G, c
                                                const volatile bool &Down, bool Late = false,
                                                uint16_t LeadLines = LightPen_StartLeadLines)
 {
-   LightPenJobResult R = { false, 0, 0, 0, 0, 0, 0xFF, 0, 0, 0, false };
+   LightPenJobResult R = { false, 0, 0, 0, 0, 0, 0xFF, 0, 0, 0, false, false };
    const uint16_t WaitLines = LeadLines + 1;
    const uint32_t MaxCycles = (uint32_t)G.CyclesPerLine * (WaitLines + LightPen_SyncLines);
    uint32_t Cycles = 0;
@@ -83,6 +85,8 @@ static inline LightPenJobResult LightPen_RunJob(Bus &B, const LightPenGeom &G, c
    const uint16_t Ahead = LightPen_LinesAhead(G, Line, AimLine);
    R.Early = Ahead;
    R.Missed = Ahead > WaitLines;
+   // past the pen's line already: was the job on the bus before it?  The sync took Cycles
+   R.SyncLate = R.Missed && Cycles >= (uint32_t)(G.LinesPerFrame - Ahead) * G.CyclesPerLine;
    if (Ahead > WaitLines)
    {  // too early to wait on the bus, or the start came after the pen's line: count it off the bus
       R.Countdown = LightPen_Countdown(G, Line, 1, AimLine, false, LeadLines);

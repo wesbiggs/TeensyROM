@@ -198,7 +198,7 @@ int main(int argc, char **argv)
    int Struck = 0, NoSync = 0, Skipped = 0, Stuck = 0;
    const uint32_t StuckCycles = 100000;  // the handler's 100 mS, at ~1 MHz
    uint8_t Carry = 0;
-   LightPenLead Lead;
+   LightPenLeads Leads;
    bool Counted = false;
    const int SettleFrames = 20;     // the lead adapts over the first frames
    uint64_t HeldSettled = 0;
@@ -212,11 +212,13 @@ int main(int argc, char **argv)
    {
       SimBus B(S);
       const uint8_t Frac = LightPen_AimFrac(Aim);
-      const LightPenJobResult R = LightPen_RunJob(B, S.G, Aim, Down, LightPen_DitherUp(Carry, Frac), Lead.Lines);
+      LightPenLead &Lead = LightPen_LeadFor(Leads, LightPen_AimLine(Aim));
+      const uint8_t RanD = LightPen_AimD(Aim);
       const uint16_t RanLead = Lead.Lines;
+      const LightPenJobResult R = LightPen_RunJob(B, S.G, Aim, Down, LightPen_DitherUp(Carry, Frac), Lead.Lines);
       if (Counted)
-         LightPen_AdaptLead(Lead, R.Missed || (R.Status & LightPen_StatNoSync) ||
-                                  LightPen_StartLate(S.G, StartWaited, Lead.Lines, LightPen_AimD(Aim)),
+         LightPen_AdaptLead(Lead, (R.Status & LightPen_StatNoSync) || R.SyncLate ||
+                                  LightPen_StartLate(S.G, StartWaited, RanLead, RanD),
                             R.Struck, LightPen_LeadRoom(S.G, StartWaited, R.Early));
       if (getenv("LPDEBUG"))
          fprintf(stderr, "f%d line%u job: struck %d line %u early %u missed %d status %x countdown %u held %u lead %u counted %d\n",
@@ -229,7 +231,8 @@ int main(int argc, char **argv)
 
       // off the bus: the release cycle, the countdown and the stale ISR entry; a lost job's next
       // start is the thread's, ~20 mS later
-      const uint32_t Countdown = LightPen_Relead(S.G, R.Countdown, RanLead, Lead.Lines);
+      const uint32_t Countdown = LightPen_Relead(S.G, R.Countdown, RanLead,
+                                                 LightPen_LeadFor(Leads, LightPen_AimLine(Aim)).Lines);
       Counted = Countdown != 0;
       uint32_t Wait = (Counted ? Countdown : 20000) + 1 + S.Rand(2);
       auto Step = [&]()
@@ -261,7 +264,7 @@ int main(int argc, char **argv)
           (int)LightPen_AimLine(Aim));
    printf("stuck %d\n", Stuck);
    printf("struck %d\nnosync %d\nskipped %d\nmaxhold %u\nddrb %02x prb %02x\nlead %u\n", Struck, NoSync, Skipped,
-          MaxHold, S.DDRB, S.PRB, Lead.Lines);
+          MaxHold, S.DDRB, S.PRB, LightPen_LeadFor(Leads, LightPen_AimLine(Aim)).Lines);
    // after the first SettleFrames frames: the most a job held the bus, and the mean per frame
    printf("settledhold %u %u\n", MaxHoldSettled,
           Frames > SettleFrames ? (unsigned)(HeldSettled / (Frames - SettleFrames)) : 0u);
