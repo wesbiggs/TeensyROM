@@ -59,7 +59,7 @@ void CycleLightPen(bool R_Wn);
 
 stcIOHandlers IOHndlr_LightPen =
 {
-  "Light Pen (Mouse)",  //Name of handler
+  "USB Mouse Light Pen", //Name of handler, as Special IO shows it
   &InitLightPen,        //Called once at handler startup
   &IO1Hndlr_LightPen,   //IO1 R/W handler
   NULL,                 //IO2 R/W handler

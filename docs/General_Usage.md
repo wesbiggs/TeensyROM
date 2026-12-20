@@ -281,6 +281,8 @@
       * Made for GEOS: GEOS 64 and GEOS 128 start it when Special IO is set to it or to 512KB REU, and GEOS's own CONFIGURE finds the REU. With any other setting they run with GeoRAM. See [GEOS 64](GEOS64_Usage.md#ram-expansion-georam-or-reu) and [GEOS 128](GEOS128_Usage.md#ram-expansion-georam-or-reu).
   * Mouse:
     * **USB Mouse**: the TeensyROM's USB mouse registers alone, at `$DE00`, for software with a TeensyROM USB mouse driver, such as a copy of Minesweeper loaded from a disk or card. GeoRAM and REU+USB Mouse/Disk carry the same registers beside their RAM. See [TeensyROM USB mouse registers](TR_USB_Mouse.md).
+  * Light pen:
+    * **USB Mouse Light Pen** **(TR+ only)**: the USB mouse steers a light pen, and holding the left button makes the VIC-II latch it, so light pen software reads `$D013`/`$D014` and the light pen flag as if a pen were held to the screen. The TR menu's Light Pen Test starts it on its own. See [TeensyROM+ light pen](TR_Light_Pen.md).
   * Keyboard:
     * **USB Keyboard**: the C64 types on the computer the TeensyROM's micro-USB port is plugged into, for a copy of PETSKEY or PETSKEY Remote loaded from a disk or card. The TR menu's PETSKEY starts it on its own. Not in an Arduino IDE build. See [USB Keyboard](USB_Keyboard.md).
 
@@ -298,6 +300,7 @@
 | 512KB REU **(TR+ only)** | - | Whole range (the registers repeat every 32 bytes) |
 | REU+USB Mouse/Disk **(TR+ only)** | `$DE00`-`$DE7F` | Whole range |
 | USB Mouse | `$DE00`-`$DE05` | - |
+| USB Mouse Light Pen **(TR+ only)** | `$DE00`-`$DE10` | - |
 | USB Keyboard | `$DE00`-`$DE06` | - |
 | None, Kernal Replace | - | - |
 

@@ -458,6 +458,9 @@ enum enumIOHandlers //Synch order/qty with IOHandler[] (IOHandlers.h)
    #ifdef USB_MIDI_SERIAL_KEYBOARD
       IOH_UsbKbd,
    #endif
+   #ifdef Fab04_FullDMACapable
+      IOH_LightPen,        //TR+ only: needs full DMA
+   #endif
 
    //*not* manually selectable, see LastSelectableIOH
       
@@ -486,16 +489,15 @@ enum enumIOHandlers //Synch order/qty with IOHandler[] (IOHandlers.h)
    IOH_ZaxxonSuper,
    IOH_GMod2,
    IOH_MagicDesk2,
-#if defined(Fab04_FullDMACapable) && !defined(MinimumBuild)
-   IOH_LightPen,          //appended so no saved or listed handler number moves; started from its menu item
-#endif
    
    
    IOH_Num_Handlers       //always last
 };
 
 //127 max.  Used in IOH_TeensyROM.c for Special IO display/select
-#if !defined(MinimumBuild) && defined(USB_MIDI_SERIAL_KEYBOARD)
+#if !defined(MinimumBuild) && defined(Fab04_FullDMACapable)
+   #define LastSelectableIOH  IOH_LightPen
+#elif !defined(MinimumBuild) && defined(USB_MIDI_SERIAL_KEYBOARD)
    #define LastSelectableIOH  IOH_UsbKbd
 #else
    #define LastSelectableIOH  IOH_USBMouse
