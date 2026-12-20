@@ -102,19 +102,30 @@ static LightPenLead      LightPen_Lead;
 static volatile bool     LightPen_Counted;         // this job came from a countdown, not the thread's first ask
 static volatile bool     LightPen_Active;          // a job or a countdown is pending; the ISR clears it
 static volatile uint32_t LightPen_CountdownCyc;    // PHI2 edges until the next job, 0 = none
+// A job that has asked for the bus waits here, in CycleLightPen, for a cycle where taking it can't
+//  cut off a CPU write, and counts the cycles it waited (LightPen_StartLate)
+static volatile bool     LightPen_WantBus;
+static volatile uint32_t LightPen_WaitCyc;
 static volatile uint8_t  LightPen_Status, LightPen_Strikes;
 static int32_t  LightPen_MouseX, LightPen_MouseY;  // USB counts, from the centre of the range
 static uint32_t LightPen_LastStartmS;
 
 FASTRUN void LightPen_DMAJob();
 
-// Starts a job if the bus is free.  ISR, or thread mode with interrupts masked.
+// Asks for the bus for a job if it is free.  ISR, or thread mode with interrupts masked.
+//
+//  Not with DMA_S_StartAsynch: in a read-only loop it asserts after 5000 reads, and the cycle after
+//  the last of them can be a CPU write (an interrupt's pushes, or the store after a polling loop),
+//  which the 6510 makes even with /DMA held and so loses: the likely reason a C64 running the light
+//  pen test fell to READY now and then.  CycleLightPen hands the start over to isrPHI2 only in a write cycle (it
+//  asserts at the read after it) or a read with BA low (the CPU is already halted on it).
 FASTRUN static bool LightPen_StartJob()
 {
    if (DMA_State != DMA_S_DisableReady) return false;
    DMAJob = &LightPen_DMAJob;
    DMA_AutoRun = true;
-   DMA_State = DMA_S_StartAsynch;
+   LightPen_WaitCyc = 0;
+   LightPen_WantBus = true;
    return true;
 }
 
@@ -171,12 +182,19 @@ FASTRUN void LightPen_DMAJob()
    LightPen_Diag.Jobs++;
    LightPenDMABus Bus;
    const uint8_t Frac = LightPen_AimFrac(LightPen_Aim);  // 0 unless dithering
+   const uint16_t LeadLines = LightPen_Lead.Lines;
+   const uint8_t AimD = LightPen_AimD(LightPen_Aim);
    const LightPenJobResult R = LightPen_RunJob(Bus, LightPen_Geom, LightPen_Aim, LightPen_Down,
-                                               LightPen_DitherUp(LightPen_Carry, Frac), LightPen_Lead.Lines);
+                                               LightPen_DitherUp(LightPen_Carry, Frac), LeadLines);
    // a job that found no clean line start before the pen's line (sprites fetched across every line
    //  start it saw) also wants to start earlier
    if (LightPen_Counted)
-      LightPen_AdaptLead(LightPen_Lead, R.Missed || (R.Status & LightPen_StatNoSync), R.Struck, R.Early);
+   {
+      const uint32_t Waited = LightPen_WaitCyc;
+      LightPen_AdaptLead(LightPen_Lead, R.Missed || (R.Status & LightPen_StatNoSync) ||
+                                        LightPen_StartLate(LightPen_Geom, Waited, LeadLines, AimD),
+                         R.Struck, LightPen_LeadRoom(LightPen_Geom, Waited, R.Early));
+   }
    if (R.Struck)
    {
       LightPen_Strikes++;
@@ -189,12 +207,22 @@ FASTRUN void LightPen_DMAJob()
    if (R.Status & LightPen_StatNoSync) LightPen_Diag.NoSync++;
    if (R.Status & LightPen_StatSkipped) LightPen_Diag.Skipped++;
    LightPen_LastJobmS = millis();
-   LightPen_EndJob(R.Countdown);
+   LightPen_EndJob(LightPen_Relead(LightPen_Geom, R.Countdown, LeadLines, LightPen_Lead.Lines));
 }
 
 // Every non-DMA PHI2 cycle while the handler is active
 FASTRUN void CycleLightPen(bool R_Wn)
 {
+   if (LightPen_WantBus)
+   {
+      LightPen_WaitCyc++;
+      if (DMA_State != DMA_S_DisableReady) return;  // another DMA user has the bus: wait it out
+      if (!R_Wn) DMA_State = DMA_S_StartAsynch_Wait_LWr;  // a write: isrPHI2 asserts at the read after it
+      else if (!GP9_BA(ReadGPIO9)) DMA_State = DMA_S_StartAsynch;  // BA low on a read: it asserts now
+      else return;
+      LightPen_WantBus = false;
+      return;
+   }
    uint32_t Countdown = LightPen_CountdownCyc;
    if (Countdown == 0) return;
    if (--Countdown == 0)
@@ -226,12 +254,33 @@ MASKEDRUN static void LightPen_GiveUpStuck()
    if (LightPen_Active && LightPen_CountdownCyc == 0 && DMAJob == &LightPen_DMAJob &&
        DMA_State != DMA_S_TransferExecuting)
    {
+      LightPen_WantBus = false;
       DMAJob = NULL;
       DMA_AutoRun = false;
       if (DMA_State > DMA_S_BeginStartStates) DMA_State = DMA_S_DisableReady;  // never asserted
       LightPen_Active = false;
       LightPen_Diag.Stuck++;
    }
+   __enable_irq();
+}
+
+// The handler is being switched away from: drop a start still asking for the bus, and its job hook,
+//  so neither takes over the next DMA user's transfer.  A job already started ends itself.
+MASKEDRUN void LightPen_Stop()
+{
+   __disable_irq();
+   LightPen_WantBus = false;
+   LightPen_CountdownCyc = 0;
+   if (DMAJob == &LightPen_DMAJob && DMA_State != DMA_S_TransferExecuting)
+   {
+      if (DMA_State > DMA_S_BeginStartStates) DMA_State = DMA_S_DisableReady;  // never asserted
+      if (DMA_State == DMA_S_DisableReady)
+      {
+         DMAJob = NULL;
+         DMA_AutoRun = false;
+      }
+   }
+   LightPen_Active = false;
    __enable_irq();
 }
 
@@ -248,7 +297,7 @@ FLASHMEM void LightPen_SetPen(bool Down, int32_t X, int32_t Y)
    if (LightPen_Dither) D = LightPen_BaseD(G, (int16_t)X, Frac);
    else D = LightPen_StrikeD(G, (int16_t)X);
    LightPen_Aim = LightPen_PackAim(Line, D, Frac);
-   LightPen_AimX = (uint8_t)((LightPen_LatchX(G, D) + Frac) % G.XWrap);
+   LightPen_AimX = (uint8_t)((LightPen_StrikeX(G, D) + Frac) % G.XWrap);
    LightPen_Down = Down;
 
    if (Down && LightPen_Active && millis() - LightPen_LastJobmS > LightPen_StuckmS &&
@@ -264,6 +313,7 @@ FLASHMEM void InitLightPen()
    usbHostMouse.mouseDataClear();
    LightPen_MouseX = LightPen_MouseY = 0;
    LightPen_CountdownCyc = 0;
+   LightPen_WantBus = false;
    LightPen_Active = false;
    LightPen_Status = 0;
    LightPen_Strikes = 0;

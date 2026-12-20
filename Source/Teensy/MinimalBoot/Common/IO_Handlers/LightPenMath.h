@@ -13,8 +13,8 @@
 //     $D014 = the line, low 8 bits        for D up to CyclesPerLine-2; the last cycle latches the next line
 //
 //  with e = 0 on a 6569 and 1 on an 8565 or 8562.  One cycle is 8 pixels, so the X steps are 4
-//  units of $D013.  On a real machine the CIA's port timing may shift the whole table by a
-//  cycle; LightPen_XTrim is there to correct it once a hardware run shows by how much.
+//  units of $D013.  That table is for a CPU write.  On a C64 with a TR+, a strike by DMA in cycle D
+//  latched as a CPU write in D+1 would (Dec 19, one machine): LightPen_StrikeLate.
 
 #define LightPen_SyncAddr      0xD012
 #define LightPen_HiBitAddr     0xD011
@@ -22,7 +22,6 @@
 #define LightPen_CIA1DDRB      0xDC03
 #define LightPen_PB4           0x10
 
-#define LightPen_FirstD        10    // earliest strike: the left border's edge, just before X wraps to 0 at D=12
 #define LightPen_LastDGap      3
 #define LightPen_SettleAfterBA 1     // cycles left alone after BA rises.  DMATransferISR leaves three, but the
                                      //  VIC hands the bus back with BA, and three cost a sync on every line
@@ -38,7 +37,7 @@
 //  and the handler adapts LeadLines to how late the starts come (IOH_LightPen.c).
 #define LightPen_MinLeadLines  2
 #define LightPen_StartLeadLines 9    // a bad line comes every 8 lines across the text area
-#define LightPen_MaxLeadLines  80    // the start's own fallback, 5000 reads, is about 80 lines
+#define LightPen_MaxLeadLines  120   // PAL: from the last bad line (247) round to just before the first (48)
 
 struct LightPenGeom
 {
@@ -50,7 +49,9 @@ struct LightPenGeom
 static const LightPenGeom LightPen_PAL  = { 63, 312, 252 };
 static const LightPenGeom LightPen_NTSC = { 65, 263, 256 };
 
-#define LightPen_XTrim  0    // cycles to add to every strike, for a machine whose latch sits off VICE's
+#define LightPen_StrikeLate 1  // cycles a DMA strike's latch lands after a CPU write's in the same cycle
+#define LightPen_FirstD  (10 - LightPen_StrikeLate)  // earliest strike: latches the left border's edge,
+                                                     //  as a CPU write at 10 would, before X wraps at 12
 
 // The $D013 value a strike D cycles after the sync cycle latches (6569; one less on an 8565/8562)
 static inline uint8_t LightPen_LatchX(const LightPenGeom &G, uint8_t D)
@@ -60,18 +61,27 @@ static inline uint8_t LightPen_LatchX(const LightPenGeom &G, uint8_t D)
    return (uint8_t)(X % G.XWrap);
 }
 
+// The $D013 value a DMA strike in cycle D latches
+static inline uint8_t LightPen_StrikeX(const LightPenGeom &G, uint8_t D)
+{
+   return LightPen_LatchX(G, (uint8_t)(D + LightPen_StrikeLate));
+}
+
 // Pen X runs unwrapped, in $D013 units: 4*D - 46, so the strip of left border before the X wrap
 //  is negative (-6 latches $D013 = W-6) and the axis stays continuous for a mouse or touch panel.
-static inline int16_t LightPen_MinX(const LightPenGeom &) { return 4 * LightPen_FirstD - LightPen_XOffset; }
+static inline int16_t LightPen_MinX(const LightPenGeom &)
+{
+   return 4 * (LightPen_FirstD + LightPen_StrikeLate) - LightPen_XOffset;
+}
 static inline int16_t LightPen_MaxX(const LightPenGeom &G)
 {
-   return 4 * (G.CyclesPerLine - LightPen_LastDGap) - LightPen_XOffset;
+   return 4 * (G.CyclesPerLine - LightPen_LastDGap + LightPen_StrikeLate) - LightPen_XOffset;
 }
 
 // The strike cycle nearest a pen X (unwrapped), for when dithering is off
 static inline uint8_t LightPen_StrikeD(const LightPenGeom &G, int16_t X)
 {
-   int32_t D = ((int32_t)X + LightPen_XOffset + 2) / 4 + LightPen_XTrim;
+   int32_t D = ((int32_t)X + LightPen_XOffset + 2) / 4 - LightPen_StrikeLate;
    if (D < LightPen_FirstD) D = LightPen_FirstD;
    if (D > G.CyclesPerLine - LightPen_LastDGap) D = G.CyclesPerLine - LightPen_LastDGap;
    return (uint8_t)D;
@@ -83,7 +93,7 @@ static inline uint8_t LightPen_StrikeD(const LightPenGeom &G, int16_t X)
 //  of any N reads lands within 8/N pixels of the aim, and of 4 or 8 reads exactly on it.
 static inline uint8_t LightPen_BaseD(const LightPenGeom &G, int16_t X, uint8_t &Frac)
 {
-   int32_t Units = (int32_t)X + LightPen_XOffset + 4 * LightPen_XTrim;
+   int32_t Units = (int32_t)X + LightPen_XOffset - 4 * LightPen_StrikeLate;
    if (Units < 0) Units = 0;
    int32_t D = Units / 4;
    Frac = (uint8_t)(Units % 4);
@@ -135,21 +145,30 @@ static inline uint32_t LightPen_Countdown(const LightPenGeom &G, uint16_t From, 
 }
 
 // The lead: double it after a start that came after the pen's line, and remember that a lead that
-//  short missed.  After a window of strikes that all came at least two lines early, shorten it by
-//  a line, but not to a length that has missed in the last LightPen_ForgetStrikes strikes: starts
-//  come at bad lines, sprite fetches or interrupts, so a lead just too short misses most frames.
+//  short missed.  After a window of strikes that each had room, shorten it by a line, but not to a
+//  length that has missed in the last LightPen_ForgetStrikes strikes.
 #define LightPen_AdaptWindow   16
 #define LightPen_ForgetStrikes 1024
 struct LightPenLead
 {
    uint16_t Lines = LightPen_StartLeadLines;
-   uint16_t MinEarly = 0xFFFF;   // the fewest lines early in this window
+   bool     Tight = false;       // a strike in this window had no room to shorten
    uint8_t  Window = 0;          // strikes in this window
    uint16_t Missed = 0;          // the longest lead that has missed lately, 0 for none
    uint16_t SinceMiss = 0;       // strikes since then
 };
 
-static inline void LightPen_AdaptLead(LightPenLead &L, bool Missed, bool Struck, uint16_t Early)
+// Whether a strike leaves room to ask a line later: it started at least two lines before the pen's
+//  line, and either at once (asking later starts it later) or two lines or more after asking (it
+//  waited for a bad line, sprite fetch or interrupt, which asking a line later still comes before).
+//  A start that waited under two lines was for an event that asking later would come after.
+static inline bool LightPen_LeadRoom(const LightPenGeom &G, uint32_t Waited, uint16_t Early)
+{
+   if (Early < 2) return false;
+   return Waited <= LightPen_LeadCycles + 8 || Waited >= 2u * G.CyclesPerLine + LightPen_LeadCycles;
+}
+
+static inline void LightPen_AdaptLead(LightPenLead &L, bool Missed, bool Struck, bool Room)
 {
    if (Missed)
    {
@@ -157,16 +176,34 @@ static inline void LightPen_AdaptLead(LightPenLead &L, bool Missed, bool Struck,
       L.SinceMiss = 0;
       L.Lines = L.Lines * 2 > LightPen_MaxLeadLines ? LightPen_MaxLeadLines : L.Lines * 2;
       L.Window = 0;
-      L.MinEarly = 0xFFFF;
+      L.Tight = false;
       return;
    }
    if (!Struck) return;
    if (L.Missed && ++L.SinceMiss >= LightPen_ForgetStrikes) L.Missed = 0;
-   if (Early < L.MinEarly) L.MinEarly = Early;
+   if (!Room) L.Tight = true;
    if (++L.Window < LightPen_AdaptWindow) return;
-   if (L.MinEarly > 1 && L.Lines > LightPen_MinLeadLines && L.Lines - 1 > L.Missed) L.Lines--;
+   if (!L.Tight && L.Lines > LightPen_MinLeadLines && L.Lines - 1 > L.Missed) L.Lines--;
    L.Window = 0;
-   L.MinEarly = 0xFFFF;
+   L.Tight = false;
+}
+
+// A job's countdown was worked out with the lead it ran with; after LightPen_AdaptLead the next
+//  start should come with the new one, or a doubled lead only takes effect a frame later
+static inline uint32_t LightPen_Relead(const LightPenGeom &G, uint32_t Countdown, uint16_t Was, uint16_t Now)
+{
+   if (Countdown == 0 || Was == Now) return Countdown;
+   if (Now < Was) return Countdown + (uint32_t)(Was - Now) * G.CyclesPerLine;
+   const uint32_t Sooner = (uint32_t)(Now - Was) * G.CyclesPerLine;
+   return Countdown > Sooner + LightPen_MinCountdown ? Countdown - Sooner : LightPen_MinCountdown;
+}
+
+// Whether a counted start came after the strike it was asked for.  The countdown asks for the bus
+//  LightPen_LeadCycles before the line LeadLines ahead of the pen's, so a start that waited past
+//  that and the strike's cycle has lost a frame, even if it then lands early for the next one.
+static inline bool LightPen_StartLate(const LightPenGeom &G, uint32_t Waited, uint16_t LeadLines, uint8_t D)
+{
+   return Waited > (uint32_t)LeadLines * G.CyclesPerLine + LightPen_LeadCycles + D;
 }
 
 // The full raster line from the low byte just read, given the previous low byte and the line's
