@@ -51,13 +51,15 @@ function run(args) {
 const SETTLE = 20;
 const afterFirst = (frames) => frames.slice(SETTLE);
 
-test('aims land on the latch table VICE x64sc measures on a 6569', { skip }, () => {
-  // a CIA1 write 12 and 50 cycles after $D012 changes latched $02 and $9A; 4 units a cycle between
+test('aims land on the latch table VICE x64sc measures on a 6569, a cycle late for a DMA strike', { skip }, () => {
+  // a CIA1 write 12 and 50 cycles after $D012 changes latched $02 and $9A; 4 units a cycle between.
+  //  A TR+ strike by DMA latched 8 pixels right of that on a real C64, so it goes a cycle earlier
   for (const x of [2, 6, 0x9a]) assert.deepEqual(run(['pal', x, 150, 1]).summary.aim, [String(x), '150']);
   // between two cycles it takes the nearer, rounding up
   assert.deepEqual(run(['pal', 100, 150, 1]).summary.aim, ['102', '150']);
-  // past the right end the aim stops at the last cycle it allows, 3 from the end of the line
-  assert.deepEqual(run(['pal', 0xee, 150, 1]).summary.aim, [String(4 * 60 - 46), '150']);
+  // past the right end the aim stops at the last strike it allows, 3 cycles from the end of the
+  //  line, which latches as a CPU write a cycle later would
+  assert.deepEqual(run(['pal', 0xee, 150, 1]).summary.aim, [String(4 * 61 - 46), '150']);
   // pen X runs unwrapped: the left border's edge, before X wraps to 0, is negative, and latches W - 6
   assert.deepEqual(run(['pal', -6, 150, 1]).summary.aim, [String(252 - 6), '150']);
   assert.deepEqual(run(['ntsc', -6, 150, 1]).summary.aim, [String(256 - 6), '150']);
@@ -75,10 +77,10 @@ for (const standard of ['pal', 'ntsc']) {
         }
         assert.deepEqual(summary.ddrb, ['00', 'prb', '00']);
         assert.deepEqual(summary.nosync, ['0']);
-        // a bad line comes every 8 lines across the text area, and the safe start waits for one.  In
-        //  the top border a read-only loop gives none for ~70 lines, so the start waits out its 5000
-        //  reads and the lead grows to cover them: the bus is held up to the longest lead
-        const most = line < 60 ? (80 + 2) * 65 : 10 * 65;
+        // a bad line comes every 8 lines across the text area, and the safe start waits for one.  For
+        //  the top border a read-only loop's last start is the frame before's last bad line, so the
+        //  lead grows to reach back to it: the bus is held up to the longest lead
+        const most = line < 60 ? (120 + 2) * 65 : 10 * 65;
         assert.ok(+summary.settledhold[0] <= most, `held the bus ${summary.settledhold[0]} cycles`);
       }
     }
@@ -154,15 +156,29 @@ test('with dithering off an aim between strike steps latches the nearer step eve
 });
 
 test('the DMA\'s safe start can come lines late: the job asks early enough and waits on the bus', { skip }, () => {
-  // a read-only loop: with the screen off and no interrupt, the start waits 5000 reads (~80 lines);
-  // with the screen on, for the next bad line; with an interrupt, for its pushes
-  for (const args of [['pal', 100, 150, 200], ['ntsc', 100, 150, 200], ['pal', 100, 150, 200, 'den'],
-                      ['pal', 100, 280, 200, 'irq', 270], ['pal', 100, 60, 200, 'irq', 30]]) {
-    const { frames } = run(args);
+  // a read-only loop: with the screen on, the start waits for the next bad line; with an
+  // interrupt, for its pushes
+  for (const args of [['pal', 100, 150, 200, 'den'], ['ntsc', 100, 150, 200, 'den'],
+                      ['pal', 100, 280, 200, 'irq', 270], ['pal', 100, 60, 200, 'irq', 30],
+                      ['pal', 30, 280, 200, 'irq', 270, 'den']]) {
+    const { frames, summary } = run(args);
     const settled = afterFirst(frames);
     const latched = settled.filter((f) => !f.none);
     assert.ok(latched.length >= settled.length - 2, `${args.join(' ')}: ${settled.length - latched.length} frames missed`);
     for (const f of latched) assert.deepEqual([f.x, f.y], [f.aimX, f.aimY], `${args.join(' ')} frame ${f.frame}`);
+    assert.deepEqual(summary.stuck, ['0'], args.join(' '));
+  }
+});
+
+test('a read-only loop with the screen off and no interrupt gets no strike rather than a start that could cut off a CPU write', { skip }, () => {
+  // the firmware's own safe start would assert after 5000 reads, and the next cycle could be a
+  // write the CPU makes anyway: the handler waits for a write or BA instead, and gives up after 100 mS
+  for (const standard of ['pal', 'ntsc']) {
+    const { frames, summary } = run([standard, 100, 150, 100]);
+    assert.ok(frames.every((f) => f.none));
+    assert.deepEqual(summary.struck, ['0']);
+    assert.ok(+summary.stuck[0] >= 10, `${standard}: stuck ${summary.stuck[0]}`);
+    assert.deepEqual(summary.ddrb, ['00', 'prb', '5a']);  // never touched
   }
 });
 

@@ -75,6 +75,9 @@ void IOHandlerInit(uint8_t NewIOHandler)
       uint32_t InitStartuS = micros();
 #endif
 
+#if defined(Fab04_FullDMACapable) && !defined(MinimumBuild)
+      if (CurrentIOHandler == IOH_LightPen) LightPen_Stop();  // its bus job must not outlive it
+#endif
       if (IOHandler[NewIOHandler]->InitHndlr != NULL) IOHandler[NewIOHandler]->InitHndlr();
 
       Serial.flush();

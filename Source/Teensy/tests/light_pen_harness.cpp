@@ -12,12 +12,15 @@
 //   light_pen_harness ntsc|pal X LINE FRAMES [den] [yscroll N] [sprite LINE0 LINES FROM TO]
 //                     [ddrb V] [seed N] [move] [dither] [quickstart] [irq LINE]
 //
-// The DMA start is the firmware's safe one: it asserts only at a cycle where BA is low, after a
-// CPU write (an interrupt's pushes, on line LINE with irq), or after 5000 cycles of reads, so a
-// read-only loop with the screen off is the slowest case.  quickstart asserts within 1-5 cycles.
+// The DMA start is the light pen handler's safe one: it asserts only at a read where BA is low, or
+// at the read after a CPU write (an interrupt's pushes, on line LINE with irq).  It never asserts
+// after a run of reads alone, as the firmware's own safe start does after 5000: the next cycle
+// could be a write, which the CPU makes even with /DMA held, and loses.  So a read-only loop with
+// the screen off and no interrupt never starts: the handler gives up after 100 mS (stuck) and asks
+// again 20 mS later.  quickstart asserts within 1-5 cycles.
 //
 // prints one line per frame: "frame F latch X Y" or "frame F none", then a summary:
-//   "aim X LINE" "struck N" "nosync N" "skipped N" "maxhold CYCLES" "ddrb V prb V"
+//   "aim X LINE" "struck N" "nosync N" "skipped N" "stuck N" "maxhold CYCLES" "ddrb V prb V"
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -68,11 +71,11 @@ struct Sim
       {
          const uint32_t D = Cyc();
          uint32_t L = Line();
-         if (D + 1 >= (uint32_t)G.CyclesPerLine) L = (L + 1) % G.LinesPerFrame;
+         if (D + LightPen_StrikeLate + 1 >= (uint32_t)G.CyclesPerLine) L = (L + 1) % G.LinesPerFrame;
          if (L != (uint32_t)G.LinesPerFrame - 1)
          {
             Latched = true;
-            LatchX = LightPen_LatchX(G, (uint8_t)D);
+            LatchX = LightPen_StrikeX(G, (uint8_t)D);  // the TR+'s DMA strike lands a cycle late
             LatchY = (uint8_t)L;
             LatchAim = *Aim;
          }
@@ -90,7 +93,7 @@ struct Sim
       {
          if (LatchX < 0) printf("frame %d none\n", FrameNo);
          else printf("frame %d latch %d %d aim %d %d\n", FrameNo, LatchX, LatchY,
-                     (LightPen_LatchX(G, LightPen_AimD(LatchAim)) + LightPen_AimFrac(LatchAim)) % G.XWrap,
+                     (LightPen_StrikeX(G, LightPen_AimD(LatchAim)) + LightPen_AimFrac(LatchAim)) % G.XWrap,
                      LightPen_AimLine(LatchAim) & 0xFF);
       }
       FrameNo++;
@@ -192,7 +195,8 @@ int main(int argc, char **argv)
    S.Latched = false;
    S.LatchX = S.LatchY = -1;
 
-   int Struck = 0, NoSync = 0, Skipped = 0;
+   int Struck = 0, NoSync = 0, Skipped = 0, Stuck = 0;
+   const uint32_t StuckCycles = 100000;  // the handler's 100 mS, at ~1 MHz
    uint8_t Carry = 0;
    LightPenLead Lead;
    bool Counted = false;
@@ -203,12 +207,17 @@ int main(int argc, char **argv)
    S.Aim = &Aim;
    S.FramesWanted = Frames;
    S.FrameNo = 0;
+   uint32_t StartWaited = 0;   // cycles the last start waited, for LightPen_StartLate
    while (S.FrameNo < Frames)
    {
       SimBus B(S);
       const uint8_t Frac = LightPen_AimFrac(Aim);
       const LightPenJobResult R = LightPen_RunJob(B, S.G, Aim, Down, LightPen_DitherUp(Carry, Frac), Lead.Lines);
-      if (Counted) LightPen_AdaptLead(Lead, R.Missed || (R.Status & LightPen_StatNoSync), R.Struck, R.Early);
+      const uint16_t RanLead = Lead.Lines;
+      if (Counted)
+         LightPen_AdaptLead(Lead, R.Missed || (R.Status & LightPen_StatNoSync) ||
+                                  LightPen_StartLate(S.G, StartWaited, Lead.Lines, LightPen_AimD(Aim)),
+                            R.Struck, LightPen_LeadRoom(S.G, StartWaited, R.Early));
       if (getenv("LPDEBUG"))
          fprintf(stderr, "f%d line%u job: struck %d line %u early %u missed %d status %x countdown %u held %u lead %u counted %d\n",
                  S.FrameNo, S.Line(), R.Struck, R.Line, R.Early, R.Missed, R.Status, R.Countdown, B.Held, Lead.Lines, Counted);
@@ -220,8 +229,9 @@ int main(int argc, char **argv)
 
       // off the bus: the release cycle, the countdown and the stale ISR entry; a lost job's next
       // start is the thread's, ~20 mS later
-      Counted = R.Countdown != 0;
-      uint32_t Wait = (Counted ? R.Countdown : 20000) + 1 + S.Rand(2);
+      const uint32_t Countdown = LightPen_Relead(S.G, R.Countdown, RanLead, Lead.Lines);
+      Counted = Countdown != 0;
+      uint32_t Wait = (Counted ? Countdown : 20000) + 1 + S.Rand(2);
       auto Step = [&]()
       {
          S.Tick();
@@ -231,18 +241,25 @@ int main(int argc, char **argv)
          S.FrameEnded = false;
       };
       while (Wait-- && S.FrameNo < Frames) Step();
-      // the safe start: BA low, a CPU write (then its read), or 5000 cycles of reads
-      if (QuickStart) for (uint32_t n = 1 + S.Rand(5); n; n--) Step();
-      else
+      // the safe start: a read with BA low, or the read after a CPU write; given up after 100 mS
+      if (QuickStart) { StartWaited = 1 + S.Rand(5); for (uint32_t n = StartWaited; n; n--) Step(); }
+      else for (;;)
       {
-         uint32_t Reads = 0;
-         while (S.FrameNo < Frames && !S.BALow() && !((int)S.Line() == IrqLine && S.Cyc() < 8) && Reads++ < 5000) Step();
-         Step();  // the assert lands in the next PHI2 low
+         uint32_t Waited = 0;
+         while (S.FrameNo < Frames && !S.BALow() && !((int)S.Line() == IrqLine && S.Cyc() < 8) &&
+                Waited < StuckCycles) { Step(); Waited++; }
+         if (Waited < StuckCycles) { Step(); StartWaited = Waited + 1; break; }  // asserts in the next PHI2 low
+         // given up: the thread asks again 20 mS later, as a first ask
+         Stuck++;
+         Counted = false;
+         for (uint32_t n = 20000; n && S.FrameNo < Frames; n--) Step();
       }
+      if (S.FrameNo >= Frames) break;
       Step();     // the ISR entry that runs the job
    }
-   printf("aim %d %d\n", (LightPen_LatchX(S.G, LightPen_AimD(Aim)) + LightPen_AimFrac(Aim)) % S.G.XWrap,
+   printf("aim %d %d\n", (LightPen_StrikeX(S.G, LightPen_AimD(Aim)) + LightPen_AimFrac(Aim)) % S.G.XWrap,
           (int)LightPen_AimLine(Aim));
+   printf("stuck %d\n", Stuck);
    printf("struck %d\nnosync %d\nskipped %d\nmaxhold %u\nddrb %02x prb %02x\nlead %u\n", Struck, NoSync, Skipped,
           MaxHold, S.DDRB, S.PRB, Lead.Lines);
    // after the first SettleFrames frames: the most a job held the bus, and the mean per frame
