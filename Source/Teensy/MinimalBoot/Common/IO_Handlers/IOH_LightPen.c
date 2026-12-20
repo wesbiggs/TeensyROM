@@ -98,7 +98,7 @@ static uint8_t           LightPen_Carry;           // the job's error diffusion 
 // How many lines before the pen's line to ask for the bus: the safe DMA start can come lines later
 //  than asked, in a read-only loop at the next bad line, sprite fetch or interrupt.  A start that
 //  came after the pen's line doubles it; a run of starts that all came early shortens it.
-static LightPenLead      LightPen_Lead;
+static LightPenLeads     LightPen_Leads;
 static volatile bool     LightPen_Counted;         // this job came from a countdown, not the thread's first ask
 static volatile bool     LightPen_Active;          // a job or a countdown is pending; the ISR clears it
 static volatile uint32_t LightPen_CountdownCyc;    // PHI2 edges until the next job, 0 = none
@@ -181,9 +181,11 @@ FASTRUN void LightPen_DMAJob()
 
    LightPen_Diag.Jobs++;
    LightPenDMABus Bus;
-   const uint8_t Frac = LightPen_AimFrac(LightPen_Aim);  // 0 unless dithering
-   const uint16_t LeadLines = LightPen_Lead.Lines;
-   const uint8_t AimD = LightPen_AimD(LightPen_Aim);
+   const uint32_t Aim = LightPen_Aim;
+   const uint8_t Frac = LightPen_AimFrac(Aim);  // 0 unless dithering
+   LightPenLead &Lead = LightPen_LeadFor(LightPen_Leads, LightPen_AimLine(Aim));
+   const uint16_t LeadLines = Lead.Lines;
+   const uint8_t AimD = LightPen_AimD(Aim);
    const LightPenJobResult R = LightPen_RunJob(Bus, LightPen_Geom, LightPen_Aim, LightPen_Down,
                                                LightPen_DitherUp(LightPen_Carry, Frac), LeadLines);
    // a job that found no clean line start before the pen's line (sprites fetched across every line
@@ -191,8 +193,8 @@ FASTRUN void LightPen_DMAJob()
    if (LightPen_Counted)
    {
       const uint32_t Waited = LightPen_WaitCyc;
-      LightPen_AdaptLead(LightPen_Lead, R.Missed || (R.Status & LightPen_StatNoSync) ||
-                                        LightPen_StartLate(LightPen_Geom, Waited, LeadLines, AimD),
+      LightPen_AdaptLead(Lead, (R.Status & LightPen_StatNoSync) || R.SyncLate ||
+                               LightPen_StartLate(LightPen_Geom, Waited, LeadLines, AimD),
                          R.Struck, LightPen_LeadRoom(LightPen_Geom, Waited, R.Early));
    }
    if (R.Struck)
@@ -207,7 +209,9 @@ FASTRUN void LightPen_DMAJob()
    if (R.Status & LightPen_StatNoSync) LightPen_Diag.NoSync++;
    if (R.Status & LightPen_StatSkipped) LightPen_Diag.Skipped++;
    LightPen_LastJobmS = millis();
-   LightPen_EndJob(LightPen_Relead(LightPen_Geom, R.Countdown, LeadLines, LightPen_Lead.Lines));
+   // the countdown is to the aim as it stands now, which may be in another band
+   const uint16_t NextLead = LightPen_LeadFor(LightPen_Leads, LightPen_AimLine(LightPen_Aim)).Lines;
+   LightPen_EndJob(LightPen_Relead(LightPen_Geom, R.Countdown, LeadLines, NextLead));
 }
 
 // Every non-DMA PHI2 cycle while the handler is active
@@ -319,7 +323,7 @@ FLASHMEM void InitLightPen()
    LightPen_Strikes = 0;
    LightPen_Dither = false;
    LightPen_Carry = 0;
-   LightPen_Lead = LightPenLead();
+   LightPen_Leads = LightPenLeads();
    LightPen_Counted = false;
    LightPen_Diag.Jobs = LightPen_Diag.HiByte = LightPen_Diag.SyncLow = LightPen_Diag.NoSync = 0;
    LightPen_Diag.Skipped = LightPen_Diag.Starts = LightPen_Diag.Stuck = 0;
@@ -368,7 +372,7 @@ FLASHMEM void PollLightPen()
                     LightPen_Strikes, LightPen_Diag.NoSync, LightPen_Diag.Skipped, LightPen_Diag.Stuck,
                     LightPen_Diag.HiByte, LightPen_Diag.DDRB, LightPen_Diag.SyncLow, DMA_State,
                     (unsigned long)LightPen_AimLine(LightPen_Aim), LightPen_AimD(LightPen_Aim), LightPen_Status,
-                    LightPen_Lead.Lines);
+                    LightPen_LeadFor(LightPen_Leads, LightPen_AimLine(LightPen_Aim)).Lines);
    }
 }
 
@@ -395,5 +399,5 @@ void IO1Hndlr_LightPen(uint8_t Address, bool R_Wn)
    else if (Address == 13) DataPortWriteWaitLog(LightPen_Diag.Skipped);
    else if (Address == 14) DataPortWriteWaitLog(LightPen_Diag.Starts);
    else if (Address == 15) DataPortWriteWaitLog(LightPen_Diag.Stuck);
-   else if (Address == 16) DataPortWriteWaitLog((uint8_t)LightPen_Lead.Lines);
+   else if (Address == 16) DataPortWriteWaitLog((uint8_t)LightPen_LeadFor(LightPen_Leads, LightPen_AimLine(LightPen_Aim)).Lines);
 }
