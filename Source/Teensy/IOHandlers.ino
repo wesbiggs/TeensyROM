@@ -81,7 +81,7 @@ void IOHandlerInit(uint8_t NewIOHandler)
 #endif
 
 #if defined(Fab04_FullDMACapable) && !defined(MinimumBuild)
-      if (CurrentIOHandler == IOH_LightPen) LightPen_Stop();  // its bus job must not outlive it
+      if (CurrentIOHandler == IOH_LightPen || CurrentIOHandler == IOH_LightPenTouch) LightPen_Stop();  // its bus job must not outlive it
 #endif
       if (IOHandler[NewIOHandler]->InitHndlr != NULL) IOHandler[NewIOHandler]->InitHndlr();
 

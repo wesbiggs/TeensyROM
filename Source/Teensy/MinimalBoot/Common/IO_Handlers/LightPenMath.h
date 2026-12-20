@@ -223,6 +223,63 @@ static inline bool LightPen_StartLate(const LightPenGeom &G, uint32_t Waited, ui
    return Waited > (uint32_t)LeadLines * G.CyclesPerLine + LightPen_LeadCycles + D;
 }
 
+// A touch screen's absolute position, in its own units, to the pen's (X in $D013 units unwrapped,
+//  Y a raster line), through two reference points: where two touches landed on the panel, and the
+//  pen positions they stand for.  Until a calibration sets them, the panel's logical range stands
+//  for the visible frame, borders included (LightPen_TouchDefault), which an HDMI converter that
+//  shows the whole frame gets close to.
+struct LightPenTouchCal
+{
+   int32_t RawX[2], RawY[2];   // panel units
+   int16_t PenX[2], PenY[2];   // latch units, lines
+};
+
+// The visible frame, borders included, as most displays show it
+static inline uint16_t LightPen_TopLine(const LightPenGeom &G)    { return G.LinesPerFrame == 312 ? 16 : 22; }
+static inline uint16_t LightPen_BottomLine(const LightPenGeom &G) { return G.LinesPerFrame == 312 ? 299 : 262; }
+
+static inline LightPenTouchCal LightPen_TouchDefault(const LightPenGeom &G, int32_t MinX, int32_t MaxX,
+                                                     int32_t MinY, int32_t MaxY)
+{
+   LightPenTouchCal C;
+   C.RawX[0] = MinX; C.RawX[1] = MaxX;
+   C.RawY[0] = MinY; C.RawY[1] = MaxY;
+   C.PenX[0] = LightPen_MinX(G); C.PenX[1] = LightPen_MaxX(G);
+   C.PenY[0] = (int16_t)LightPen_TopLine(G); C.PenY[1] = (int16_t)LightPen_BottomLine(G);
+   return C;
+}
+
+// The two calibration targets, an eighth of the frame in from its top left and bottom right
+static inline void LightPen_TouchTarget(const LightPenGeom &G, uint8_t N, int16_t &X, int16_t &Y)
+{
+   const int16_t W = LightPen_MaxX(G) - LightPen_MinX(G);
+   const int16_t H = (int16_t)(LightPen_BottomLine(G) - LightPen_TopLine(G));
+   X = N == 0 ? LightPen_MinX(G) + W / 8 : LightPen_MaxX(G) - W / 8;
+   Y = N == 0 ? (int16_t)LightPen_TopLine(G) + H / 8 : (int16_t)LightPen_BottomLine(G) - H / 8;
+}
+
+// Whether two calibration touches are far enough apart, on both axes, to map from
+static inline bool LightPen_TouchCalUsable(const LightPenTouchCal &C)
+{
+   const int32_t DX = C.RawX[1] - C.RawX[0], DY = C.RawY[1] - C.RawY[0];
+   return (DX > 8 || DX < -8) && (DY > 8 || DY < -8);
+}
+
+static inline int32_t LightPen_TouchAxis(int32_t Raw, const int32_t R[2], const int16_t P[2])
+{
+   const int32_t D = R[1] - R[0];
+   if (D == 0) return P[0];
+   const float V = (float)(Raw - R[0]) * (float)(P[1] - P[0]) / (float)D;
+   return P[0] + (int32_t)(V >= 0 ? V + 0.5f : V - 0.5f);  // nearest, either sign
+}
+
+static inline void LightPen_TouchToPen(const LightPenTouchCal &C, int32_t RawX, int32_t RawY,
+                                       int32_t &X, int32_t &Y)
+{
+   X = LightPen_TouchAxis(RawX, C.RawX, C.PenX);
+   Y = LightPen_TouchAxis(RawY, C.RawY, C.PenY);
+}
+
 // The full raster line from the low byte just read, given the previous low byte and the line's
 //  bit 8 as last known: only 255 -> 0 crosses into 256; any other change to 0 is a new frame
 static inline uint16_t LightPen_FullLine(uint8_t Low, uint8_t PrevLow, bool &Hi)

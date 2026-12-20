@@ -524,7 +524,8 @@ enum enumIOHandlers //Synch order/qty with IOHandler[] (IOHandlers.h)
       IOH_UsbKbd,   //held in every build, so Multi IO keeps its number (runs as None without USB_MIDI_SERIAL_KEYBOARD)
       IOH_MultiIO,         //the services in eepAdMultiIOMask1/2 together (IOH_MultiIO.c): with None, all the a/A list has (Special IO On/Off). The single services above still run for GEOS, the C128, the freezers
    #ifdef Fab04_FullDMACapable
-      IOH_LightPen,        //TR+ only: needs full DMA. Not in the a/A list: menu programs name it (IOS_InList)
+      IOH_LightPen,        //TR+ only: needs full DMA
+      IOH_LightPenTouch,   //TR+ only
    #endif
 
    //*not* manually selectable, see LastSelectableIOH
