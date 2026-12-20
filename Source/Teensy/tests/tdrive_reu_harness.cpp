@@ -66,13 +66,14 @@ static void InitUSBMouse() {}
 static void InitTRBlock() {}
 static void PollUSBMouse() {}
 static void PollTRBlock() {}
-static void TRPageIO(uint8_t, bool) {}
+static void TRPageIO(uint8_t, bool, bool) {}
 #define Fab04_REU
 #include "../MinimalBoot/Common/Menu_Regs.h"
 static uint8_t IO1[IO1Size];
 uint8_t CurrentIOHandler = IOH_REU;
 
 static void DataPortWriteWaitLog(uint8_t) {}
+static bool USBMouse_IO2Read(uint8_t) { return false; }
 static uint8_t WriteData;
 static uint8_t DataPortWaitRead() { return WriteData; }
 
