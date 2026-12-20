@@ -187,6 +187,9 @@ stcIOHandlers* IOHandler[] =  //Synch order/qty with enum enumIOHandlers
       &IOHndlr_None,               //IOH_UsbKbd: held in every build, so a saved Multi IO keeps its number; None without the keyboard USB type
    #endif
       &IOHndlr_MultiIO,            //IOH_MultiIO,
+   #ifdef Fab04_FullDMACapable
+      &IOHndlr_LightPen,           //IOH_LightPen,
+   #endif
       
    //*not* manually selectable, see LastSelectableIOH
                                    
@@ -215,9 +218,6 @@ stcIOHandlers* IOHandler[] =  //Synch order/qty with enum enumIOHandlers
    &IOHndlr_ZaxxonSuper,        //IOH_ZaxxonSuper,
    &IOHndlr_GMod2,              //IOH_GMod2,
    &IOHndlr_MagicDesk2,         //IOH_MagicDesk2,
-#if defined(Fab04_FullDMACapable) && !defined(MinimumBuild)
-   &IOHndlr_LightPen,           //IOH_LightPen,
-#endif
 };
 static_assert(sizeof(IOHandler) / sizeof(IOHandler[0]) == IOH_Num_Handlers,
               "IOHandler[] / enumIOHandlers count mismatch");
