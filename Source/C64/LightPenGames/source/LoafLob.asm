@@ -1032,7 +1032,7 @@ StDone      = 3
 ;  (columns 0 = none). Level 5's "wall" is a ledge the bin stands on.
 LvBinXLo   !byte <200, <290, <232, <280, <256, <272
 LvBinXHi   !byte >200, >290, >232, >280, >256, >272
-LvBinY     !byte 205, 205, 205, 205, 165, 205
+LvBinY     !byte 205, 205, 205, 205, 173, 205
 LvBinW     !byte 48, 48, 48, 48, 48, 24
 LvWallC1   !byte 0, 0, 17, 21, 29, 19
 LvWallC2   !byte 0, 0, 18, 22, 34, 20
