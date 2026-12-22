@@ -36,11 +36,11 @@
    USBHIDParser hid1(myusbHost);
    USBHIDParser hid2(myusbHost);
    USBHIDParser hid3(myusbHost);  //need all 3?
-   MouseController usbHostMouse(myusbHost);
 #ifdef Fab04_FullDMACapable
    #include "IO_Handlers/LightPenTouch.h"
-   LightPenTouchInput usbHostTouch(myusbHost);  //USB Touchscreen Light Pen
+   LightPenTouchInput usbHostTouch(myusbHost);  //USB Touchscreen Light Pen: before the mouse, so a touch panel's own mouse is its
 #endif
+   MouseController usbHostMouse(myusbHost);
 
    USBSerial USBHostSerial(myusbHost);   //update HostSerialType to match, defined in PN532_UHSU.h
    //USBSerial           USBHostSerial(myusbHost);    // only for those Serial devices who transfer <=64 bytes (like T3.x, FTDI...)

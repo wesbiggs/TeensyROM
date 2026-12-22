@@ -230,3 +230,31 @@ test('two calibration touches map a picture that does not fill the panel', { ski
   // two touches in the same spot give nothing to map from, and are not used
   assert.equal(touch(['pal', 0, 1023, 0, 599, 'cal', 500, 300, 505, 302]).usable, false);
 });
+
+test('the touch reader takes a HAMTYSAN panel\'s touch screen and its own mouse, through USBHost_t36\'s descriptor walk', { skip }, () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'light-pen-touch-'));
+  const bin = path.join(dir, 'touch');
+  const source = path.join(import.meta.dirname, 'light_pen_touch_test.cpp');
+  const built = spawnSync('c++', ['-std=gnu++17', '-Wall', '-Wextra', '-Werror', '-o', bin, source], { encoding: 'utf8' });
+  assert.equal(built.status, 0, built.stderr);
+  const ran = spawnSync(bin, [], { encoding: 'utf8' });
+  assert.equal(ran.status, 0, ran.stderr);
+  assert.deepEqual(ran.stdout.trim().split('\n'), [
+    // its touch screen, and its absolute mouse as the same device's; a mouse on another device is left alone
+    'claim digitizer 000d0004 touch',
+    'claim digitizer 000d000e none',
+    'claim vendor ff0a00ff none',
+    'claim panelmouse 00010002 touch',
+    'claim realmouse 00010002 mouse',
+    'after touch: down 1 x 8192 y 4800 range 0-16383 0-9599',
+    // the first finger steers, whatever the second does
+    'after twofingers: down 1 x 100 y 9000 range 0-16383 0-9599',
+    // a hybrid-mode report after the first holds other fingers: not used
+    'after hybridlater: no event',
+    // the last finger lifting: count 0, tip up
+    'after lift: down 0 x 100 y 9000 range 0-16383 0-9599',
+    // a panel in mouse mode: button 1 is the tip, at the same ranges
+    'after mousedown: down 1 x 16383 y 0 range 0-16383 0-9599',
+    'after mouseup: down 0 x 16383 y 0 range 0-16383 0-9599',
+  ]);
+});

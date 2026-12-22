@@ -6,7 +6,18 @@
 //  only takes a vendor collection, so this reads the standard ones.
 //
 // A multi-touch panel lists one block of fields per finger in each report; only the first block
-//  is kept, so one finger steers the pen.  Untested on a panel: written to the HID usage tables.
+//  is kept, so one finger steers the pen.
+//
+// Many panels also offer an absolute mouse on another interface, and a panel that has not been
+//  switched to multi-touch (Device Mode, which Windows sets) reports there instead.  So the mouse
+//  collection of a device whose touch screen is already claimed is claimed too, read the same
+//  way, with button 1 as the tip switch.  This driver is registered before USBHost_t36's
+//  MouseController so that it is asked first; a mouse on any other device is left to that one.
+//
+// Written to the descriptor of a HAMTYSAN 10.1" panel (USB 27C0:0859, "TouchScreen"): report $0D,
+//  ten fingers of tip switch, contact ID, X 0-16383 and Y 0-9599, then scan time and contact count;
+//  report 7, an absolute mouse with the same ranges.  The panel's touch USB-C port is the one
+//  its power adapter is drawn on; the other carries only a WCH device with no touch input.
 //
 // Runs in the USB host's interrupt; PollLightPen reads it with that interrupt masked.
 
@@ -14,6 +25,7 @@
 #define LightPenTouch_UsageCount   0x000D0054  // Contact Count: fingers down, in a frame's first report
 #define LightPenTouch_UsageX       0x00010030
 #define LightPenTouch_UsageY       0x00010031
+#define LightPenTouch_UsageButton1 0x00090001  // the absolute mouse's tip
 
 class LightPenTouchInput : public USBHIDInput
 {
@@ -28,7 +40,9 @@ public:
 protected:
    hidclaim_t claim_collection(USBHIDParser *, Device_t *dev, uint32_t topusage) override
    {  // Digitizer page: 1 Digitizer, 2 Pen, 4 Touch Screen
-      if (topusage != 0x000D0001 && topusage != 0x000D0002 && topusage != 0x000D0004) return CLAIM_NO;
+      const bool Touch = topusage == 0x000D0001 || topusage == 0x000D0002 || topusage == 0x000D0004;
+      const bool PanelMouse = (topusage == 0x00010002 || topusage == 0x00010001) && mydevice != NULL && dev == mydevice;
+      if (!Touch && !PanelMouse) return CLAIM_NO;
       if (mydevice != NULL && dev != mydevice) return CLAIM_NO;
       mydevice = dev;
       Claimed++;
@@ -46,7 +60,10 @@ protected:
    }
    void hid_input_data(uint32_t usage, int32_t value) override
    {
-      if (usage == LightPenTouch_UsageTip) { if (!GotTip) { GotTip = true; NewDown = value != 0; } }
+      if (usage == LightPenTouch_UsageTip || usage == LightPenTouch_UsageButton1)
+      {
+         if (!GotTip) { GotTip = true; NewDown = value != 0; }
+      }
       else if (usage == LightPenTouch_UsageCount) { GotCount = true; Count = value; }
       else if (usage == LightPenTouch_UsageX) { if (!GotX) { GotX = true; NewX = value; NewMinX = ItemMin; NewMaxX = ItemMax; } }
       else if (usage == LightPenTouch_UsageY) { if (!GotY) { GotY = true; NewY = value; NewMinY = ItemMin; NewMaxY = ItemMax; } }
@@ -56,8 +73,9 @@ protected:
       if (!InReport) return;
       InReport = false;
       // a multi-touch panel in hybrid mode sends a frame's fingers over several reports, and gives
-      //  the contact count only in the first: a count of 0 marks a later one, with other fingers
-      if (GotTip && !(GotCount && Count == 0))
+      //  the contact count only in the first: a count of 0 with a finger down marks a later one,
+      //  with other fingers.  A count of 0 with the first finger up is the last finger lifting.
+      if (GotTip && !(GotCount && Count == 0 && NewDown))
       {
          Down = NewDown;
          if (GotX && GotY)
