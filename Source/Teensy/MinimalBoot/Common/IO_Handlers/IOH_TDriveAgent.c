@@ -3,11 +3,14 @@
 // td_agent.h) that this handler serves from IO1, and the agent reports every call to the vector engine (tdrive/tdrive_vec.c),
 // which does OPEN..SAVE and the file table on top of the drive the KERNAL build uses. The drive itself, the SD / USB glue,
 // PreStart, the remote control and the LED are IOH_TDrive.c's.
-//   IO1 $DE08-$DEFF -> the agent (it patches its own operands, so writes are kept: the page lives in RAM1)
-//   IO1 $DE00-$DE07 -> nothing (left for a SwiftLink ACIA)
-//   IO2 $DF00-$DF0A -> the mailbox registers (as IO1 $DE10 in the KERNAL build), $DF80-$DFFF -> the 128-byte window
-// The menu's PRG loader calls the agent's INSTALL entry once the program is in memory (PRGLoadStartReloc.s); after a reset
-// SYS 56852 hooks the vectors again.
+//   IO1 $DE0A-$DEFF -> the agent (it patches its own operands, so writes are kept: the page lives in RAM1)
+//   IO1 $DE00-$DE09 -> nothing (left for a SwiftLink ACIA and the MIDI interfaces)
+//   IO2 $DF40-$DF47 -> the mailbox registers (as IO1 $DE0A in the KERNAL build), $DF80-$DFFF -> the 128-byte window,
+//   $DF38-$DF3D -> the descriptor ('T' 'R', TDrive Agent's set: IOServices.h); the rest of $DF00-$DF3F stays free for the REU
+//   and the mouse (the Multi IO layout)
+// The menu's PRG loader calls the agent's INSTALL entry once the program is in memory, when the descriptor says the agent runs
+// (PRGLoadStartReloc.s); after a reset
+// SYS 56854 hooks the vectors again.
 // A C128 in 128 mode (docs/DESIGN.md 56): a launch through upstream's C128Prg.ino runs any TDrive Special IO as this one (the MMU
 // never maps a cartridge's KERNAL in there); the boot ROM's loader (C128PrgBoot.asm) calls INSTALL, and the engine tells the
 // C128's KERNAL from a C64's there by itself.
@@ -37,17 +40,12 @@ stcIOHandlers IOHndlr_TDriveAgent =
   NULL,                     //called at the end of EVERY c64 cycle
 };
 
-#ifndef Fab04_TDrive
-// The plain TR's only TDrive handler is this one: a program the menu pairs with it (TDrive Config, IOH_TDriveMenu) needs no remap,
-// and SwiftLink programs keep plain SwiftLink. (The TR+'s version, with the KERNAL's combined handlers, is in IOH_TDriveSwift.c.)
-FLASHMEM uint8_t TDriveSwift_Remap(uint8_t ioh) { return ioh; }
-#endif
 
-// Called first in KERNALPreStart() (StatusFunctions.c), while the C64 waits: true when the next handler is this one, after the
+// Called first in KERNALPreStart() (StatusFunctions.c), while the C64 waits: true when the next handler runs the agent, after the
 // drive's PreStart (SD / USB probing, auto-mount, the remembered mounts). The KERNAL build's PreStart is then skipped.
 FLASHMEM bool TDrive_AgentPreStart(uint8_t NextIOHndlr)
 {
-   if (TDriveSwift_Remap(NextIOHndlr) != IOH_TDriveAgent) return false;
+   if (!TD_IsAgentHandler(TDriveSwift_Remap(NextIOHndlr))) return false;   // the agent alone, or in the Multi IO set
    TDrive_PreStart(true);
    return true;
 }
@@ -77,6 +75,7 @@ static vvec_t *vvec = NULL;
 
 FLASHMEM void InitHndlr_TDriveAgent()
 {
+   IOS_DescFill(IOSDesc, iosTDriveAgent, 0);    // the standalone handler's descriptor (a C128 launch); Multi IO fills its own after this
    memset(tdAgentPage, 0, sizeof tdAgentPage);
    memcpy(tdAgentPage + TD_AgentOfs, TD_Agent, sizeof TD_Agent);   // a fresh copy: the last run patched its operands
    if (vio == NULL) return;         // PreStart did not run (out of memory): nothing answers, the agent's vectors are never set
@@ -110,6 +109,7 @@ FASTRUN void IO1Hndlr_TDriveAgent(uint8_t Address, bool R_Wn)
 FASTRUN void IO2Hndlr_TDriveAgent(uint8_t Address, bool R_Wn)
 {
    if (Address >= VIO_WIN_OFS) { IO2Hndlr_TDrive(Address, R_Wn); return; }   // the window, as in the KERNAL build
+   if (IOS_DescIO2(Address, R_Wn)) return;                  // the descriptor at $DF38-$DF3D (IOServices.h)
    Address -= TD_AgentRegs;
    if (!vioReady || Address >= VIO_NREGS) return;          // not mapped: open bus
    if (R_Wn) DataPortWriteWaitLog(reinterpret_cast<volatile uint8_t *>(&vioHot)[Address]);

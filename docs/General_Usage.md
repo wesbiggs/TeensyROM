@@ -143,7 +143,7 @@
   * Accessed via `F8` from the main menu. Organized into indexed pages — settings changes take effect live and are stored in EEPROM (recalled on power-up).
   * Shared navigation, works from any page:
     * `CRSR Left/Right` Previous/Next page
-    * `1-9`, `0` Jump directly to a page (see page # below)
+    * `1-9`, `0` Jump directly to a page (see page # below; page 10 has no number key)
     * `F1` Reboot TeensyROM (applies any power-up-only settings)
     * `Space Bar` Return to Main Menu
 
@@ -155,24 +155,26 @@
     * `a/A` Cycle forward/backward through available Special IO to apply when launching a PRG/CRT (see [Selecting and associating Special IO](#selecting-and-associating-special-io))
       * Current Kernal Replace file is shown **(TR+ only)** — select via `<Shift-K>` from the file browser
       * Current REU Pre-load/save file is shown **(TR+ only)** — select via `<Shift-R>` from the file browser
-    * `i/I` Cycle forward/backward through the REU sizes **(TR+ only)**: `Auto (RAM)` (default), `128K`, `256K` or `512K` in RAM, `1MB` to `16MB` on the SD card
+    * `q/Q` Cycle forward/backward through the REU sizes **(TR+ only)**: `Auto (RAM)` (default), `128K`, `256K` or `512K` in RAM, `1MB` to `16MB` on the SD card
       * An REU on the SD card changes the REU file itself as the C64 runs, writes to the card, and is **not REU cycle compliant**: see [REU size, and REUs larger than RAM](REU_SD.md)
-  * User Interface/other:
-    * `b` Cycle Serial device connected to USB Host Port: None, [NFC Reader](NFC_Loader.md), or [TR Controller](https://github.com/SensoriumEmbedded/TeensyROMControl)
-      * Selected device is initialized on power-up/reboot
-    * `c` Cycle Alt Button action **(TR+ only)**: `AutoLaunch` (default), `Pause/Unpause`, `TR Menu`, `Reboot TR`, or `None`
-      * Only active when the button isn't already in use by a freezer cart or REU
-    * `d/D` Increment/Decrement Joystick 2 repeat speed for menu navigation
-    * `e` Toggle Show File Extensions
-    * `f` Toggle External Reset Detect **(TR+ only)**: when on (default), an external reset (C64 reset button, User port, etc.) returns to the TeensyROM menu, as if the TR menu button was pressed
-      * Turn it off when an external reset shouldn't return to the TR menu, such as when getting into C128 BASIC
-    * `g` Toggle TR+ REU with RetroReplay, SuperSnapshotV5, and Final Cartridge III 101% **(TR+ only)**
-      * On (default): those carts launch with the TR+ REU alongside them. A short press of the Alt button freezes; holding it 700 ms or longer saves the REU image
-      * Off: they launch as the plain cartridge, with no TR+ REU
-      * Only FC3 CRTs flagged as the REU-compatible 101% version (CRT subtype 1) get the REU
-    * `h/H` Increment/Decrement the USB mouse divider, 1 to 31 (default 4): a higher number makes the pointer slower. It takes effect at the next launch of GEOS, Minesweeper or other software with a TeensyROM USB mouse driver. See [TeensyROM USB mouse registers](TR_USB_Mouse.md#movement)
+  * Special IO: `p` shows or hides combinations of services that haven't been run on hardware (see [Special IO: services side by side](Special_IO_Services.md))
 
-### 3. Config: Startup Options
+### 3. Config: User Interface/other
+  * `a` Cycle Serial device connected to USB Host Port: None, [NFC Reader](NFC_Loader.md), or [TR Controller](https://github.com/SensoriumEmbedded/TeensyROMControl)
+    * Selected device is initialized on power-up/reboot
+  * `b` Cycle Alt Button action **(TR+ only)**: `AutoLaunch` (default), `Pause/Unpause`, `TR Menu`, `Reboot TR`, or `None`
+    * Only active when the button isn't already in use by a freezer cart or REU
+  * `c/C` Increment/Decrement Joystick 2 repeat speed for menu navigation
+  * `d` Toggle Show File Extensions
+  * `e` Toggle External Reset Detect **(TR+ only)**: when on (default), an external reset (C64 reset button, User port, etc.) returns to the TeensyROM menu, as if the TR menu button was pressed
+    * Turn it off when an external reset shouldn't return to the TR menu, such as when getting into C128 BASIC
+  * `f` Toggle TR+ REU with RetroReplay, SuperSnapshotV5, and Final Cartridge III 101% **(TR+ only)**
+    * On (default): those carts launch with the TR+ REU alongside them. A short press of the Alt button freezes; holding it 700 ms or longer saves the REU image
+    * Off: they launch as the plain cartridge, with no TR+ REU
+    * Only FC3 CRTs flagged as the REU-compatible 101% version (CRT subtype 1) get the REU
+  * `g/G` Increment/Decrement the USB mouse divider, 1 to 31 (default 4): a higher number makes the pointer slower. It takes effect at the next launch of GEOS, Minesweeper or other software with a TeensyROM USB mouse driver. See [TeensyROM USB mouse registers](TR_USB_Mouse.md#movement)
+
+### 4. Config: Startup Options
   * On Main Menu Startup:
     * `a` Toggle Play selected SID on startup (file shown; select from the SID Info page)
     * `b` Toggle Enable TCP Listener on port 2112 of the current IP, for remote control — see [ControlComms.md](ControlComms.md)
@@ -180,7 +182,7 @@
   * On TeensyROM Boot/Power-up:
     * `d` Toggle Auto-Launch Enable (file shown; select via `<Shift-A>` from the file browser)
 
-### 4. Config: Menu Colors
+### 5. Config: Menu Colors
   * Individual colors, each cycled through the 16 C64 colors:
     * `a/A` Screen Background
     * `b/B` Screen Border
@@ -198,7 +200,7 @@
     * `m` Rainbow
   * `Return` Apply the selected colors
 
-### 5. Config: MIDI Message Filters
+### 6. Config: MIDI Message Filters
   * Only message types marked "On" are passed through to the C64/128 — useful for DAWs or MIDI controllers that send extra packets that can overwhelm some C64 MIDI software (such as Cynthcart)
   * Packet types to transfer, each individually toggled on/off:
     * `a` Note Off/On (8x/9x)
@@ -214,7 +216,7 @@
     * `k` Tune Request (F6)
     * `l` Real Time System (F8-FF)
 
-### 6. Config: Time Format/Real Time Clock
+### 7. Config: Time Format/Real Time Clock
   * Format/Location:
     * `a` Toggle 12/24 hour clock display
     * `b/B` Set local Time Zone (UTC offset, half-hour increments)
@@ -224,7 +226,7 @@
     * `e/E` RTC Minutes down/up
     * `f/F` RTC Seconds down/up
 
-### 7. Info: General
+### 8. Info: General
   * Current Ethernet IP Values: IP Address, Gateway IP, Subnet Mask
     * `a` Initialize/re-init Ethernet connection
   * TeensyROM/Machine info:
@@ -234,13 +236,13 @@
     * RTC Batt: whether the RTC battery kept the clock running through the last power-off — `OK`, `not detected`, or `cycle power to test` (not powered off and on yet since this firmware was installed). The battery can't be checked while the power is on, so a newly fitted one reads `OK` only after the next power-off with it in place.
     * Detected C64/128 clock rates (PAL/NTSC and CIA TOD) — handy for confirming what machine video/mains power standard the TR sees
 
-### 8. Info: Ethernet
+### 9. Info: Ethernet
   * General Settings: MAC Address, IP Type (Static/DHCP)
   * Timeouts: Init Timeout (how long DHCP waits for a lease, or a static IP for the cable link), DHCP Response Timeout
   * Static IP Specific: Static IP, DNS IP, Gateway IP, Subnet Mask
   * This is a read-only display — to modify these values, use a terminal program (such as CCGMS) and the `AT?` command for help. See [Ethernet Usage](Ethernet_Usage.md).
 
-### 9. Info: HotKeys
+### 10. Info: HotKeys (no number key: `CRSR Left` from page 0, or `CRSR Right` from page 9)
   * Shows the currently assigned file for each of the 5 programmable Hot Keys (#1-5)
   * Reassign from the main menu file browser using `!`/`"`/`#`/`$`/`%` (Hot Keys 1-5 respectively)
 
@@ -279,12 +281,12 @@
     * **Swift-Turbo/Modem**: a SwiftLink or Turbo232 cartridge with a modem on the TeensyROM's [Ethernet connection](Ethernet_Usage.md), and the [web browser](Browser_Usage.md).
     * **Swift-Turbo No Web**: the same cartridge and modem without the web browser. It uses about 8 KB of the TeensyROM's memory in place of about 355 KB.
   * RAM expansions:
-    * **GeoRAM**: Berkeley Softworks geoRAM, 128K to 512K (as much as fits). Its window is at `$DE00` and its registers at `$DFFE`/`$DFFF`. The TeensyROM's USB mouse and [block device](TR_Block_Device.md) registers sit beside it at `$DF00`, and the mouse's also at `$DF30`.
+    * **GeoRAM** **(TR only)**: Berkeley Softworks geoRAM, 128K to 512K (as much as fits). A TR+ uses its REU instead, so the Special IO list leaves GeoRAM out there; a GeoRAM setting saved before still runs. Its window is at `$DE00` and its registers at `$DFFE`/`$DFFF`. The TeensyROM's USB mouse and [block device](TR_Block_Device.md) registers sit beside it at `$DF00`, and the mouse's also at `$DF30`.
       * Loads `SD:/georam.ram` at launch. **(TR+ only)** Press and release the Alt button to save it there; the previous save is kept as `georam.bak`.
     * **512KB REU** **(TR+ only)**: a Commodore REU (1700/1764/1750) at `$DF00`, 128K to 512K (as much as fits). **TR+ REU Size** in the [TeensyROM Settings Menu](#2-config-teensyrom-general) configures another size, up to 16M, kept on the SD card (not REU cycle compliant) when it is over 512K: see [REU size, and REUs larger than RAM](REU_SD.md).
       * Loads the REU pre-load/save image at launch (choose it with `<Shift-R>` in the file browser). Press and release the Alt button to save the REU to a new, numbered file beside it. An REU on the SD card changes the image itself as it runs.
     * **REU+USB Mouse/Disk** **(TR+ only)**: the same REU at `$DF00`, with the USB mouse and block device registers moved to `$DE00`. The REU's unused registers read `$FF`, as a 1764's do, except at `$DF30`-`$DF37`, where the USB mouse registers also answer.
-      * Made for GEOS: GEOS 64 and GEOS 128 start it when Special IO is set to it or to 512KB REU, and GEOS's own CONFIGURE finds the REU. With any other setting they run with GeoRAM. See [GEOS 64](GEOS64_Usage.md#ram-expansion-georam-or-reu) and [GEOS 128](GEOS128_Usage.md#ram-expansion-georam-or-reu).
+      * Made for GEOS: on a TR+, GEOS 64 and GEOS 128 always start with it, whatever Special IO is set to, and GEOS's own CONFIGURE finds the REU. On a TR they run with GeoRAM. See [GEOS 64](GEOS64_Usage.md#ram-expansion-georam-or-reu) and [GEOS 128](GEOS128_Usage.md#ram-expansion-georam-or-reu).
   * Mouse:
     * **USB Mouse In**: the TeensyROM's USB mouse registers alone, at `$DE00` and `$DF30`, for software with a TeensyROM USB mouse driver, such as a copy of Minesweeper loaded from a disk or card. GeoRAM and REU+USB Mouse/Disk carry the same registers beside their RAM. See [TeensyROM USB mouse registers](TR_USB_Mouse.md).
   * Keyboard:

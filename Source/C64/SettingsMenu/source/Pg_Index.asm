@@ -55,13 +55,14 @@ MsgIndexMenu:
    !tx EscC,EscTimeColor,  " Jump to page:", ChrReturn
    !tx EscC,EscArgSpaces+2, EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "1", ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, "This Index Page", ChrReturn
    !tx EscC,EscArgSpaces+2, EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "2", ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, "Config: TeensyROM General", ChrReturn
-   !tx EscC,EscArgSpaces+2, EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "3", ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, "Config: Startup Options", ChrReturn
-   !tx EscC,EscArgSpaces+2, EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "4", ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, "Config: Menu Colors", ChrReturn
-   !tx EscC,EscArgSpaces+2, EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "5", ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, "Config: MIDI Message Filters", ChrReturn
-   !tx EscC,EscArgSpaces+2, EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "6", ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, "Config: Time Format/RTC", ChrReturn
-   !tx EscC,EscArgSpaces+2, EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "7", ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, "  Info: General", ChrReturn
-   !tx EscC,EscArgSpaces+2, EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "8", ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, "  Info: Ethernet", ChrReturn
-   !tx EscC,EscArgSpaces+2, EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "9", ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, "  Info: HotKeys", ChrReturn
+   !tx EscC,EscArgSpaces+2, EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "3", ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, "Config: User Interface/other", ChrReturn
+   !tx EscC,EscArgSpaces+2, EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "4", ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, "Config: Startup Options", ChrReturn
+   !tx EscC,EscArgSpaces+2, EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "5", ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, "Config: Menu Colors", ChrReturn
+   !tx EscC,EscArgSpaces+2, EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "6", ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, "Config: MIDI Message Filters", ChrReturn
+   !tx EscC,EscArgSpaces+2, EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "7", ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, "Config: Time Format/RTC", ChrReturn
+   !tx EscC,EscArgSpaces+2, EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "8", ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, "  Info: General", ChrReturn
+   !tx EscC,EscArgSpaces+2, EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "9", ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, "  Info: Ethernet", ChrReturn
+   !tx EscC,EscArgSpaces+5, EscC,EscSourcesColor, "  Info: HotKeys (CRSR)", ChrReturn
    !tx EscC,EscArgSpaces+2, EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "0", ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, "Installed Extension", ChrReturn
 
    !tx 0
