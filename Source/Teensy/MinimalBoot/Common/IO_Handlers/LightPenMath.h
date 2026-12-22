@@ -249,13 +249,19 @@ static inline LightPenTouchCal LightPen_TouchDefault(const LightPenGeom &G, int3
    return C;
 }
 
-// The two calibration targets, an eighth of the frame in from its top left and bottom right
-static inline void LightPen_TouchTarget(const LightPenGeom &G, uint8_t N, int16_t &X, int16_t &Y)
+// The two calibration targets, near the top left and bottom right of the text window (lines 51 to
+//  250, $D013 12 to 171): the border hides sprites, so a program's cross for the aim shows only
+//  inside it
+#define LightPen_TextLeftX    12
+#define LightPen_TextRightX   171
+#define LightPen_TextTopLine  51
+#define LightPen_TextBottomLine 250
+#define LightPen_TargetInsetX 20    // 40 pixels
+#define LightPen_TargetInsetY 25    // lines
+static inline void LightPen_TouchTarget(const LightPenGeom &, uint8_t N, int16_t &X, int16_t &Y)
 {
-   const int16_t W = LightPen_MaxX(G) - LightPen_MinX(G);
-   const int16_t H = (int16_t)(LightPen_BottomLine(G) - LightPen_TopLine(G));
-   X = N == 0 ? LightPen_MinX(G) + W / 8 : LightPen_MaxX(G) - W / 8;
-   Y = N == 0 ? (int16_t)LightPen_TopLine(G) + H / 8 : (int16_t)LightPen_BottomLine(G) - H / 8;
+   X = N == 0 ? LightPen_TextLeftX + LightPen_TargetInsetX : LightPen_TextRightX - LightPen_TargetInsetX;
+   Y = N == 0 ? LightPen_TextTopLine + LightPen_TargetInsetY : LightPen_TextBottomLine - LightPen_TargetInsetY;
 }
 
 // Whether two calibration touches are far enough apart, on both axes, to map from

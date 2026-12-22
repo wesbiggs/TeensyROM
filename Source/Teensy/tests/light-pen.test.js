@@ -217,9 +217,10 @@ test('a touch panel\'s range stands for the whole frame until it is calibrated',
 
 test('two calibration touches map a picture that does not fill the panel', { skip }, () => {
   // a converter that shows the frame inset: pen X -6..198 at panel 100..900, lines 16..299 at 50..550.
-  //  The targets (19,51) and (173,264) land at about (198,112) and (802,488)
-  const t = touch(['pal', 0, 1023, 0, 599, 'cal', 198, 112, 802, 488, 500, 300, 100, 50, 900, 550]);
-  assert.deepEqual(t.target, [[19, 51], [173, 264]]);
+  //  The targets (32,76) and (151,225), inside the text window where a sprite shows, land at
+  //  about (249,156) and (716,419)
+  const t = touch(['pal', 0, 1023, 0, 599, 'cal', 249, 156, 716, 419, 500, 300, 100, 50, 900, 550]);
+  assert.deepEqual(t.target, [[32, 76], [151, 225]]);
   assert.ok(t.usable);
   const near = ([x, y], [ex, ey]) => Math.abs(x - ex) <= 1 && Math.abs(y - ey) <= 1;
   for (const [got, want] of [[t.calibrated[0], [96, 158]], [t.calibrated[1], [-6, 16]], [t.calibrated[2], [198, 299]]]) {
