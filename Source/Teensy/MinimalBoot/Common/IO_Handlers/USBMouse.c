@@ -9,6 +9,8 @@
 //    +1     Y movement since the last read of +1, signed, down is positive
 //    +2     buttons, 1 = pressed: bit 0 left, bit 1 right, bit 2 middle
 //    +3..5  "TRM", for a driver to tell that the registers are there
+//
+//  On the TR+, a USB touch screen moves the pointer too, as a trackpad (TouchPad.h).
 
 #define USBMouse_RegButtons  2
 #define USBMouse_RegID       3
@@ -20,7 +22,8 @@
 static const char USBMouse_ID[] = "TRM";
 static volatile int32_t USBMouse_Counts[2];   // USB counts, written only by the main loop
 static volatile int32_t USBMouse_StepsRead[2];  // written only by the IO ISR, after InitUSBMouse
-static volatile uint8_t USBMouse_Buttons;
+static volatile uint8_t USBMouse_Buttons;     // the mouse's and the touch screen's
+static uint8_t USBMouse_MouseButtons;
 // The next read's byte, kept ready so a read drives the bus before any arithmetic. The bits
 //  above it count reads, so the main loop can tell that a read slipped in while it computed.
 static volatile uint32_t USBMouse_Ready[2];
@@ -49,17 +52,64 @@ static void USBMouse_UpdateReady()
    }
 }
 
+#ifdef Fab04_FullDMACapable
+#include "TouchPad.h"
+static TouchPad USBMouse_Pad;
+static uint8_t  USBMouse_PadCal[4];   // the light pen's saved touch calibration, for the picture's scale
+
+// A touch screen's report, if one came; true if it moved the pointer
+FLASHMEM static bool USBMouse_PollTouch()
+{
+   if (!usbHostTouch.Available()) return false;
+   NVIC_DISABLE_IRQ(IRQ_USBHS);
+   asm volatile("dsb\n\tisb" ::: "memory");
+   const bool Down = usbHostTouch.Down;
+   const int32_t RX = usbHostTouch.X, RY = usbHostTouch.Y;
+   const int32_t MinX = usbHostTouch.MinX, MaxX = usbHostTouch.MaxX;
+   const int32_t MinY = usbHostTouch.MinY, MaxY = usbHostTouch.MaxY;
+   usbHostTouch.Clear();
+   asm volatile("" ::: "memory");
+   NVIC_ENABLE_IRQ(IRQ_USBHS);
+   int32_t X = 0, Y = 0;
+   if (MaxX > MinX && MaxY > MinY)
+   {
+      const LightPenGeom G = (TimingVidTODClks & rvtcNTSC) ? LightPen_NTSC : LightPen_PAL;
+      LightPenTouchCal C;
+      if (!LightPen_TouchCalFromBytes(G, USBMouse_PadCal, MinX, MaxX, MinY, MaxY, C))
+         C = LightPen_TouchDefault(G, MinX, MaxX, MinY, MaxY);
+      X = TouchPad_Counts(RX, C.RawX, C.PenX, 8);
+      Y = TouchPad_Counts(RY, C.RawY, C.PenY, 4);
+   }
+   int32_t DX, DY;
+   TouchPad_Report(USBMouse_Pad, Down && MaxX > MinX && MaxY > MinY, X, Y, millis(), DX, DY);
+   USBMouse_Counts[0] += DX;
+   USBMouse_Counts[1] += DY;
+   return DX || DY;
+}
+#endif
+
 FLASHMEM void PollUSBMouse()
 {
+#ifdef Fab04_FullDMACapable
+   if (USBMouse_PollTouch()) USBMouse_UpdateReady();
+   const uint8_t Touch = TouchPad_Buttons(USBMouse_Pad, millis());
+#else
+   const uint8_t Touch = 0;
+#endif
    // MouseController is also a BTHIDInput, so its own bool conversion is ambiguous
    if (!static_cast<USBHIDInput &>(usbHostMouse))
    {
       // unplugging leaves the library's last report in place, for a replug to deliver
       usbHostMouse.mouseDataClear();
-      USBMouse_Buttons = 0;
+      USBMouse_MouseButtons = 0;
+      USBMouse_Buttons = Touch;
       return;
    }
-   if (!usbHostMouse.available()) return;
+   if (!usbHostMouse.available())
+   {
+      USBMouse_Buttons = USBMouse_MouseButtons | Touch;
+      return;
+   }
    // the USB ISR writes each report straight into the controller, and mouseDataClear()
    //  would drop one that lands between these reads and the clear
    NVIC_DISABLE_IRQ(IRQ_USBHS);
@@ -73,7 +123,8 @@ FLASHMEM void PollUSBMouse()
    NVIC_ENABLE_IRQ(IRQ_USBHS);
    USBMouse_Counts[0] += X;
    USBMouse_Counts[1] += Y;
-   USBMouse_Buttons = Buttons;
+   USBMouse_MouseButtons = Buttons;
+   USBMouse_Buttons = Buttons | Touch;
    USBMouse_UpdateReady();
 }
 
@@ -81,6 +132,12 @@ FLASHMEM void PollUSBMouse()
 FLASHMEM void InitUSBMouse()
 {
    usbHostMouse.mouseDataClear();
+   USBMouse_MouseButtons = 0;
+#ifdef Fab04_FullDMACapable
+   usbHostTouch.Clear();
+   USBMouse_Pad = TouchPad();
+   EEPROM.get(eepAdTouchCal, USBMouse_PadCal);
+#endif
    for (uint8_t Axis = 0; Axis < 2; Axis++)
    {
       USBMouse_StepsRead[Axis] = USBMouse_Steps(Axis);

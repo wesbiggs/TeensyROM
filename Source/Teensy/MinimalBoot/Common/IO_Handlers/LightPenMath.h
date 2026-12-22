@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+#pragma once
 
 // Where in a frame the TR+ has to pull CIA1 PB4 low for the VIC-II to latch a given light pen
 //  position, and when to take the bus to get there.  Plain arithmetic, so the host harness

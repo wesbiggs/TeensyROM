@@ -37,3 +37,11 @@ Writes to them do nothing. Nothing answers at `+6` and `+7`. Beside GeoRAM and t
 * One step is four of the mouse's USB counts, so the speed depends on the mouse's resolution.
 * Movement made before the Special IO started, at the TR menu for instance, is dropped.
 * The scroll wheel is not reported.
+
+## Touch screen as a trackpad (TR+)
+On the TR+, a USB touch screen moves the same registers, so GEOS and other software with a TR mouse driver can use it without a change. It works like a laptop trackpad, relative to wherever the pointer is:
+* Drag a finger anywhere on the screen to move the pointer by as much as the finger moved. Touching down doesn't move it, so a drag can start anywhere.
+* A quick tap, under a quarter of a second and moving no more than about 6 pixels, is a left click. A quick double tap is a double click.
+* To drag with the button held (an icon, a scroll bar), tap, then touch again within 0.3 seconds and drag; letting go releases the button.
+
+A finger's movement is scaled to the picture. With a light pen touch calibration saved (see [TR_Light_Pen.md](TR_Light_Pen.md)), one pixel of finger movement over the picture moves the pointer one pixel; without one, the panel's whole range stands for the visible frame, borders included. The driver keeps its own pointer, so the TR can't put it where the finger is.
