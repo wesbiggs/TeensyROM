@@ -191,7 +191,7 @@
 ;                    0x00C0  reserved
    mioDebug = 0x0100 ; Debug: logs IO1/IO2 accesses, and incoming MIDI while MIDI is off
    mioKernalReplace = 0x0200 ; Kernal Replace, the <Shift-K> file (TR+ only; TDrive runs as the agent beside it)
-   mioUSBKbdOut = 0x0400 ; USB Keyboard Out (upstream PR 124; not in this build yet)
+   mioUSBKbdOut = 0x0400 ; USB Keyboard Out (IOH_UsbKbd.c; needs the USB_MIDI_SERIAL_KEYBOARD USB type)
 ;                    0xF800  reserved for future handlers
 
 

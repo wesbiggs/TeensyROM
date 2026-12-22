@@ -41,8 +41,11 @@ typedef uint16_t IOSCfg;       // RegMultiIOCfgMasks (eepAdMultiIOCfg1/2)
 
 // The services this board can run, picked (IOS_BoardBits) and running (IOS_RunBoardBits): the REU, Kernal Replace and TDrive
 // KERNAL need the TR+. GeoRAM needs no DMA, so it runs on both; the TR+ still gives GEOS the REU (GeosIOHandler). USB Keyboard Out
-// has a bit but no handler on this branch yet.
+// needs the firmware's keyboard USB type (USB_MIDI_SERIAL_KEYBOARD, every tools/build-firmware.mjs image; not an Arduino IDE build).
 static const IOSMask IOS_RunBoardBits = mioMIDI | mioSwiftLink | mioGeoRAM | mioUSBMouse | mioDebug
+#ifdef USB_MIDI_SERIAL_KEYBOARD
+   | mioUSBKbdOut
+#endif
 #ifdef Fab04_REU
    | mioREU
 #endif
@@ -134,7 +137,7 @@ static const stcIOSService IOSServices[IOS_NumServices] =   // in bit order of a
    { "Descriptor",     0,                                             0 },   // bit 7: reserved in a set; in the IO map, Multi IO's descriptor
    { "Debug",          0,                                             0 },
    { "Kernal Replace", IOSR_SnoopOwner,                               0 },
-   { "USB Kbd Out",    0,                                             0 },
+   { "USB Kbd Out",    0,                                             IOSD_IO2 },
 };
 
 // ---- The IO map ------------------------------------------------------------------------------------------------------------
@@ -151,10 +154,13 @@ static const stcIOSService IOSServices[IOS_NumServices] =   // in bit order of a
 //              KERNAL looks for 'T' 'R' in the descriptor
 //   Agent      IO1 $0A-$FF the agent (TD_AgentBase), IO2 $40-$47 mailbox (TD_AgentRegs), $80-$FF window (IOH_TDriveAgent.c). The
 //              agent is 246 bytes, all of IO1 from $0A, so its mailbox can't share the KERNAL build's
+//   USB Kbd    IO2 $16-$19 (IOH_UsbKbd.c), in the REU's repeats (Travis, Dec 22 2026). No ID bytes: PETSKEY reads the descriptor
 //   Kernal R.  none: it answers the KERNAL ROM's reads through the bus snoop (IOH_KernalReplace.c)
 //   Debug      none
 #define IOS_MouseBase 0x30   // IO2
 #define IOS_MouseRegs 8      // USBMouse_NumRegs: X, Y, buttons, "TRM", wheel, features
+#define IOS_KbdBase   0x16   // IO2: USB Keyboard Out (UsbKbd_IO2Base)
+#define IOS_KbdRegs   4
 #define IOS_DescBase  0x38   // IO2: Multi IO's descriptor
 #define IOS_DescRegs  6
 #define IOS_DescSvc   7      // what owns it in the IO map: the bit a set keeps reserved, so no service has it
@@ -237,6 +243,7 @@ static inline bool IOS_Map(IOSMask Mask, IOSCfg Cfg, uint8_t *Own1, uint8_t *Own
       Ok &= IOS_Take(Own2, 0x40, 0x47, 6);
       Ok &= IOS_Take(Own2, 0x80, 0xFF, 6);
    }
+   if (Mask & mioUSBKbdOut) Ok &= IOS_Take(Own2, IOS_KbdBase, IOS_KbdBase + IOS_KbdRegs - 1, 10);
    if (Mask & mioREU)   // the REU's repeats, where nothing else answers
       for (uint16_t a = 0x0B; a < 256; a++) if (Own2[a] == IOS_Free) Own2[a] = 2;
    return Ok;

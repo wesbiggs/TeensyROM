@@ -140,11 +140,11 @@ struct stcIOHandlers
    #ifdef Fab04_REU
       #include "IO_Handlers/REUSnoopShare.c"        //the REU sharing the bus snoop with TDrive KERNAL or Kernal Replace in Multi IO; needs IOH_REU.c above
    #endif
+   #ifdef USB_MIDI_SERIAL_KEYBOARD
+      #include "IO_Handlers/IOH_UsbKbd.c"    //after IOServices.h (the descriptor), before IOH_MultiIO.c
+   #endif
       #include "IO_Handlers/IOH_MultiIO.c"   //needs every service's handler above
       #include "IO_Handlers/IOH_ASID.c"
-   #ifdef USB_MIDI_SERIAL_KEYBOARD
-      #include "IO_Handlers/IOH_UsbKbd.c"
-   #endif
 #endif
    #include "IO_Handlers/IOH_None.c"
    #include "IO_Handlers/IOH_EpyxFastLoad.c"

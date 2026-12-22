@@ -193,6 +193,13 @@ FLASHMEM void InitHndlr_MultiIO()
    }
 #endif
    IOS_DescFill(IOSDesc, Mask, Cfg);   // after the TDrives' inits, which fill it for their standalone handlers
+#ifdef USB_MIDI_SERIAL_KEYBOARD
+   if (Mask & mioUSBKbdOut)
+   {
+      MIO_IO2Fn[10] = &UsbKbd_IO2;
+      InitHndlr_UsbKbd();
+   }
+#endif
    if (Mask & mioDebug)
    {
       IOHndlr_MultiIO.IO1Hndlr = &IO1Hndlr_MultiIOTrace;
@@ -227,6 +234,9 @@ FLASHMEM void PollingHndlr_MultiIO()
 #endif
 #ifdef TDrive_Agent
    if (Mask & iosTDriveAgent) PollingHndlr_TDriveAgent();
+#endif
+#ifdef USB_MIDI_SERIAL_KEYBOARD
+   if (Mask & mioUSBKbdOut) PollingHndlr_UsbKbd();
 #endif
 }
 

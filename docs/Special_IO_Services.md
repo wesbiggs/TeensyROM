@@ -34,7 +34,7 @@ Wes's layout (Dec 22 2026). EEPROM 4235-4240 belong to MPE.TRH.
 | Address | Name | Bits |
 |---|---|---|
 | 4241 | `eepAdMultiIOMask1` | $01 MIDI, $02 SwiftLink, $04 REU (TR+), $08 GeoRAM, $10 USB Mouse In, $20 TDrive; $C0 reserved |
-| 4242 | `eepAdMultiIOMask2` | $01 Debug, $02 Kernal Replace (TR+), $04 USB Keyboard Out (no handler on this branch yet); $F8 reserved |
+| 4242 | `eepAdMultiIOMask2` | $01 Debug, $02 Kernal Replace (TR+), $04 USB Keyboard Out (no Settings row yet); $F8 reserved |
 | 4243 | `eepAdMultiIOCfg1` | $07 MIDI: 0 Datel/Siel, 1 Sequential, 2 Passport/Sent, 3 Namesoft IRQ, 4-7 reserved. $18 SwiftLink: 0 Turbo/Modem with the browser, $08 no browser, $10/$18 reserved. $E0 TDrive: $20 always use the agent on a C64, $40 DMA (when ready; nothing reads it yet), $80 reserved |
 | 4244 | `eepAdMultiIOCfg2` | $0F REU / GeoRAM size: 0 autosize, 7-14 = 128 KB-16 MB (2^(10+value) bytes), 1-6 and 15 unused. $80 untested sets allowed (key p) for now, since the layout gives it no bit yet. $70 reserved |
 | 4245 | `eepAdTDriveSD` | $1F device number of the SD unit, 0 automatic or 8-30; $E0 reserved |
@@ -57,7 +57,7 @@ Possible sets are Wes's IO register compatibility list, as `eepAdMultiIOMask1` v
 - Any of {REU, Mouse, TDrive}.
 - GeoRAM + the Mouse.
 
-Passport MIDI could sit beside SwiftLink too, but that would need the MIDI type in the check, so it is left out. The second byte's services fit any of these: Debug and USB Keyboard Out answer no register, and Kernal Replace makes TDrive the agent.
+Passport MIDI could sit beside SwiftLink too, but that would need the MIDI type in the check, so it is left out. The second byte's services fit any of these: Debug answers no register, USB Keyboard Out sits in the REU's repeats, and Kernal Replace makes TDrive the agent.
 
 A listed set must also fit the IO map as the handlers answer today (`IOS_Fits` on the running set: no register answered twice, nothing only one service can hold taken twice). The bus snoop (TDrive KERNAL or Kernal Replace owns it, the REU borrows it, `REUSnoopShare.c` chains an owner and the REU), the per-cycle callback and NMI (SwiftLink), the IRQ (MIDI, the REU), the RAM banks and the special button (REU, GeoRAM) and the drive (the two TDrives) each go to one service.
 
@@ -69,7 +69,8 @@ IO map, offsets in IO1 ($DE00) and IO2 ($DF00), following the Multi IO layout (a
 | SwiftLink | $00-$03 ACIA, $07 Turbo232 speed | none |
 | REU | none | $00-$0A, and repeats of them where nothing else answers |
 | GeoRAM | $00-$FF window | $80-$FF page registers |
-| USB Mouse | none | $30-$35, ID `TRM` at $33-$35 |
+| USB Mouse | none | $30-$37, ID `TRM` at $33-$35 |
+| USB Keyboard Out | none | $16-$19 ([USB_Keyboard.md](USB_Keyboard.md)), where the REU only repeats |
 | Multi IO descriptor | none | $38-$3D, whatever the set (below); $3E-$3F free |
 | TDrive KERNAL | $0A-$11 mailbox | $80-$FF window |
 | TDrive Agent | $0A-$FF, its code | $40-$47 mailbox, $80-$FF window |
