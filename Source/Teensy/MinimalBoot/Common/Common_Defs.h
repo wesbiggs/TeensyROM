@@ -173,7 +173,8 @@ enum InternalEEPROMmap
    eepAdMultiIOCfg2   = 4244, // (1:uint8_t)    REU / GeoRAM size: RegMultiIOCfgMasks 8-15 (0: autosize)
    eepAdTDriveSD      = 4245, // (1:uint8_t)    TDrive device number of the SD unit: bits 0-4, 0 = automatic or 8-30; bits 5-7 reserved
    eepAdTDriveUSB     = 4246, // (1:uint8_t)    the same for the USB unit (eepAdTDriveSD + 1)
-   eepAdNext          = 4247, // Next address to be used
+   eepAdTouchCal      = 4247, // (8:uint16_t x4) USB Touchscreen Light Pen calibration: the two touches' panel X, Y; all 0 = none
+   eepAdNext          = 4255, // Next address to be used
    eepAdUnused        = eepAdNext, // Reserved for future use, initialized to 0
    eepAdUnusedSize    = (4284-eepAdUnused), //Max size = 4284 (emulated in flash)
 };
