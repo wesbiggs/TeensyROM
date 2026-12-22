@@ -146,6 +146,9 @@ static volatile int8_t  LightPen_CalRequest = -1;  // a write to +17 waiting for
 static bool             LightPen_TouchWasDown;
 static volatile bool    LightPen_PanelSeen;        // a touch panel is connected, for register +17
 static volatile uint8_t LightPen_CalBytes[8];      // LightPen_Cal's panel points, for registers +18..+25
+static uint8_t          LightPen_Saved[4];         // the calibration from EEPROM, for when the panel's range is known
+static bool             LightPen_SavedWaiting;     // LightPen_Saved is still to be applied
+static int32_t          LightPen_Range[4];         // the panel's range: min X, max X, min Y, max Y
 static int32_t          LightPen_TouchX, LightPen_TouchY;  // the panel's last position
 static uint32_t LightPen_LastStartmS;
 
@@ -352,31 +355,13 @@ FLASHMEM void LightPen_SetPen(bool Down, int32_t X, int32_t Y)
 
 FLASHMEM static void InitLightPenShared();
 
-// The saved calibration: the two touches' panel points, in the order of LightPen_TouchTarget.  All
-//  zero, as a reset leaves them, is none.
-FLASHMEM static bool LightPen_LoadCal(LightPenTouchCal &C)
-{
-   uint16_t V[4];
-   EEPROM.get(eepAdTouchCal, V);
-   for (uint8_t N = 0; N < 2; N++)
-   {
-      C.RawX[N] = V[N * 2];
-      C.RawY[N] = V[N * 2 + 1];
-      LightPen_TouchTarget(LightPen_Geom, N, C.PenX[N], C.PenY[N]);
-   }
-   return LightPen_TouchCalUsable(C);
-}
-
+// The saved calibration (4 bytes, see LightPen_TouchCalToBytes) is a share of the panel's range, so
+//  it waits for the panel to report that range before it is used
 FLASHMEM static void LightPen_SaveCal(const LightPenTouchCal *C)
 {
-   uint16_t V[4] = { 0, 0, 0, 0 };
-   if (C)
-      for (uint8_t N = 0; N < 2; N++)
-      {
-         V[N * 2] = (uint16_t)C->RawX[N];
-         V[N * 2 + 1] = (uint16_t)C->RawY[N];
-      }
-   EEPROM.put(eepAdTouchCal, V);
+   uint8_t B[4] = { 0, 0, 0, 0 };
+   if (C) LightPen_TouchCalToBytes(*C, LightPen_Range[0], LightPen_Range[1], LightPen_Range[2], LightPen_Range[3], B);
+   EEPROM.put(eepAdTouchCal, B);
 }
 
 // The calibration's two panel points, as the C64 reads them
@@ -425,8 +410,11 @@ FLASHMEM static void InitLightPenShared()
    LightPen_TouchX = LightPen_TouchY = 0;
    LightPen_PanelSeen = false;
    LightPen_Cal = LightPen_TouchDefault(LightPen_Geom, 0, 1, 0, 1);  // until the panel reports its range
-   LightPenTouchCal Saved;
-   if (LightPen_LoadCal(Saved)) { LightPen_Cal = Saved; LightPen_CalSet = true; }
+   LightPen_Range[0] = LightPen_Range[2] = 0;
+   LightPen_Range[1] = LightPen_Range[3] = 1;
+   EEPROM.get(eepAdTouchCal, LightPen_Saved);
+   LightPen_SavedWaiting = LightPen_TouchBytesSaved(LightPen_Saved);
+   LightPen_CalSet = LightPen_SavedWaiting;   // shown as calibrated; used once the panel reports its range
    LightPen_PublishCal();
    usbHostTouch.Clear();
 }
@@ -492,11 +480,17 @@ FLASHMEM static void LightPen_FromPanel(bool &Down, int32_t &X, int32_t &Y)
       {
          LightPen_TouchX = RX;
          LightPen_TouchY = RY;
-         if (!LightPen_CalSet)
+         LightPen_Range[0] = MinX; LightPen_Range[1] = MaxX;
+         LightPen_Range[2] = MinY; LightPen_Range[3] = MaxY;
+         if (LightPen_SavedWaiting)
          {
-            LightPen_Cal = LightPen_TouchDefault(LightPen_Geom, MinX, MaxX, MinY, MaxY);
-            LightPen_PublishCal();
+            LightPen_SavedWaiting = false;
+            LightPenTouchCal Saved;
+            LightPen_CalSet = LightPen_TouchCalFromBytes(LightPen_Geom, LightPen_Saved, MinX, MaxX, MinY, MaxY, Saved);
+            if (LightPen_CalSet) LightPen_Cal = Saved;
          }
+         if (!LightPen_CalSet) LightPen_Cal = LightPen_TouchDefault(LightPen_Geom, MinX, MaxX, MinY, MaxY);
+         LightPen_PublishCal();
       }
    }
    if (!Connected) Down = false;
@@ -510,7 +504,9 @@ FLASHMEM static void LightPen_FromPanel(bool &Down, int32_t &X, int32_t &Y)
       if (!Request)
       {  // back to the panel's range; the next report sets it
          LightPen_CalSet = false;
-         LightPen_Cal = LightPen_TouchDefault(LightPen_Geom, 0, 1, 0, 1);
+         LightPen_SavedWaiting = false;
+         LightPen_Cal = LightPen_TouchDefault(LightPen_Geom, LightPen_Range[0], LightPen_Range[1],
+                                              LightPen_Range[2], LightPen_Range[3]);
          LightPen_PublishCal();
          LightPen_SaveCal(NULL);
       }

@@ -286,6 +286,47 @@ static inline void LightPen_TouchToPen(const LightPenTouchCal &C, int32_t RawX, 
    Y = LightPen_TouchAxis(RawY, C.RawY, C.PenY);
 }
 
+// The calibration as it is saved, in 4 bytes: each touch's X and Y as a share of the panel's range,
+//  0-255.  On a 16384 by 9600 panel a step is 64 by 38 units, under one $D013 step and about one
+//  line.  All zero, as a settings reset leaves them, is none; a usable calibration can't be all zero
+static inline uint8_t LightPen_TouchByte(int32_t Raw, int32_t Min, int32_t Max)
+{
+   if (Max <= Min) return 0;
+   const int64_t Span = (int64_t)Max - Min;
+   const int64_t V = (((int64_t)Raw - Min) * 510 + Span) / (2 * Span);  // nearest
+   return (uint8_t)(V < 0 ? 0 : V > 255 ? 255 : V);
+}
+
+static inline int32_t LightPen_TouchFromByte(uint8_t B, int32_t Min, int32_t Max)
+{
+   return Min + (int32_t)(((int64_t)B * ((int64_t)Max - Min) * 2 + 255) / 510);
+}
+
+static inline void LightPen_TouchCalToBytes(const LightPenTouchCal &C, int32_t MinX, int32_t MaxX,
+                                            int32_t MinY, int32_t MaxY, uint8_t B[4])
+{
+   for (uint8_t N = 0; N < 2; N++)
+   {
+      B[N * 2] = LightPen_TouchByte(C.RawX[N], MinX, MaxX);
+      B[N * 2 + 1] = LightPen_TouchByte(C.RawY[N], MinY, MaxY);
+   }
+}
+
+static inline bool LightPen_TouchBytesSaved(const uint8_t B[4]) { return B[0] | B[1] | B[2] | B[3]; }
+
+// The saved calibration on a panel with that range; false if it can't be used
+static inline bool LightPen_TouchCalFromBytes(const LightPenGeom &G, const uint8_t B[4], int32_t MinX,
+                                              int32_t MaxX, int32_t MinY, int32_t MaxY, LightPenTouchCal &C)
+{
+   for (uint8_t N = 0; N < 2; N++)
+   {
+      C.RawX[N] = LightPen_TouchFromByte(B[N * 2], MinX, MaxX);
+      C.RawY[N] = LightPen_TouchFromByte(B[N * 2 + 1], MinY, MaxY);
+      LightPen_TouchTarget(G, N, C.PenX[N], C.PenY[N]);
+   }
+   return LightPen_TouchBytesSaved(B) && LightPen_TouchCalUsable(C);
+}
+
 // The full raster line from the low byte just read, given the previous low byte and the line's
 //  bit 8 as last known: only 255 -> 0 crosses into 256; any other change to 0 is a new frame
 static inline uint16_t LightPen_FullLine(uint8_t Low, uint8_t PrevLow, bool &Hi)
