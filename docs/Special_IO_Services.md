@@ -94,7 +94,7 @@ The four bytes mirror the set that runs, in the EEPROM's layout, so they match E
 
 The descriptor is how C64 code finds TDrive now, in place of its old ID bytes ($D6 $64 at mailbox +9/+10): the KERNAL's mailbox gate and reset hook look for `TR`; the menu's PRG loader and the C128 boot ROM call the agent's INSTALL entry at `$DE16` (`SYS 56854` after a reset) when Mask1 and Cfg1 both have $20; TDrive Config and TDCOPY take the agent's mailbox (`$DF40`) or the KERNAL build's (`$DE0A`) the same way. The agent image (`td_agent.h`) and the KERNAL patch (`td_kpatch.h`) are assembled by teensyrom-tdrive (`tools/build_agent.py`, `tools/build.py --table`).
 
-In a page where one service answers, Multi IO still goes straight to that service's handler, after checking for the descriptor (`IO2Hndlr_MultiIODesc`).
+In an IO2 page where one service answers (other than the REU, above), Multi IO still goes straight to that service's handler, past one compare for the descriptor's six addresses (`IO2Hndlr_MultiIODesc`).
 
 ## Tested sets
 
@@ -102,7 +102,7 @@ What fits is what could run. Only sets someone has run on hardware are offered b
 
 ## How Multi IO runs
 
-`IO_Handlers/IOH_MultiIO.c`. At start it builds a table of which service answers each IO1 and IO2 register from the same map, then each access goes to that service's own handler: one table read and one call more than the service alone. A page with one service in it goes straight to that service's handler instead, as its own Special IO would (`IOS_Direct`): SwiftLink + REU, for one, runs with no table on either page. GeoRAM's IO2 and the mouse's IO1 always go through the table, since their handlers answer more of the page than the map gives them, and so does every page while Debug is on. With Debug on, a wrapper logs each access after its owner has answered. The cycle callback is SwiftLink's when it is in the set. Init and polling run every service in the set, SwiftLink before the REU, Kernal Replace and TDrive KERNAL last. A set that doesn't fit (an edited EEPROM, another build's bits) runs nothing and says so on the serial log.
+`IO_Handlers/IOH_MultiIO.c`. At start it builds a table of which service answers each IO1 and IO2 register from the same map, then each access goes to that service's own handler: one table read and one call more than the service alone. A page with one service in it goes straight to that service's handler instead, as its own Special IO would (`IOS_Direct`): SwiftLink + REU, for one, runs with no table on either page. With the REU in the set, IO2 goes to the REU's handler first whatever else is there: its eleven registers are answered with no table read, and only the rest of IO2 (its repeats, the mouse, the keyboard, the descriptor, TDrive's window) goes through the table (`IO2Hndlr_MultiIOREUFirst`), as on main, where REU+USB Mouse/Disk answers the mouse from the REU's unused registers. Travis measured the table step at about 28 ns for SwiftLink on one of his machines. GeoRAM's IO2 and the mouse's IO1 always go through the table, since their handlers answer more of the page than the map gives them, and so does every page while Debug is on. With Debug on, a wrapper logs each access after its owner has answered. The cycle callback is SwiftLink's when it is in the set. Init and polling run every service in the set, SwiftLink before the REU, Kernal Replace and TDrive KERNAL last. A set that doesn't fit (an edited EEPROM, another build's bits) runs nothing and says so on the serial log.
 
 ## GEOS
 
