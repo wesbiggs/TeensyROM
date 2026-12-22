@@ -150,11 +150,12 @@ struct SimBus
    }
 };
 
-// light_pen_harness touch ntsc|pal PMINX PMAXX PMINY PMAXY [cal RX0 RY0 RX1 RY1] [RAWX RAWY]...:
+// light_pen_harness touch ntsc|pal PMINX PMAXX PMINY PMAXY [cal RX0 RY0 RX1 RY1] [saved] [RAWX RAWY]...:
 //  a touch panel with those logical ranges.  Prints the two calibration targets, "target N X Y",
 //  "usable 0|1" for the calibration, then for each raw position "default X Y" (the panel's range
 //  standing for the frame) and "calibrated X Y".  The calibration's touches landed at RX0,RY0 and
-//  RX1,RY1, or where the default mapping puts the targets, one panel unit off on each axis.
+//  RX1,RY1, or where the default mapping puts the targets, one panel unit off on each axis.  With
+//  "saved", the calibration goes through the 4 bytes it is saved in first ("saved B0 B1 B2 B3").
 static int TouchMain(int argc, char **argv)
 {
    const LightPenGeom G = !strcmp(argv[2], "ntsc") ? LightPen_NTSC : LightPen_PAL;
@@ -182,7 +183,16 @@ static int TouchMain(int argc, char **argv)
       Cal.RawX[1] = atoi(argv[10]); Cal.RawY[1] = atoi(argv[11]);
       First = 12;
    }
-   printf("usable %d\n", LightPen_TouchCalUsable(Cal) ? 1 : 0);
+   bool Usable = LightPen_TouchCalUsable(Cal);
+   if (First < argc && !strcmp(argv[First], "saved"))
+   {
+      uint8_t B[4];
+      LightPen_TouchCalToBytes(Cal, MinX, MaxX, MinY, MaxY, B);
+      printf("saved %u %u %u %u\n", B[0], B[1], B[2], B[3]);
+      Usable = LightPen_TouchCalFromBytes(G, B, MinX, MaxX, MinY, MaxY, Cal);
+      First++;
+   }
+   printf("usable %d\n", Usable ? 1 : 0);
    for (int i = First; i + 1 < argc; i += 2)
    {
       int32_t X, Y;

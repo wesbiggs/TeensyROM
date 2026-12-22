@@ -232,6 +232,21 @@ test('two calibration touches map a picture that does not fill the panel', { ski
   assert.equal(touch(['pal', 0, 1023, 0, 599, 'cal', 500, 300, 505, 302]).usable, false);
 });
 
+test('a calibration saved in 4 bytes lands within a $D013 step and a line or two of the full one', { skip }, () => {
+  // the HAMTYSAN panel's range, the picture inset as in the test above
+  const args = ['pal', 0, 16383, 0, 9599, 'cal', 3988, 2500, 11467, 6714];
+  const pos = [8011, 4800, 1601, 800, 14406, 8798, 3988, 2500, 11467, 6714];
+  const full = touch([...args, ...pos]);
+  const saved = touch([...args, 'saved', ...pos]);
+  assert.ok(saved.usable);
+  full.calibrated.forEach(([x, y], i) => {
+    const [sx, sy] = saved.calibrated[i];
+    assert.ok(Math.abs(sx - x) <= 1 && Math.abs(sy - y) <= 2, `saved ${[sx, sy]} for ${[x, y]}`);
+  });
+  // two touches in the same spot still give nothing to map from
+  assert.equal(touch(['pal', 0, 16383, 0, 9599, 'cal', 8000, 4800, 8010, 4805, 'saved']).usable, false);
+});
+
 test('the touch reader takes a HAMTYSAN panel\'s touch screen and its own mouse, through USBHost_t36\'s descriptor walk', { skip }, () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'light-pen-touch-'));
   const bin = path.join(dir, 'touch');
