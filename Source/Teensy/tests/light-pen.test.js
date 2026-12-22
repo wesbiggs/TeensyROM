@@ -202,6 +202,7 @@ function touch(args) {
     const [key, ...rest] = line.split(' ');
     if (key === 'target') out.target[+rest[0]] = rest.slice(1).map(Number);
     else if (key === 'usable') out.usable = rest[0] === '1';
+    else if (key === 'saved') out.saved = rest.map(Number);
     else out[key].push(rest.map(Number));
   }
   return out;
