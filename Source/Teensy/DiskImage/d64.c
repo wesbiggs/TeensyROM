@@ -524,14 +524,29 @@ VD_COLD static int free_chain(d64_t *d, uint8_t t, uint8_t s)
     return 0;
 }
 
+/* A 1581 partition (type 5, CBM): not a chain but e->blocks sectors in a row from its t/s, whose bytes 0/1 are its own data */
+VD_COLD static int is_partition(const d64_t *d, uint8_t type) { return d->fmt == D64_FMT_D81 && (type & 7) == 5; }
+
+VD_COLD static int free_run(d64_t *d, uint8_t t, uint8_t s, uint16_t n)
+{
+    for (; n && d64_sector_offset(d, t, s) >= 0; n--) {
+        int r = t == dir_track(d) ? 0 : free_sector(d, t, s);   /* no partition holds the directory track, whatever its entry says */
+        if (r) return r;
+        if (++s == spt(d, t)) { s = 0; t++; }
+    }
+    return 0;
+}
+
 VD_COLD int d64_scratch_entry(d64_t *d, const d64_entry_t *e)
 {
     int r;
     if (!d->write || d->ro) return D64_E_RO;
     if (e->type & 0x40) return D64_E_LOCKED;
-    if ((r = free_chain(d, e->track, e->sector))) return r;
-    if ((e->type & 7) == 4 && (r = free_chain(d, e->ss_t, e->ss_s))) return r;   /* REL: the side sectors (d81: from the super side sector) */
-    return dir_update(d, e->dir_t, e->dir_s, e->dir_slot, NULL, 0, -1);
+    /* the entry first: a write failing after it loses blocks, but one failing before it would leave a file whose blocks are free */
+    if ((r = dir_update(d, e->dir_t, e->dir_s, e->dir_slot, NULL, 0, -1))) return r;
+    r = is_partition(d, e->type) ? free_run(d, e->track, e->sector, e->blocks) : free_chain(d, e->track, e->sector);
+    if (r) return r;
+    return (e->type & 7) == 4 ? free_chain(d, e->ss_t, e->ss_s) : 0;   /* REL: the side sectors (d81: from the super side sector) */
 }
 
 VD_COLD int d64_scratch(d64_t *d, const char *pat)
@@ -581,10 +596,9 @@ VD_COLD static int dir_slot_alloc(d64_t *d, uint8_t *dt, uint8_t *ds, uint8_t *s
         if (b[0] == 0) {                       /* last dir sector, full: extend */
             uint8_t nt = t, ns = s;
             if ((r = alloc_sector(d, &nt, &ns, 3, 1))) return r;
-            b[0] = nt; b[1] = ns;
-            if ((r = wr(d, t, s, b))) return r;
-            memset(b, 0, sizeof b); b[1] = 0xFF;
-            if ((r = wr(d, nt, ns, b))) return r;
+            memset(b, 0, sizeof b); b[1] = 0xFF;       /* written before it is linked: the sector may hold anything */
+            if (!(r = wr(d, nt, ns, b)) && !(r = rd(d, t, s, b))) { b[0] = nt; b[1] = ns; r = wr(d, t, s, b); }
+            if (r) { free_sector(d, nt, ns); return r; }
             *dt = nt; *ds = ns; *slot = 0;
             return 0;
         }
@@ -631,7 +645,7 @@ VD_COLD int d64_append(d64_t *d, const char *name, d64_wfile_t *w)
     int r = d64_find(d, name, &e);
     if (r < 0) return r;
     if (r == 0) return D64_E_NOTFOUND;
-    if ((e.type & 7) == 4) return D64_E_TYPE;
+    if ((e.type & 7) == 4 || is_partition(d, e.type)) return D64_E_TYPE;
     uint8_t t = e.track, s = e.sector;
     uint16_t n = 0;
     for (;;) {                                                   /* to the last sector of the chain */
@@ -985,6 +999,7 @@ VD_COLD int d64_copy(d64_t *d, const char *newname, const char *const *src, int 
         if ((r = find_except(d, src[i], NULL, &e)) < 0) return r;
         if (r == 0) return D64_E_NOTFOUND;
         if ((e.type & 7) == 4 && nsrc > 1) return D64_E_TYPE;  /* REL: records + side sectors, not a byte stream to join */
+        if (is_partition(d, e.type)) return D64_E_TYPE;
         if (i == 0) type = e.type & 7;
     }
     if (type == 4) return rel_copy(d, newname, &e);
@@ -1089,13 +1104,25 @@ VD_COLD static void vbam_use(d64_t *d, vbam_t *v, uint8_t t, uint8_t s)
     if (bits[s / 8] & bit) { bits[s / 8] &= (uint8_t)~bit; if (*cnt) (*cnt)--; }
 }
 
-/* mark a whole chain used; stops at an illegal link or after chain_limit sectors */
-VD_COLD static void vbam_chain(d64_t *d, vbam_t *v, uint8_t t, uint8_t s, uint8_t *tmp)
+/* Mark a whole chain used; ends at an illegal link or after chain_limit sectors. A sector that cannot be read is an error: the rest of
+ * the file would be taken for free. */
+VD_COLD static int vbam_chain(d64_t *d, vbam_t *v, uint8_t t, uint8_t s, uint8_t *tmp)
 {
     for (uint16_t n = 0; t && n < chain_limit(d); n++) {
-        if (rd(d, t, s, tmp)) return;
+        if (d64_sector_offset(d, t, s) < 0) break;
+        int r = rd(d, t, s, tmp);
+        if (r) return r;
         vbam_use(d, v, t, s);
         t = tmp[0]; s = tmp[1];
+    }
+    return 0;
+}
+
+VD_COLD static void vbam_run(d64_t *d, vbam_t *v, uint8_t t, uint8_t s, uint16_t n)   /* a 1581 partition */
+{
+    for (; n && d64_sector_offset(d, t, s) >= 0; n--) {
+        vbam_use(d, v, t, s);
+        if (++s == spt(d, t)) { s = 0; t++; }
     }
 }
 
@@ -1131,8 +1158,9 @@ VD_COLD int d64_validate(d64_t *d)
             uint8_t *p = dirb + i * 32;
             if (!p[2]) continue;
             if (!(p[2] & 0x80)) { p[2] = 0; dirty = 1; deleted++; continue; }   /* unclosed: its chain is not trusted, the entry goes */
-            vbam_chain(d, &v, p[3], p[4], tmp);
-            if ((p[2] & 7) == 4) vbam_chain(d, &v, p[21], p[22], tmp);           /* REL side sectors (d81: from the super side sector) */
+            if (is_partition(d, p[2])) { vbam_run(d, &v, p[3], p[4], (uint16_t)(p[30] | p[31] << 8)); continue; }
+            if ((r = vbam_chain(d, &v, p[3], p[4], tmp))) return r;
+            if ((p[2] & 7) == 4 && (r = vbam_chain(d, &v, p[21], p[22], tmp))) return r;   /* REL side sectors (d81: from the super side sector) */
         }
         if (dirty && (r = wr(d, t, s, dirb))) return r;
         t = dirb[0]; s = dirb[1];

@@ -16,6 +16,17 @@
 // disk_image_harness writefail new|replace|reuse: d64_write runs out of room, then the caller writes again and closes
 //   the handle anyway (reuse: after saving a file C into the blocks the failed write freed); prints "write=<rc>
 //   again=<rc> close=<rc> free=<before>,<after> files=<n> data=<old|none>", and for reuse " other=<new|bad|none>".
+// disk_image_harness partition validate|scratch|wild|replace|append|copy (wild: a scratch whose entry says 39/30 and 65535 blocks): a D81 with a file and a 1581 partition (type 5, 10/0-12/39)
+//   whose first sector's bytes 0/1 name the file's first sector; prints "<op>=<rc> free=<before>,<after> run=<blocks of it in use>
+//   file=<0|1> files=<n>".
+// disk_image_harness growfail d64: a full directory grows for a ninth file, over a sector of old data, with every write of the
+//   save failing in turn; prints how many did, the blocks lost and the times the directory did not list its eight files.
+// disk_image_harness scratchfail d64: a scratch with every write failing in turn; prints how
+//   many did and the times an entry was left whose blocks the BAM shows free.
+// disk_image_harness validateread d64|d81: validates a disk with a 20-block file while its first, then its third sector cannot be
+//   read, then is marked bad in an error table, and with its third sector linking to track 255 (which neither has);
+//   then a disk with a REL file whose first side sector (d81: super side sector) cannot be read;
+//   prints "first=<rc>,<0|1> third=<rc>,<0|1> marked=<rc>,<0|1> link=<rc> side=<rc>,<0|1>" (1: the image is as it was).
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -260,6 +271,112 @@ static int WriteFail(const char *How)
    return 0;
 }
 
+static int Partition(const char *Op)
+{
+   static const char *const Src[] = { "PART" };
+   uint8_t Data[600], Nt, Ns;
+   d64_t Disk;
+   d64_entry_t Entry;
+   d64_wfile_t Out;
+   int Result = -99, Used = 0;
+
+   Fill(Data, sizeof Data, 3);
+   if (BlankImage(&Disk, 819200) || Save(&Disk, "F", Data, sizeof Data) || d64_find(&Disk, "F", &Entry) != 1) return 1;
+   for (uint8_t t = 10; t <= 12; t++) UseTrack(&Disk, t);
+   Image[d64_sector_offset(&Disk, 10, 0)] = Entry.track;
+   Image[d64_sector_offset(&Disk, 10, 0) + 1] = Entry.sector;
+   uint8_t *Slot = Image + d64_sector_offset(&Disk, 40, 3) + 32;
+   Slot[2] = 0x85; Slot[3] = 10; Slot[4] = 0;
+   memset(Slot + 5, 0xA0, 16); memcpy(Slot + 5, "PART", 4);
+   Slot[30] = 120;
+   int Before = d64_blocks_free(&Disk);
+   if (!strcmp(Op, "validate")) Result = d64_validate(&Disk);
+   else if (!strcmp(Op, "scratch")) Result = d64_scratch(&Disk, "PART");
+   else if (!strcmp(Op, "wild"))
+   {
+      Slot[3] = 39; Slot[4] = 30; Slot[30] = Slot[31] = 0xFF;
+      Result = d64_scratch(&Disk, "PART");
+      Before = d64_block_alloc(&Disk, 40, 3, &Nt, &Ns);          // the directory's own sector is still taken
+   }
+   else if (!strcmp(Op, "append")) Result = d64_append(&Disk, "PART", &Out);
+   else if (!strcmp(Op, "copy")) Result = d64_copy(&Disk, "NEW", Src, 1);
+   else if (!strcmp(Op, "replace"))
+   {
+      if (d64_create(&Disk, "PART", 2, 1, &Out) || d64_write(&Disk, &Out, Data, 10) != 10) return 1;
+      Result = d64_close_write(&Disk, &Out);
+   }
+   else return 2;
+   int After = d64_blocks_free(&Disk);
+   int FileUsed = d64_block_alloc(&Disk, Entry.track, Entry.sector, &Nt, &Ns) == D64_E_EXISTS;
+   for (uint8_t t = 10; t <= 12; t++)
+      for (uint8_t s = 0; s < 40; s++) Used += d64_block_alloc(&Disk, t, s, &Nt, &Ns) == D64_E_EXISTS;
+   printf("%s=%d free=%d,%d run=%d file=%d files=%d\n", Op, Result, Before, After, Used,
+          FileUsed && Same(&Disk, "F", Data, sizeof Data) == 1, Files(&Disk));
+   return 0;
+}
+
+static int SaveMany(d64_t *Disk, char Letter, int Count)
+{
+   char Name[3] = { Letter, 0, 0 };
+   for (int i = 0; i < Count; i++)
+   {
+      Name[1] = (char)('A' + i);
+      if (Save(Disk, Name, (const uint8_t *)"X", 1)) return 1;
+   }
+   return 0;
+}
+
+static int GrowFail(const char *Kind)
+{
+   if (strcmp(Kind, "d64")) return 2;
+   d64_t Disk;
+   d64_dir_t It;
+   d64_entry_t Entry;
+   uint8_t Nt, Ns;
+   int Failed = 0, Lost = 0, Broken = 0;
+
+   for (int Nth = 1; ; Nth++)
+   {
+      if (BlankD64(&Disk) || SaveMany(&Disk, 'F', 8)) return 1;
+      const uint8_t t = 18, First = 1, Next = 4;
+      memset(Image + d64_sector_offset(&Disk, t, Next), 0xEE, 256);
+      int Before = d64_blocks_free(&Disk);
+      FailIn = Nth;
+      int Saved = SaveMany(&Disk, 'G', 1);
+      if (FailIn) break;                                        // past its last write
+      Failed += Saved;
+      Lost += Before - d64_blocks_free(&Disk);
+      if (!Image[d64_sector_offset(&Disk, t, First)]) Lost += d64_block_alloc(&Disk, t, Next, &Nt, &Ns) == D64_E_EXISTS;
+      int n = 0, r = d64_dir_first(&Disk, &It);
+      while (!r && (r = d64_dir_next(&Disk, &It, &Entry)) > 0) { n++; r = 0; }
+      Broken += r != 0 || n != 8;
+   }
+   printf("failed=%d lost=%d broken=%d\n", Failed, Lost, Broken);
+   return 0;
+}
+
+static int ScratchFail(const char *Kind)
+{
+   uint8_t Data[600];
+   d64_t Disk;
+   int Failed = 0, Crossed = 0;
+
+   if (strcmp(Kind, "d64")) return 2;
+   Fill(Data, sizeof Data, 7);
+   for (int Nth = 1; ; Nth++)
+   {
+      if (BlankD64(&Disk) || Save(&Disk, "X", Data, sizeof Data)) return 1;
+      int Before = d64_blocks_free(&Disk);
+      FailIn = Nth;
+      int Result = d64_scratch(&Disk, "X");
+      if (FailIn) break;
+      Failed += Result < 0;
+      Crossed += Files(&Disk) && d64_blocks_free(&Disk) != Before;
+   }
+   printf("failed=%d crossed=%d\n", Failed, Crossed);
+   return 0;
+}
+
 static int NewDisk(const char *Kind)
 {
    static const struct { const char *Kind; size_t Size; } Kinds[] = { { "d64", 174848 }, { "d71", 349696 }, { "d81", 819200 } };
@@ -307,6 +424,67 @@ static int SizeOf(const char *Bytes, bool Exact)
    return 0;
 }
 
+static uint8_t BadTrack, BadSector;
+static d64_read_fn MemRead;
+
+static int ReadButOne(void *Ctx, uint8_t Track, uint8_t Sector, uint8_t *Buf)
+{
+   return Track == BadTrack && Sector == BadSector ? -1 : MemRead(Ctx, Track, Sector, Buf);
+}
+
+static int ValidateRead(const char *Kind)
+{
+   static uint8_t Data[20 * 254], Good[sizeof Image], Errors[3200];
+   const int D81 = !strcmp(Kind, "d81");
+   uint8_t Block[D64_SECTOR], t[3], s[3];
+   d64_t Disk;
+   d64_entry_t Entry;
+   d64_rel_t Rel;
+
+   if (!D81 && strcmp(Kind, "d64")) return 2;
+   Fill(Data, sizeof Data, 17);
+   if (BlankImage(&Disk, D81 ? 819200 : 174848)) return 1;
+   if (Save(&Disk, "F", Data, sizeof Data) || d64_find(&Disk, "F", &Entry) != 1) return 1;
+   t[0] = Entry.track; s[0] = Entry.sector;
+   for (int i = 0; i < 2; i++)
+   {
+      if (d64_block_read(&Disk, t[i], s[i], Block)) return 1;
+      t[i + 1] = Block[0]; s[i + 1] = Block[1];
+   }
+   memcpy(Good, Image, sizeof Good);
+   MemRead = Disk.read;
+   Disk.read = ReadButOne;
+   for (int i = 0; i < 3; i += 2)
+   {
+      BadTrack = t[i]; BadSector = s[i];
+      int Failed = d64_validate(&Disk);
+      printf("%s=%d,%d ", i ? "third" : "first", Failed, !memcmp(Good, Image, sizeof Good));
+      memcpy(Image, Good, sizeof Good);
+   }
+   Disk.read = MemRead;
+   memset(Errors, 1, sizeof Errors);
+   Errors[d64_sector_offset(&Disk, t[2], s[2]) / D64_SECTOR] = 5;   // DOS error 23
+   Disk.errtab = Errors;
+   int Marked = d64_validate(&Disk);
+   printf("marked=%d,%d ", Marked, !memcmp(Good, Image, sizeof Good));
+   Disk.errtab = NULL;
+   memcpy(Image, Good, sizeof Good);
+   if (d64_block_read(&Disk, t[2], s[2], Block)) return 1;
+   Block[0] = 255;
+   if (d64_block_write(&Disk, t[2], s[2], Block)) return 1;
+   printf("link=%d ", d64_validate(&Disk));
+
+   if (BlankImage(&Disk, D81 ? 819200 : 174848)) return 1;
+   if (d64_rel_create(&Disk, "R", 100, &Rel) || d64_rel_extend(&Disk, &Rel, 40) || d64_rel_flush(&Disk, &Rel)) return 1;
+   if (d64_find(&Disk, "R", &Entry) != 1) return 1;
+   memcpy(Good, Image, sizeof Good);
+   Disk.read = ReadButOne;
+   BadTrack = Entry.ss_t; BadSector = Entry.ss_s;
+   int Side = d64_validate(&Disk);
+   printf("side=%d,%d\n", Side, !memcmp(Good, Image, sizeof Good));
+   return 0;
+}
+
 int main(int argc, char **argv)
 {
    if (argc == 3 && !strcmp(argv[1], "new")) return NewDisk(argv[2]);
@@ -318,5 +496,9 @@ int main(int argc, char **argv)
    if (argc == 3 && !strcmp(argv[1], "dir")) return Dir(argv[2]);
    if (argc == 2 && !strcmp(argv[1], "scratch40")) return Scratch40();
    if (argc == 3 && !strcmp(argv[1], "writefail")) return WriteFail(argv[2]);
+   if (argc == 3 && !strcmp(argv[1], "partition")) return Partition(argv[2]);
+   if (argc == 3 && !strcmp(argv[1], "validateread")) return ValidateRead(argv[2]);
+   if (argc == 3 && !strcmp(argv[1], "growfail")) return GrowFail(argv[2]);
+   if (argc == 3 && !strcmp(argv[1], "scratchfail")) return ScratchFail(argv[2]);
    return 2;
 }

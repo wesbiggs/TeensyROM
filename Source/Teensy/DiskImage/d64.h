@@ -62,7 +62,7 @@ typedef struct {
 } d64_t;
 
 typedef struct {
-    uint8_t  type;               /* raw type byte: bit7 closed, bit6 locked, low 3 = DEL/SEQ/PRG/USR/REL */
+    uint8_t  type;               /* raw type byte: bit7 closed, bit6 locked, low 3 = DEL/SEQ/PRG/USR/REL (d81 also 5 = a partition) */
     uint8_t  track, sector;      /* first data sector */
     uint16_t blocks;
     char     name[17];           /* PETSCII, $A0 padding stripped, NUL terminated */
@@ -168,27 +168,30 @@ int  d64_create(d64_t *d, const char *name, uint8_t type, int replace, d64_wfile
  * and write nothing. */
 int  d64_write(d64_t *d, d64_wfile_t *w, const uint8_t *data, size_t n);
 /* On failure the file is removed (an append: put back as it was) and the handle is dead, as d64_write does. With
- * replace, the old file is scratched after the new one closes; an error from that leaves both. */
+ * replace, the old file is scratched after the new one closes; an error from that leaves both, or the new one and blocks of
+ * the old that d64_validate gets back. */
 int  d64_close_write(d64_t *d, d64_wfile_t *w);
 /* DOS ",A": reopen a file for writing at its end (the entry shows as unclosed until d64_close_write). D64_E_NOTFOUND,
- * D64_E_TYPE for a REL file. On D64_E_FULL the file is put back as it was before the append. */
+ * D64_E_TYPE for a REL file or a 1581 partition. On D64_E_FULL the file is put back as it was before the append. */
 int  d64_append(d64_t *d, const char *name, d64_wfile_t *w);
-int  d64_scratch_entry(d64_t *d, const d64_entry_t *e);          /* frees chain, marks entry deleted */
+int  d64_scratch_entry(d64_t *d, const d64_entry_t *e);          /* frees chain (d81 partition: its run of sectors), marks entry deleted */
 int  d64_scratch(d64_t *d, const char *pattern);                 /* returns files scratched or <0 */
 int  d64_rename(d64_t *d, const char *oldname, const char *newname);
 int  d64_format(d64_t *d, const char *name, const char *id);     /* id==NULL: quick (BAM + directory only) */
 /* Call this only on an image that is known to be all-zero, such as a file or buffer just created: it writes the header,
  * BAM and first directory sector and nothing else, so every other sector keeps whatever it held. id is required. */
 int  d64_format_blank(d64_t *d, const char *name, const char *id);
-/* DOS "V": rebuild the BAM from the directory, the data chains and REL side sectors; unclosed (splat) files are deleted.
- * Returns the number of files deleted, or <0. A broken chain is followed as far as it is valid. */
+/* DOS "V": rebuild the BAM from the directory, the data chains, REL side sectors and 1581 partitions; unclosed (splat) files are deleted.
+ * Returns the number of files deleted, or <0. A chain that links off the disk is followed as far as it is valid. A sector that cannot be
+ * read, or that the error table marks bad, ends the call with that error and the BAM as it was; unclosed files
+ * met before it may be gone from the directory. */
 int  d64_validate(d64_t *d);
 /* lock flag (bit 6 of the type: no scratch) of every closed file matching pattern: lock=1 set, 0 clear, -1 toggle.
  * Returns the number of files changed, or <0. */
 int  d64_lock(d64_t *d, const char *pattern, int lock);
 /* DOS "C:new=old1,old2,...": new file, type of the first source, holding the sources one after the other. Sources are
  * patterns (first match); D64_E_NOTFOUND if one is missing, D64_E_EXISTS if newname is taken, D64_E_TYPE for a REL source
- * among several. On failure nothing is left behind (D64_E_FULL included). */
+ * among several or a 1581 partition. On failure nothing is left behind (D64_E_FULL included). */
 int  d64_copy(d64_t *d, const char *newname, const char *const *src, int nsrc);
 
 /* ---- REL files ---- */
