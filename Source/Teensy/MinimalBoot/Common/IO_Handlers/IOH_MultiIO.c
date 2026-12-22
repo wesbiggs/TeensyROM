@@ -94,6 +94,21 @@ FASTRUN void IO2Hndlr_MultiIODesc(uint8_t Address, bool R_Wn)
    if (!IOS_DescIO2(Address, R_Wn)) MIO_IO2Sole(Address, R_Wn);
 }
 
+#ifdef Fab04_REU
+// With the REU in the set, its eleven registers go straight to its handler, called by name, before anything else is looked at;
+// only the rest of IO2 (its repeats, the mouse, the keyboard, the descriptor) goes through the table. So the REU's own reads cost
+// the same with other services in IO2 as alone, as on main, where REU+USB Mouse/Disk answers the mouse from the REU's unused
+// registers (Travis, Dec 22 2026: the table step cost SwiftLink about 28 ns on his #14). Fn: IO2Hndlr_REU, or
+// IO2Hndlr_SnoopREU beside a KERNAL that owns the bus snoop (REUSnoopShare.c).
+template <MIOAccessFn Fn>
+FASTRUN void IO2Hndlr_MultiIOREUFirst(uint8_t Address, bool R_Wn)
+{
+   if (Address < REUReg_NumRegs) { Fn(Address, R_Wn); return; }
+   const uint8_t s = MIO_Own2[Address];
+   if (s != IOS_Free) MIO_IO2Fn[s](Address, R_Wn);
+}
+#endif
+
 // The mouse alone, without the block device: its eight registers at IO2 $30-$37 (USBMouse_IO2Read, USBMouse.c), ID "TRM" at $DF33,
 // where drivers look for it first (docs/TR_USB_Mouse.md). Writes do nothing.
 static_assert(IOS_MouseBase == USBMouse_IO2Base && IOS_MouseRegs == USBMouse_NumRegs, "the IO map gives the mouse its registers");
@@ -193,9 +208,24 @@ FLASHMEM void InitHndlr_MultiIO()
       const uint8_t d1 = IOS_Direct(MIO_Own1, IOSD_IO1);
       const uint8_t d2 = IOS_Direct(MIO_Own2, IOSD_IO2);
       if (d1 != IOS_Table) IOHndlr_MultiIO.IO1Hndlr = (d1 == IOS_Free) ? NULL : MIO_IO1Fn[d1];
-      if (d2 == IOS_Free) IOHndlr_MultiIO.IO2Hndlr = &MIO_DescIO;   // the descriptor alone
-      else if (d2 != IOS_Table) { MIO_IO2Sole = MIO_IO2Fn[d2]; IOHndlr_MultiIO.IO2Hndlr = &IO2Hndlr_MultiIODesc; }
-      Serial.printf("Multi IO: IO1 %s, IO2 %s\n", d1 == IOS_Table ? "by table" : "direct", d2 == IOS_Table ? "by table" : d2 == IOS_Free ? "the descriptor alone" : "direct, after the descriptor");
+      const char *IO2How = "by table";
+#ifdef Fab04_REU
+      if (Mask & mioREU)
+      {  // alone in IO2 or not: its registers first (IO2Hndlr_MultiIOREUFirst)
+         IOHndlr_MultiIO.IO2Hndlr = (Mask & mioKernalReplace) ? &IO2Hndlr_MultiIOREUFirst<&IO2Hndlr_SnoopREU>
+                                                              : &IO2Hndlr_MultiIOREUFirst<&IO2Hndlr_REU>;
+         IO2How = "the REU's registers first, the rest by table";
+      }
+      else
+#endif
+      if (d2 == IOS_Free) { IOHndlr_MultiIO.IO2Hndlr = &MIO_DescIO; IO2How = "the descriptor alone"; }
+      else if (d2 != IOS_Table)
+      {  // its handler, past one compare for the descriptor's six addresses
+         MIO_IO2Sole = MIO_IO2Fn[d2];
+         IOHndlr_MultiIO.IO2Hndlr = &IO2Hndlr_MultiIODesc;
+         IO2How = "direct, past the descriptor";
+      }
+      Serial.printf("Multi IO: IO1 %s, IO2 %s\n", d1 == IOS_Table ? "by table" : "direct", IO2How);
    }
    MIO_Running = Mask;
 }
