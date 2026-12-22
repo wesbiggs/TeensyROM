@@ -54,6 +54,8 @@
 //    +17 calibration, for a touch panel: bits 0-1 the step (0 none, 1 or 2 waiting for a touch on
 //        that target, which the aim shows), bit 5 a panel connected, bit 6 touch panel input, bit 7
 //        calibrated; writing 1 starts a calibration, 0 cancels it and goes back to the panel's range
+//    +18..+25 the calibration in panel units, 16 bits each, low byte first: the first touch's X and
+//        Y, then the second's.  Until a calibration, the panel's range (its two corners)
 //  The same goes to the TR's USB serial port once a second while the pen is down.
 
 #include "LightPenJob.h"
@@ -99,6 +101,7 @@ stcIOHandlers IOHndlr_LightPenTouch =
 #define LightPen_CalPanel    0x20
 #define LightPen_CalTouch    0x40
 #define LightPen_CalDone     0x80
+#define LightPen_RegCalRaw   18    // 8 bytes
 #define LightPen_StatDither  0x08
 #define LightPen_CountsPerStep 2     // USB mouse counts per $D013 unit (2 pixels) or raster line
 #define LightPen_RetrymS       20    // a job that lost sync is tried again a frame or so later
@@ -141,6 +144,7 @@ static uint8_t          LightPen_CalStep;          // 0 none, 1 or 2 waiting for
 static volatile int8_t  LightPen_CalRequest = -1;  // a write to +17 waiting for thread mode, -1 none
 static bool             LightPen_TouchWasDown;
 static volatile bool    LightPen_PanelSeen;        // a touch panel is connected, for register +17
+static volatile uint8_t LightPen_CalBytes[8];      // LightPen_Cal's panel points, for registers +18..+25
 static int32_t          LightPen_TouchX, LightPen_TouchY;  // the panel's last position
 static uint32_t LightPen_LastStartmS;
 
@@ -347,6 +351,18 @@ FLASHMEM void LightPen_SetPen(bool Down, int32_t X, int32_t Y)
 
 FLASHMEM static void InitLightPenShared();
 
+// The calibration's two panel points, as the C64 reads them
+FLASHMEM static void LightPen_PublishCal()
+{
+   const int32_t V[4] = { LightPen_Cal.RawX[0], LightPen_Cal.RawY[0], LightPen_Cal.RawX[1], LightPen_Cal.RawY[1] };
+   for (uint8_t i = 0; i < 4; i++)
+   {
+      const uint16_t U = (uint16_t)(V[i] < 0 ? 0 : V[i] > 0xFFFF ? 0xFFFF : V[i]);
+      LightPen_CalBytes[i * 2] = U & 0xFF;
+      LightPen_CalBytes[i * 2 + 1] = U >> 8;
+   }
+}
+
 FLASHMEM void InitLightPenTouch()
 {
    InitLightPenShared();
@@ -381,6 +397,7 @@ FLASHMEM static void InitLightPenShared()
    LightPen_TouchX = LightPen_TouchY = 0;
    LightPen_PanelSeen = false;
    LightPen_Cal = LightPen_TouchDefault(LightPen_Geom, 0, 1, 0, 1);  // until the panel reports its range
+   LightPen_PublishCal();
    usbHostTouch.Clear();
 }
 
@@ -445,7 +462,11 @@ FLASHMEM static void LightPen_FromPanel(bool &Down, int32_t &X, int32_t &Y)
       {
          LightPen_TouchX = RX;
          LightPen_TouchY = RY;
-         if (!LightPen_CalSet) LightPen_Cal = LightPen_TouchDefault(LightPen_Geom, MinX, MaxX, MinY, MaxY);
+         if (!LightPen_CalSet)
+         {
+            LightPen_Cal = LightPen_TouchDefault(LightPen_Geom, MinX, MaxX, MinY, MaxY);
+            LightPen_PublishCal();
+         }
       }
    }
    if (!Connected) Down = false;
@@ -460,6 +481,7 @@ FLASHMEM static void LightPen_FromPanel(bool &Down, int32_t &X, int32_t &Y)
       {  // back to the panel's range; the next report sets it
          LightPen_CalSet = false;
          LightPen_Cal = LightPen_TouchDefault(LightPen_Geom, 0, 1, 0, 1);
+         LightPen_PublishCal();
       }
    }
 
@@ -478,7 +500,7 @@ FLASHMEM static void LightPen_FromPanel(bool &Down, int32_t &X, int32_t &Y)
          if (N == 0) LightPen_CalStep = 2;
          else
          {
-            if (LightPen_TouchCalUsable(Taken)) { LightPen_Cal = Taken; LightPen_CalSet = true; }
+            if (LightPen_TouchCalUsable(Taken)) { LightPen_Cal = Taken; LightPen_CalSet = true; LightPen_PublishCal(); }
             LightPen_CalStep = 0;
          }
          LightPen_TouchTarget(LightPen_Geom, LightPen_CalStep ? LightPen_CalStep - 1 : 0, TX, TY);
@@ -544,6 +566,8 @@ void IO1Hndlr_LightPen(uint8_t Address, bool R_Wn)
    else if (Address == 14) DataPortWriteWaitLog(LightPen_Diag.Starts);
    else if (Address == 15) DataPortWriteWaitLog(LightPen_Diag.Stuck);
    else if (Address == 16) DataPortWriteWaitLog((uint8_t)LightPen_LeadFor(LightPen_Leads, LightPen_AimLine(LightPen_Aim)).Lines);
+   else if (Address >= LightPen_RegCalRaw && Address < LightPen_RegCalRaw + 8)
+      DataPortWriteWaitLog(LightPen_CalBytes[Address - LightPen_RegCalRaw]);
    else if (Address == LightPen_RegCal) DataPortWriteWaitLog(LightPen_CalStep | (LightPen_CalSet ? LightPen_CalDone : 0) |
                                                                (LightPen_FromTouch ? LightPen_CalTouch : 0) |
                                                                (LightPen_PanelSeen ? LightPen_CalPanel : 0));
