@@ -68,11 +68,13 @@ VICKAWARI  = $d03f        ; VIC-II Kawari with its extra registers on: bit 7 rea
 
 ; The TeensyROM's "USB Keyboard Out" Special IO. Its reads have no side effects (an
 ; indexed store reads the register before writing it).
-USB_PRESS  = $de00        ; write: press HID usage; read: status
-USB_RELEASE = $de01       ; write: release usage; read: the host's LEDs
-USB_ALLUP  = $de02        ; write: release every key; read: interface version
-USB_HEART  = $de03        ; write: heartbeat (keys held with 3 s of silence are released)
-USB_ID     = $de04        ; read: "TRK"
+USB_PRESS  = $df16        ; write: press HID usage; read: status
+USB_RELEASE = $df17       ; write: release usage; read: the host's LEDs
+USB_ALLUP  = $df18        ; write: release every key; read: interface version
+USB_HEART  = $df19        ; write: heartbeat (keys held with 3 s of silence are released)
+MIO_DESC   = $df38        ; read: the TeensyROM's Multi IO descriptor: "TR", then the running set in the layout of
+MIO_MASK2  = $df3b        ;   EEPROM 4241-4244; Mask2 $04 is USB Keyboard Out (USB Keyboard Out alone answers it too)
+MIO_KBDOUT = $04
 USB_ST_HOST = %00000001   ; status: a USB host has set up the keyboard
 USB_ST_FULL = %00000010   ; status: the event queue is full
 HID_LSHIFT = $e1
@@ -224,15 +226,19 @@ layout_c128:
    rts
 
 
-; Are the USB Keyboard Out registers at $DE00? Carry set if not: nothing is written
-; there, since another cartridge may be answering.
+; Are the USB Keyboard Out registers at $DF16? Carry set if not: nothing is written
+; there, since another cartridge may be answering. The descriptor at $DF38 says so:
+; "TR" with USB Keyboard Out in its set.
 detect_io:
-   ldx #2
--  lda USB_ID,x
+   ldx #1
+-  lda MIO_DESC,x
    cmp usb_magic,x
    bne di_none
    dex
    bpl -
+   lda MIO_MASK2
+   and #MIO_KBDOUT
+   beq di_none
    lda #<msg_usb_found
    ldy #>msg_usb_found
    jsr print
@@ -678,7 +684,7 @@ release_key:
    jmp usb_write
 +  rts
 
-; Write A to register $DE00+X. The TeensyROM's queue empties within a millisecond
+; Write A to register $DF16+X. The TeensyROM's queue empties within a millisecond
 ; or two; a write while it stays full for longer is dropped.
 usb_write:
    sta uw_val
@@ -1687,7 +1693,7 @@ msg_usb_found:
    !pet "USB Keyboard Out Special IO found.", C_RETURN, C_WHITE, 0
 msg_no_io:
    !byte C_LTRED
-   !pet "No USB Keyboard Out at $DE00.", C_RETURN, C_WHITE
+   !pet "No USB Keyboard Out at $DF16.", C_RETURN, C_WHITE
    !pet "Start PETSKEY from the TeensyROM menu,", C_RETURN
    !pet "or set Special IO to USB Keyboard Out", C_RETURN
    !pet "and load it again.", C_RETURN, 0
@@ -1705,8 +1711,8 @@ msg_host_ascii: !text "A COMPUTER IS CONNECTED TO THE USB PORT", 0
 msg_nohost_ascii: !text "NO COMPUTER ON THE USB PORT YET", 0
 empty_legend: !fill LEGEND_CHARS, 0
 
-; the Special IO's ID at $DE04 (unshifted PETSCII is ASCII capitals)
-usb_magic:   !text "TRK"
+; the start of the Multi IO descriptor at $DF38 (unshifted PETSCII is ASCII capitals)
+usb_magic:   !text "TR"
 
 ; ---------------------------------------------------------------------------
 ; Tables and generated data

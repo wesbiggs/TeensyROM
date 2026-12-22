@@ -175,6 +175,13 @@ FLASHMEM void InitHndlr_MultiIO()
    if (Mask & mioKernalReplace) InitHndlr_KernalReplace();   // after the REU: re-stages KernalCheck when PreStart loaded an image
 #endif
    IOS_DescFill(IOSDesc, Mask, Cfg);
+#ifdef USB_MIDI_SERIAL_KEYBOARD
+   if (Mask & mioUSBKbdOut)
+   {
+      MIO_IO2Fn[10] = &UsbKbd_IO2;
+      InitHndlr_UsbKbd();
+   }
+#endif
    if (Mask & mioDebug)
    {
       IOHndlr_MultiIO.IO1Hndlr = &IO1Hndlr_MultiIOTrace;
@@ -203,6 +210,9 @@ FLASHMEM void PollingHndlr_MultiIO()
    else if (Mask & mioUSBMouse) PollUSBMouse();
 #ifdef Fab04_REU
    if (Mask & mioREU) PollingHndlr_REU();
+#endif
+#ifdef USB_MIDI_SERIAL_KEYBOARD
+   if (Mask & mioUSBKbdOut) PollingHndlr_UsbKbd();
 #endif
 }
 
