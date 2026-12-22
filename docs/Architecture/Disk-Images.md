@@ -1,4 +1,4 @@
-# Disk images (D64, D71, D81)
+# Disk images (D64, D71, D81, DNP)
 
 One engine reads and writes Commodore disk images for every feature that looks inside one: the GEOS support, the
 [TR block device](../TR_Block_Device.md), and VDrive, the virtual IEC drive from
@@ -33,6 +33,10 @@ next row as that row's kind:
 `d64_open_exact()` takes only the sizes in the table and refuses anything between them. The TR block device mounts
 through it, so a truncated or padded file is no image rather than one read past its end.
 
+A DNP, one CMD native partition as a file, is never picked by size: a 3-track one is as long as a 40-track D64. A
+caller that knows it by its name opens it with `d64_open_dnp()`, which checks the content. No firmware feature opens
+one yet.
+
 ## Who uses it
 
 | Caller | What it takes from the engine |
@@ -53,6 +57,11 @@ or 1581 would:
   bitmap are both brought down.
 * A directory that fills takes a sector on the directory track, 3 on from its last, never the header or (on a D81)
   the BAM sectors.
+
+A DNP is allocated as VICE does it instead: the next free sector up from the last, with no interleave, on to the end
+of the partition and round to 1/64. A new file starts looking at the first sector of the directory it goes into. Its
+BAM is a bitmap without counts. 1/35 to 1/63 are kept for directories, which can also grow anywhere else once their
+own track is full; the entry of a sub-directory counts its sectors, so growing one updates its parent.
 
 The GEOS installer used to have an allocator of its own, which took the first free sector from track 1 up. GEOS does
 not care where its files are, so it now uses the shared one, and the driver lands where DOS would have saved it.
@@ -87,6 +96,16 @@ rather than a chain, so nothing in it is read as a link. `d64_validate` keeps th
 replacing it with `@:` frees it. Append and copy refuse one with `D64_E_TYPE`. The engine does not look inside: what a
 partition holds, a directory of its own included, is not listed or validated.
 
+## DNP directories
+
+`d64_dir_enter`, `d64_dir_up` and `d64_dir_root` choose the directory that lookups, listings and new files use, and
+`d64_dir_make` and `d64_dir_remove` are CMD's `MD` and `RD`. Scratch, copy and find pass over directories: scratching
+one like a file would lose every block of the files in it.
+
+`d64_validate` walks all directories from the root. The BAM is 8 KB, so it is rebuilt 2 KB (64 tracks) at a time, with
+one walk for each part; the call needs a little over 3 KB of stack. Nothing is written until the first walk is through, and
+one that meets more sectors than the partition has, or directories more than 32 deep, gives up with `D64_E_LOOP`.
+
 ## Writes reach the card
 
 A caller that keeps an image file open writes sectors into it as they come and syncs the file itself. `WriteBack.h`
@@ -106,7 +125,8 @@ units keep their own dirty flag and idle timer today, and flush through `File::f
 ## Tests
 
 `Source/Teensy/tests/disk-image.test.js` builds the engine with the harness flags as C and as C++, saves and reads a
-file on a blank image of each kind, and checks the size table above. `trblock.test.js` runs the block device on each
+file on a blank image of each kind, and checks the size table above. Its DNP cases start from a partition laid out by
+hand, not by the engine. `trblock.test.js` runs the block device on each
 kind, a 40-track D64 and images with error bytes included. `geos-disk-patch.test.js` and `geos-boot.test.js` run the
 GEOS installer and boot-file reader on synthetic boot disks. `write-back.test.js` steps the write-back policy through
 idle periods, failed syncs and a close. `menu-disk.test.js` lists directories and loads files the way the TR menu does,

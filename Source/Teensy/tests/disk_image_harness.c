@@ -19,20 +19,34 @@
 // disk_image_harness partition validate|scratch|wild|replace|append|copy (wild: a scratch whose entry says 39/30 and 65535 blocks): a D81 with a file and a 1581 partition (type 5, 10/0-12/39)
 //   whose first sector's bytes 0/1 name the file's first sector; prints "<op>=<rc> free=<before>,<after> run=<blocks of it in use>
 //   file=<0|1> files=<n>".
-// disk_image_harness growfail d64: a full directory grows for a ninth file, over a sector of old data, with every write of the
+// disk_image_harness growfail d64|dnp: a full directory grows for a ninth file, over a sector of old data, with every write of the
 //   save failing in turn; prints how many did, the blocks lost and the times the directory did not list its eight files.
-// disk_image_harness scratchfail d64: a scratch with every write failing in turn; prints how
+// disk_image_harness scratchfail d64|dnp: a scratch (dnp: also a directory's removal) with every write failing in turn; prints how
 //   many did and the times an entry was left whose blocks the BAM shows free.
-// disk_image_harness validateread d64|d81: validates a disk with a 20-block file while its first, then its third sector cannot be
-//   read, then is marked bad in an error table, and with its third sector linking to track 255 (which neither has);
-//   then a disk with a REL file whose first side sector (d81: super side sector) cannot be read;
+// disk_image_harness validateread d64|d81|dnp: validates a disk with a 20-block file while its first, then its third sector cannot be
+//   read, then is marked bad in an error table, and with its third sector linking to track 255 (a D64 or D81 has none, nor this dnp);
+//   then a disk with a REL file whose first side sector (d81, dnp: super side sector) cannot be read;
 //   prints "first=<rc>,<0|1> third=<rc>,<0|1> marked=<rc>,<0|1> link=<rc> side=<rc>,<0|1>" (1: the image is as it was).
-// disk_image_harness validategeos d64|d71|d81: validates a GEOS disk with a sequential and a VLIR file and a second VLIR file on the
-//   border sector;
+// disk_image_harness validategeos d64|d71|d81|dnp: validates a GEOS disk with a sequential and a VLIR file and a second VLIR file on the
+//   border sector (dnp: the same again in a sub-directory);
 //   then a disk of files that only look like GEOS files, or link off the disk, and a header with a border sector but no GEOS signature,
 //   then that header signed, with its border sector off the disk;
 //   prints "validate=<rc> bam=<0|1> record=<rc>,<0|1> others=<rc>,<0|1> offdisk=<rc>,<0|1>" (1: the image is as it was; on the first
 //   its BAM has the info blocks, records and borders taken; record: one of its VLIR records cannot be read).
+// disk_image_harness dnp OP: a CMD native partition laid out by hand (not by the engine's own format), then:
+//   sectors: 255 tracks, the most a partition has; prints "sectors=<n>".
+//   blocks: allocates and frees 1/64 and 9/1; prints the BAM bytes and what a taken block's allocation answers.
+//   wrap: with room only at 1/70 and in 1/35-1/63, saves a file from the last track, then one that does not fit.
+//   grow: fills the root's and a sub-directory's first sector; prints where each grew to and the DIR entry's block count.
+//   limit: a directory of 254 sectors, all full; prints what the check and a save answer and that nothing was written.
+//   badlinks: a directory sector the BAM shows free, links into the BAM, round in a loop and to nowhere, then a sub-directory whose
+//     link to its entry names another's; prints the errors and both entries' block counts after it grew.
+//   patterns: "*" with a DIR entry first in the directory, for scratch and for copy.
+//   format: the engine's quick and full format against the hand-made partition; prints "quick=<0|1> full=<0|1> root=<0|1>".
+//   validate: 70 tracks, nested directories, an unclosed file and a scrambled BAM; prints whether the BAM comes back.
+//   badtree: a directory that holds itself, then two files with one chain that loops; prints the errors and that the BAM is as it was.
+//   dirs: makes, enters and removes directories, with each refusal.
+//   dirfail: every write of d64_dir_make failing in turn; prints how many did and that no block was lost.
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -321,6 +335,80 @@ static int Partition(const char *Op)
    return 0;
 }
 
+// A blank native partition as VICE's format leaves it: 1/0-1/34 used, every other bit set
+static int BlankDnp(d64_t *Disk, uint8_t *Data, unsigned Tracks)
+{
+   uint8_t *Header = Data + 256, *Bam = Data + 2 * 256;
+
+   memset(Data, 0, Tracks * 65536u);
+   Header[0] = 1; Header[1] = 34; Header[2] = 'H';
+   memset(Header + 4, 0xA0, 25);
+   memcpy(Header + 4, "TEST", 4); memcpy(Header + 0x16, "TR", 2); memcpy(Header + 0x19, "1H", 2);
+   Header[0x20] = Header[0x21] = 1;
+   memset(Bam, 0xFF, 32 * 256);
+   memset(Bam, 0, 32 + 4);
+   Bam[2] = 'H'; Bam[3] = (uint8_t)~'H'; Bam[4] = 'T'; Bam[5] = 'R'; Bam[6] = 0xC0; Bam[8] = (uint8_t)Tracks;
+   Bam[32 + 4] = 0x1F;
+   Data[34 * 256 + 1] = 0xFF;
+   d64_mem_init(&Mem, Data, Tracks * 65536u);
+   if (d64_open_mem_dnp(Disk, &Mem)) return 1;
+   MemWrite = Disk->write;
+   Disk->write = CountedWrite;
+   FailIn = 0;
+   return 0;
+}
+
+static int DnpSectors(void)
+{
+   uint8_t *Data = (uint8_t *)malloc(255 * 65536u);
+   d64_t Disk;
+
+   if (!Data || BlankDnp(&Disk, Data, 255)) return 1;
+   printf("sectors=%d\n", d64_sectors(&Disk));
+   free(Data);
+   return 0;
+}
+
+static uint8_t *DnpBam(uint8_t Track) { return Image + 2 * 256 + Track * 32; }
+
+static int DnpBlocks(void)
+{
+   d64_t Disk;
+   uint8_t Nt, Ns;
+
+   if (BlankDnp(&Disk, Image, 10)) return 1;
+   int Before = d64_blocks_free(&Disk);
+   int First = d64_block_alloc(&Disk, 1, 64, &Nt, &Ns), Second = d64_block_alloc(&Disk, 9, 1, &Nt, &Ns);
+   printf("alloc=%d,%d bits=%02x,%02x free=%d,%d", First, Second, DnpBam(1)[8], DnpBam(9)[0], Before, d64_blocks_free(&Disk));
+   int Taken = d64_block_alloc(&Disk, 1, 64, &Nt, &Ns);
+   printf(" taken=%d,%u/%u", Taken, Nt, Ns);
+   First = d64_block_free(&Disk, 1, 64); Second = d64_block_free(&Disk, 9, 1);
+   printf(" freed=%d,%d bits=%02x,%02x\n", First, Second, DnpBam(1)[8], DnpBam(9)[0]);
+   return 0;
+}
+
+static int DnpWrap(void)
+{
+   uint8_t Data[300];
+   d64_t Disk;
+   d64_wfile_t Out;
+   d64_entry_t Entry;
+   uint8_t Block[D64_SECTOR];
+
+   Fill(Data, sizeof Data, 1);
+   if (BlankDnp(&Disk, Image, 3)) return 1;
+   memset(DnpBam(1) + 8, 0, 24); memset(DnpBam(2), 0, 64);
+   d64_block_free(&Disk, 3, 255);
+   if (Save(&Disk, "END", Data, 10)) return 1;
+   d64_block_free(&Disk, 1, 70);
+   if (d64_append(&Disk, "END", &Out) || d64_write(&Disk, &Out, Data + 10, 290) != 290 || d64_close_write(&Disk, &Out)) return 1;
+   if (d64_find(&Disk, "END", &Entry) != 1 || d64_block_read(&Disk, Entry.track, Entry.sector, Block)) return 1;
+   printf("first=%u/%u next=%u/%u same=%d", Entry.track, Entry.sector, Block[0], Block[1], Same(&Disk, "END", Data, 300));
+   printf(" full=%d free=%d allocatable=%d\n", d64_create(&Disk, "MORE", 2, 0, &Out), d64_blocks_free(&Disk),
+          d64_blocks_allocatable(&Disk));
+   return 0;
+}
+
 static int SaveMany(d64_t *Disk, char Letter, int Count)
 {
    char Name[3] = { Letter, 0, 0 };
@@ -332,9 +420,216 @@ static int SaveMany(d64_t *Disk, char Letter, int Count)
    return 0;
 }
 
+static int DnpGrow(void)
+{
+   d64_t Disk;
+   d64_dir_t It;
+   d64_entry_t Entry;
+   uint8_t t = 0, s = 0, Header[D64_SECTOR];
+
+   if (BlankDnp(&Disk, Image, 3) || d64_dir_make(&Disk, "SUB") || SaveMany(&Disk, 'R', 7)) return 1;
+   int Room = d64_dir_room(&Disk, &t, &s);
+   if (SaveMany(&Disk, 'S', 1)) return 1;
+   printf("room=%d root=%u/%u", Room, Image[34 * 256], Image[34 * 256 + 1]);
+   if (d64_dir_enter(&Disk, "SUB") || SaveMany(&Disk, 'T', 9) || d64_block_read(&Disk, Disk.hdr_t, Disk.hdr_s, Header)) return 1;
+   const uint8_t *First = Image + (Header[0] - 1) * 65536u + Header[1] * 256u;
+   printf(" sub=%u/%u->%u/%u check=%d files=%d", Header[0], Header[1], First[0], First[1], d64_dir_check(&Disk, &t, &s), Files(&Disk));
+   d64_dir_root(&Disk);
+   if (d64_dir_first(&Disk, &It) || d64_dir_next(&Disk, &It, &Entry) != 1) return 1;
+   printf(" type=%02x blocks=%u files=%d\n", Entry.type, Entry.blocks, Files(&Disk));
+   return 0;
+}
+
+static int DnpLimit(void)
+{
+   static uint8_t Before[sizeof Image];
+   d64_t Disk;
+   d64_wfile_t Out;
+   uint8_t t, s;
+   char Name[17];
+
+   if (BlankDnp(&Disk, Image, 12)) return 1;
+   for (int i = 0; i < 254 * 8; i++)
+   {
+      snprintf(Name, sizeof Name, "F%d", i);
+      if (Save(&Disk, Name, (const uint8_t *)"X", 1)) return 1;
+   }
+   memcpy(Before, Image, sizeof Image);
+   int Room = d64_dir_room(&Disk, &t, &s), Create = d64_create(&Disk, "MORE", 2, 0, &Out);
+   printf("room=%d create=%d files=%d same=%d\n", Room, Create, Files(&Disk), !memcmp(Before, Image, sizeof Image));
+   return 0;
+}
+
+static int DnpBadLinks(void)
+{
+   d64_t Disk;
+   uint8_t t, s;
+
+   if (BlankDnp(&Disk, Image, 3) || SaveMany(&Disk, 'F', 8)) return 1;
+   DnpBam(1)[34 / 8] |= 0x80 >> 34 % 8;
+   int Free = d64_dir_room(&Disk, &t, &s);
+   Image[34 * 256] = 1; Image[34 * 256 + 1] = 2;
+   int Bam = d64_dir_check(&Disk, &t, &s);
+   Image[34 * 256 + 1] = 34;
+   int Loop = d64_dir_check(&Disk, &t, &s);
+   Image[256] = 0;
+   int None = d64_dir_check(&Disk, &t, &s);
+   printf("free=%d bam=%d loop=%d none=%d", Free, Bam, Loop, None);
+
+   if (BlankDnp(&Disk, Image, 3) || d64_dir_make(&Disk, "SUB") || d64_dir_make(&Disk, "SUB2") || d64_dir_enter(&Disk, "SUB")) return 1;
+   Image[(Disk.hdr_t - 1) * 65536u + Disk.hdr_s * 256u + 0x26] = 34;   // SUB2's slot
+   if (SaveMany(&Disk, 'G', 9)) return 1;
+   printf(" parent=%u,%u files=%d\n", Image[34 * 256 + 30], Image[34 * 256 + 32 + 30], Files(&Disk));
+   return 0;
+}
+
+static int DnpPatterns(void)
+{
+   static const char *const Any[] = { "*" };
+   uint8_t Data[600];
+   d64_t Disk;
+   d64_entry_t Entry;
+
+   Fill(Data, sizeof Data, 5);
+   if (BlankDnp(&Disk, Image, 3)) return 1;
+   int Before = d64_blocks_free(&Disk);
+   if (d64_dir_make(&Disk, "SUB") || Save(&Disk, "F", Data, sizeof Data)) return 1;
+   int Copy = d64_copy(&Disk, "COPY", Any, 1), Copied = Same(&Disk, "COPY", Data, sizeof Data);
+   int Scratched = d64_scratch(&Disk, "*");
+   d64_dir_t It;
+   if (d64_dir_first(&Disk, &It) || d64_dir_next(&Disk, &It, &Entry) != 1) return 1;
+   printf("copy=%d,%d scratch=%d left=%s,%d entry=%d used=%d\n", Copy, Copied, Scratched, Entry.name, Files(&Disk),
+          d64_scratch_entry(&Disk, &Entry), Before - d64_blocks_free(&Disk));
+   return 0;
+}
+
+static int DnpFormat(void)
+{
+   static uint8_t Blank[12 * 65536];
+   d64_t Disk;
+
+   if (BlankDnp(&Disk, Image, 12)) return 1;
+   memcpy(Blank, Image, sizeof Blank);
+   int Root = 1, Match[2];
+   for (int Full = 0; Full < 2; Full++)
+   {
+      if (Save(&Disk, "F", Blank, 3000) || d64_dir_make(&Disk, "SUB") || d64_dir_enter(&Disk, "SUB")) return 1;
+      if (d64_format(&Disk, "TEST", Full ? "TR" : NULL)) return 1;
+      Root &= Disk.hdr_t == 1 && Disk.hdr_s == 1;
+      Match[Full] = !memcmp(Image, Blank, Full ? sizeof Blank : 35 * 256u);   // a quick one leaves the data area
+   }
+   printf("quick=%d full=%d root=%d\n", Match[0], Match[1], Root);
+   return 0;
+}
+
+static int DnpValidate(void)
+{
+   static uint8_t Data[8000], Good[32 * 256];
+   const unsigned Tracks = 70;
+   uint8_t *Big = (uint8_t *)malloc(Tracks * 65536u);
+   d64_t Disk;
+   d64_wfile_t Out;
+   d64_rel_t Rel;
+
+   Fill(Data, sizeof Data, 11);
+   if (!Big || BlankDnp(&Disk, Big, Tracks)) return 1;
+   memset(Big + 512 + 32 + 8, 0, 64 * 32 - 8);                   // from here on everything lands on track 65 and up, past the first part
+   if (d64_dir_make(&Disk, "A") || d64_dir_enter(&Disk, "A") || SaveMany(&Disk, 'F', 9)) return 1;
+   if (d64_dir_make(&Disk, "B") || d64_dir_enter(&Disk, "B") || Save(&Disk, "DEEP", Data, sizeof Data)) return 1;
+   if (d64_rel_create(&Disk, "REL", 100, &Rel) || d64_rel_extend(&Disk, &Rel, 400) || d64_rel_flush(&Disk, &Rel)) return 1;
+   d64_dir_up(&Disk);
+   memset(Big + 512 + 32 + 8, 0xFF, 64 * 32 - 8);
+   d64_dir_root(&Disk);
+   if (Save(&Disk, "LOW", Data, sizeof Data)) return 1;
+   memcpy(Good, Big + 512, sizeof Good);
+   if (d64_create(&Disk, "SPLAT", 2, 0, &Out) || d64_write(&Disk, &Out, Data, 1000) != 1000) return 1;
+   for (unsigned i = 32; i < 32 * (Tracks + 1); i++) Big[512 + i] = (uint8_t)(Big[512 + i] * 5 + i);
+   d64_dir_enter(&Disk, "A");
+   int Deleted = d64_validate(&Disk), InA = Files(&Disk);
+   int Bam = !memcmp(Good, Big + 512, sizeof Good);
+   d64_dir_enter(&Disk, "B");
+   int Deep = Same(&Disk, "DEEP", Data, sizeof Data);
+   d64_dir_root(&Disk);
+   printf("validate=%d bam=%d in-use=%d deep=%d root=%d\n", Deleted, Bam, InA, Deep, Files(&Disk));
+   free(Big);
+   return 0;
+}
+
+static int DnpBadTree(void)
+{
+   static uint8_t Bam[32 * 256];
+   d64_t Disk;
+   d64_entry_t Entry;
+   uint8_t Block[D64_SECTOR];
+
+   if (BlankDnp(&Disk, Image, 3) || d64_dir_make(&Disk, "SELF")) return 1;
+   Image[34 * 256 + 3] = 1; Image[34 * 256 + 4] = 1;            // the DIR entry leads to the root, which holds it
+   memcpy(Bam, Image + 512, sizeof Bam);
+   int Self = d64_validate(&Disk), Same1 = !memcmp(Bam, Image + 512, sizeof Bam);
+   int Remove = d64_dir_remove(&Disk, "SELF");
+   if (BlankDnp(&Disk, Image, 3) || Save(&Disk, "F", Image, 600) || d64_find(&Disk, "F", &Entry) != 1) return 1;
+   if (d64_block_read(&Disk, 1, 66, Block)) return 1;
+   Block[0] = Entry.track; Block[1] = Entry.sector;
+   if (d64_block_write(&Disk, 1, 66, Block)) return 1;
+   memcpy(Bam, Image + 512, sizeof Bam);
+   int Loop = d64_validate(&Disk), Same2 = !memcmp(Bam, Image + 512, sizeof Bam);
+   printf("self=%d,%d remove=%d loop=%d,%d\n", Self, Same1, Remove, Loop, Same2);
+   return 0;
+}
+
+static int DnpDirs(void)
+{
+   d64_t Disk;
+   char Name[17], Id[3], Dos[3];
+
+   if (BlankDnp(&Disk, Image, 3)) return 1;
+   int Before = d64_blocks_free(&Disk);
+   int Make = d64_dir_make(&Disk, "ONE"), Again = d64_dir_make(&Disk, "ONE"), Bad = d64_dir_make(&Disk, "O*");
+   if (d64_dir_enter(&Disk, "ONE") || d64_dir_make(&Disk, "TWO") || d64_dir_enter(&Disk, "TWO")) return 1;
+   if (d64_header(&Disk, Name, Id, Dos)) return 1;
+   printf("make=%d,%d,%d two=%s,%s,%s", Make, Again, Bad, Name, Id, Dos);
+   int Up = d64_dir_up(&Disk), Empty = d64_dir_remove(&Disk, "TWO");
+   int Gone = d64_dir_enter(&Disk, "TWO");
+   if (Save(&Disk, "F", Image, 10)) return 1;
+   int UpAgain = d64_dir_up(&Disk), Full = d64_dir_remove(&Disk, "ONE");
+   if (d64_dir_enter(&Disk, "ONE") || d64_scratch(&Disk, "F") != 1) return 1;
+   d64_dir_root(&Disk);
+   d64_lock(&Disk, "ONE", 1);
+   int Locked = d64_dir_remove(&Disk, "ONE");
+   d64_lock(&Disk, "ONE", 0);
+   int Removed = d64_dir_remove(&Disk, "ONE");
+   printf(" up=%d,%d empty=%d gone=%d full=%d locked=%d removed=%d used=%d files=%d\n", Up, UpAgain, Empty, Gone, Full, Locked,
+          Removed, Before - d64_blocks_free(&Disk), Files(&Disk));
+   return 0;
+}
+
+static int DnpDirFail(void)
+{
+   d64_t Disk;
+   int Failed = 0, Lost = 0, Left = 0;
+
+   for (int Nth = 1; ; Nth++)
+   {
+      if (BlankDnp(&Disk, Image, 3)) return 1;
+      int Before = d64_blocks_free(&Disk);
+      FailIn = Nth;
+      int Make = d64_dir_make(&Disk, "SUB");
+      if (FailIn) break;                                        // past its last write
+      Failed += Make < 0;
+      Lost += Before - d64_blocks_free(&Disk);
+      Left += Files(&Disk);
+   }
+   printf("failed=%d lost=%d left=%d\n", Failed, Lost, Left);
+   return 0;
+}
+
+static int BlankKind(d64_t *Disk, const char *Kind)
+{
+   return !strcmp(Kind, "dnp") ? BlankDnp(Disk, Image, 3) : BlankD64(Disk);
+}
+
 static int GrowFail(const char *Kind)
 {
-   if (strcmp(Kind, "d64")) return 2;
    d64_t Disk;
    d64_dir_t It;
    d64_entry_t Entry;
@@ -343,8 +638,8 @@ static int GrowFail(const char *Kind)
 
    for (int Nth = 1; ; Nth++)
    {
-      if (BlankD64(&Disk) || SaveMany(&Disk, 'F', 8)) return 1;
-      const uint8_t t = 18, First = 1, Next = 4;
+      if (BlankKind(&Disk, Kind) || SaveMany(&Disk, 'F', 8)) return 1;
+      const uint8_t t = Disk.fmt == D64_FMT_DNP ? 1 : 18, First = t == 1 ? 34 : 1, Next = t == 1 ? 35 : 4;
       memset(Image + d64_sector_offset(&Disk, t, Next), 0xEE, 256);
       int Before = d64_blocks_free(&Disk);
       FailIn = Nth;
@@ -367,20 +662,37 @@ static int ScratchFail(const char *Kind)
    d64_t Disk;
    int Failed = 0, Crossed = 0;
 
-   if (strcmp(Kind, "d64")) return 2;
    Fill(Data, sizeof Data, 7);
-   for (int Nth = 1; ; Nth++)
-   {
-      if (BlankD64(&Disk) || Save(&Disk, "X", Data, sizeof Data)) return 1;
-      int Before = d64_blocks_free(&Disk);
-      FailIn = Nth;
-      int Result = d64_scratch(&Disk, "X");
-      if (FailIn) break;
-      Failed += Result < 0;
-      Crossed += Files(&Disk) && d64_blocks_free(&Disk) != Before;
-   }
+   for (int Dir = 0; Dir <= !strcmp(Kind, "dnp"); Dir++)
+      for (int Nth = 1; ; Nth++)
+      {
+         if (BlankKind(&Disk, Kind) || (Dir ? d64_dir_make(&Disk, "X") : Save(&Disk, "X", Data, sizeof Data))) return 1;
+         int Before = d64_blocks_free(&Disk);
+         FailIn = Nth;
+         int Result = Dir ? d64_dir_remove(&Disk, "X") : d64_scratch(&Disk, "X");
+         if (FailIn) break;
+         Failed += Result < 0;
+         Crossed += Files(&Disk) && d64_blocks_free(&Disk) != Before;
+      }
    printf("failed=%d crossed=%d\n", Failed, Crossed);
    return 0;
+}
+
+static int Dnp(const char *Op)
+{
+   if (!strcmp(Op, "sectors")) return DnpSectors();
+   if (!strcmp(Op, "blocks")) return DnpBlocks();
+   if (!strcmp(Op, "wrap")) return DnpWrap();
+   if (!strcmp(Op, "grow")) return DnpGrow();
+   if (!strcmp(Op, "limit")) return DnpLimit();
+   if (!strcmp(Op, "badlinks")) return DnpBadLinks();
+   if (!strcmp(Op, "patterns")) return DnpPatterns();
+   if (!strcmp(Op, "format")) return DnpFormat();
+   if (!strcmp(Op, "validate")) return DnpValidate();
+   if (!strcmp(Op, "badtree")) return DnpBadTree();
+   if (!strcmp(Op, "dirs")) return DnpDirs();
+   if (!strcmp(Op, "dirfail")) return DnpDirFail();
+   return 2;
 }
 
 static int NewDisk(const char *Kind)
@@ -441,15 +753,15 @@ static int ReadButOne(void *Ctx, uint8_t Track, uint8_t Sector, uint8_t *Buf)
 static int ValidateRead(const char *Kind)
 {
    static uint8_t Data[20 * 254], Good[sizeof Image], Errors[3200];
-   const int D81 = !strcmp(Kind, "d81");
+   const int Dnp = !strcmp(Kind, "dnp"), D81 = !strcmp(Kind, "d81");
    uint8_t Block[D64_SECTOR], t[3], s[3];
    d64_t Disk;
    d64_entry_t Entry;
    d64_rel_t Rel;
 
-   if (!D81 && strcmp(Kind, "d64")) return 2;
+   if (!Dnp && !D81 && strcmp(Kind, "d64")) return 2;
    Fill(Data, sizeof Data, 17);
-   if (BlankImage(&Disk, D81 ? 819200 : 174848)) return 1;
+   if (Dnp ? BlankDnp(&Disk, Image, 3) : BlankImage(&Disk, D81 ? 819200 : 174848)) return 1;
    if (Save(&Disk, "F", Data, sizeof Data) || d64_find(&Disk, "F", &Entry) != 1) return 1;
    t[0] = Entry.track; s[0] = Entry.sector;
    for (int i = 0; i < 2; i++)
@@ -480,7 +792,7 @@ static int ValidateRead(const char *Kind)
    if (d64_block_write(&Disk, t[2], s[2], Block)) return 1;
    printf("link=%d ", d64_validate(&Disk));
 
-   if (BlankImage(&Disk, D81 ? 819200 : 174848)) return 1;
+   if (Dnp ? BlankDnp(&Disk, Image, 3) : BlankImage(&Disk, D81 ? 819200 : 174848)) return 1;
    if (d64_rel_create(&Disk, "R", 100, &Rel) || d64_rel_extend(&Disk, &Rel, 40) || d64_rel_flush(&Disk, &Rel)) return 1;
    if (d64_find(&Disk, "R", &Entry) != 1) return 1;
    memcpy(Good, Image, sizeof Good);
@@ -586,11 +898,12 @@ static int GeosDirectory(d64_t *Disk, uint8_t HeaderTrack, uint8_t HeaderSector)
 static int ValidateGeos(const char *Kind)
 {
    static uint8_t Good[sizeof Image];
-   const int D81 = !strcmp(Kind, "d81");
+   const int Dnp = !strcmp(Kind, "dnp"), D81 = !strcmp(Kind, "d81");
    d64_t Disk;
 
-   if (BlankImage(&Disk, D81 ? 819200 : !strcmp(Kind, "d71") ? 349696 : 174848)) return 1;
-   if (GeosDirectory(&Disk, D81 ? 40 : 18, 0)) return 1;
+   if (Dnp ? BlankDnp(&Disk, Image, 3) : BlankImage(&Disk, D81 ? 819200 : !strcmp(Kind, "d71") ? 349696 : 174848)) return 1;
+   if (GeosDirectory(&Disk, Dnp ? 1 : D81 ? 40 : 18, Dnp ? 1 : 0)) return 1;
+   if (Dnp && (d64_dir_make(&Disk, "SUB") || d64_dir_enter(&Disk, "SUB") || GeosDirectory(&Disk, Disk.hdr_t, Disk.hdr_s))) return 1;
    memcpy(Good, Image, sizeof Good);
    int Result = d64_validate(&Disk);
    printf("validate=%d bam=%d ", Result, !memcmp(Good, Image, sizeof Good));
@@ -604,9 +917,9 @@ static int ValidateGeos(const char *Kind)
    Result = d64_validate(&Disk);
    printf("record=%d,%d ", Result, !memcmp(Good, Image, sizeof Good));
 
-   if (BlankImage(&Disk, D81 ? 819200 : !strcmp(Kind, "d71") ? 349696 : 174848)) return 1;
+   if (Dnp ? BlankDnp(&Disk, Image, 3) : BlankImage(&Disk, D81 ? 819200 : !strcmp(Kind, "d71") ? 349696 : 174848)) return 1;
    if (LookAlikes(&Disk)) return 1;
-   uint8_t *Header = Image + d64_sector_offset(&Disk, D81 ? 40 : 18, 0);
+   uint8_t *Header = Image + d64_sector_offset(&Disk, Dnp ? 1 : D81 ? 40 : 18, Dnp ? 1 : 0);
    Header[GEOS_BORDER] = FREE_TRACK; Header[GEOS_BORDER + 1] = FREE_SECTOR;   // and no signature
    memcpy(Good, Image, sizeof Good);
    Result = d64_validate(&Disk);
@@ -636,5 +949,6 @@ int main(int argc, char **argv)
    if (argc == 3 && !strcmp(argv[1], "validategeos")) return ValidateGeos(argv[2]);
    if (argc == 3 && !strcmp(argv[1], "growfail")) return GrowFail(argv[2]);
    if (argc == 3 && !strcmp(argv[1], "scratchfail")) return ScratchFail(argv[2]);
+   if (argc == 3 && !strcmp(argv[1], "dnp")) return Dnp(argv[2]);
    return 2;
 }
