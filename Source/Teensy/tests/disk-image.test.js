@@ -126,3 +126,42 @@ test('the exact open takes only those sizes, and nothing between them', { skip }
   };
   for (const [size, expected] of Object.entries(sizes)) assert.equal(runHarness('exact', size), expected, `${size} bytes`);
 });
+
+// Each write of the operation fails in turn
+for (const [kind, scratches] of [['d64', 4]]) {
+  test(`${kind}: a full directory whose growing fails keeps its files, and loses no block`, { skip }, () => {
+    assert.equal(runHarness('growfail', kind), 'failed=7 lost=0 broken=0');
+  });
+  test(`${kind}: a scratch that fails partway leaves no entry whose blocks are free`, { skip }, () => {
+    assert.equal(runHarness('scratchfail', kind), `failed=${scratches} crossed=0`);
+  });
+}
+
+for (const kind of ['d64', 'd71', 'd81']) {
+  test(`${kind}: validate keeps the info blocks and VLIR records of GEOS files, those on the border sector included, and nothing for a file that is no GEOS file`, { skip }, () => {
+    assert.equal(runHarness('validategeos', kind), 'validate=0 bam=1 record=-1,1 others=0,1 offdisk=0,1');
+  });
+}
+
+for (const kind of ['d64', 'd81']) {
+  test(`${kind}: validate stops at a sector it cannot read and changes nothing, but a link off the disk only ends its file`, { skip }, () => {
+    assert.equal(runHarness('validateread', kind), 'first=-1,1 third=-1,1 marked=-11,1 link=0 side=-1,1');
+  });
+}
+
+// A 1581 partition is a run of sectors whose first bytes are the partition's own data, not links
+const PARTITION = [
+  ['validate keeps all its sectors', 'validate', 'validate=0 free=3037,3037 run=120 file=1 files=2'],
+  ['scratch frees its sectors and no others', 'scratch', 'scratch=1 free=3037,3157 run=0 file=1 files=1'],
+  ['scratch stays on the disk and off the directory track, whatever the entry says', 'wild',
+    'wild=1 free=-4,3037 run=120 file=1 files=1'],
+  ['"@:" over it frees its sectors and no others', 'replace', 'replace=0 free=3037,3156 run=0 file=1 files=2'],
+  ['append refuses it as no file', 'append', 'append=-9 free=3037,3037 run=120 file=1 files=2'],
+  ['copy refuses it as no file', 'copy', 'copy=-9 free=3037,3037 run=120 file=1 files=2'],
+];
+
+for (const [what, op, expected] of PARTITION) {
+  test(`d81 partition: ${what}`, { skip }, () => {
+    assert.equal(runHarness('partition', op), expected);
+  });
+}

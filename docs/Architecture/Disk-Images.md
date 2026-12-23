@@ -67,6 +67,26 @@ Refusals come before the first write, so a refused image is unchanged:
 | `d64_dir_room`, only when no slot is free | a directory sector the BAM shows free (growing the directory could hand it out again), or no sector the directory can grow into |
 | `d64_blocks_allocatable` | fewer sectors than the file and its info block need. It counts, per track, the smaller of the BAM count and the free bits: exactly what the allocator can hand out, so a BAM whose count disagrees with its bitmap is no longer refused but cannot run the write out of room partway. |
 
+## Validate and unreadable sectors
+
+`d64_validate` stops with the error when a sector of a file cannot be read, or an image's error table marks it bad, and
+does not write the BAM. Going on would mark the rest of that file free while the directory still lists it, and the next
+save could overwrite it. VICE stops too. A link to a track or sector the disk does not have only ends its file here,
+where VICE stops for that as well.
+
+A GEOS file has sectors no chain from its directory entry reaches: its info block and, for a VLIR file, its records. Files
+on the deskTop's border are in a directory sector only the header links to. `d64_validate` keeps all of them. It goes by the
+entry's GEOS file type, not by the disk's signature, and takes a header's border sector wherever `GEOS` starts the signature:
+the rest is spelled `format V1.0` or `format v1.0`, and VICE frees the files' records under the second. Scratching a GEOS file
+frees only its chain, as a CBM drive does; the next validate gets the rest back.
+
+## D81 partitions
+
+A 1581 partition is a directory entry of type 5 (CBM) that gives a first sector and a length: a run of sectors in a row
+rather than a chain, so nothing in it is read as a link. `d64_validate` keeps the whole run, and scratching the entry or
+replacing it with `@:` frees it. Append and copy refuse one with `D64_E_TYPE`. The engine does not look inside: what a
+partition holds, a directory of its own included, is not listed or validated.
+
 ## Writes reach the card
 
 A caller that keeps an image file open writes sectors into it as they come and syncs the file itself. `WriteBack.h`
