@@ -37,7 +37,7 @@ function run(board, lines) {
 }
 
 // a picked set (EEPROM layout): one TDrive bit
-const MIDI = 1, SWIFT = 2, REU = 4, GEORAM = 8, MOUSE = 16, TDRIVE = 32, DEBUG = 256, KREPL = 512, KBDOUT = 1024;
+const MIDI = 1, SWIFT = 2, REU = 4, GEORAM = 8, MOUSE = 16, TDRIVE = 32, DEBUG = 256, KREPL = 512, KBDOUT = 1024, TASKSW = 2048;
 // a running set (IOS_Run): TDrive as its KERNAL or the agent
 const KERNAL = 32, AGENT = 64;
 const DATEL = 0, SEQUENTIAL = 1, PASSPORT = 2, NAMESOFT = 3;
@@ -46,7 +46,7 @@ const TAGENT = 0x20;    // cfg: always run the TDrive agent
 const ALLOW = 0x8000;   // cfg: untested sets allowed
 const SIZE = (v) => v << 8;   // cfg: REU / GeoRAM size
 const TYPES = [DATEL, SEQUENTIAL, PASSPORT, NAMESOFT];
-const ROW = { midi: 0, swift: 1, reu: 2, georam: 3, krepl: 4, tdrive: 5, debug: 6, mouse: 7, untested: 8 };
+const ROW = { midi: 0, swift: 1, reu: 2, georam: 3, krepl: 4, tdrive: 5, debug: 6, mouse: 7, untested: 8, taskswitch: 9 };
 
 const fits = (board, runMask, cfg = DATEL) => run(board, [`fits ${runMask} ${cfg}`])[0] === 'fits';
 const possible = (board, mask, cfg = DATEL) => run(board, [`possible ${mask} ${cfg}`])[0] === 'yes';
@@ -71,16 +71,18 @@ const possibleFirstByte = (board, cfg) => {
   return out;
 };
 
-test('the REU, Kernal Replace and TDrive KERNAL are TR+ only; GeoRAM, Debug and the rest run on both', { skip }, () => {
+test('the REU, Kernal Replace, TDrive KERNAL and Task Switching are TR+ only; GeoRAM, Debug and the rest run on both', { skip }, () => {
   assert.deepEqual(run('tr-plus', ['board', 'runboard']),
-    [String(MIDI | SWIFT | REU | GEORAM | MOUSE | TDRIVE | DEBUG | KREPL), String(MIDI | SWIFT | REU | GEORAM | MOUSE | KERNAL | AGENT | DEBUG | KREPL)]);
+    [String(MIDI | SWIFT | REU | GEORAM | MOUSE | TDRIVE | DEBUG | KREPL | TASKSW),
+      String(MIDI | SWIFT | REU | GEORAM | MOUSE | KERNAL | AGENT | DEBUG | KREPL | TASKSW)]);
   assert.deepEqual(run('tr', ['board', 'runboard']),
     [String(MIDI | SWIFT | GEORAM | MOUSE | TDRIVE | DEBUG), String(MIDI | SWIFT | GEORAM | MOUSE | AGENT | DEBUG)]);
-  for (const bit of [REU, KREPL]) assert.ok(!possible('tr', bit), `bit ${bit} on the TR`);
+  for (const bit of [REU, KREPL, TASKSW]) assert.ok(!possible('tr', bit), `bit ${bit} on the TR`);
+  for (const m of LISTED) assert.ok(possible('tr-plus', m | TASKSW, ALLOW), `Task Switching beside ${m}, like Debug`);
   assert.ok(!fits('tr', KERNAL), 'no TDrive KERNAL on the TR');
   for (const board of ['tr', 'tr-plus']) {
     assert.ok(!possible(board, KBDOUT), 'USB Keyboard Out has a bit but no handler yet');
-    for (const bit of [0x40, 0x80, 0x800]) assert.ok(!possible(board, bit), `reserved bit ${bit}`);
+    for (const bit of [0x40, 0x80, 0x1000]) assert.ok(!possible(board, bit), `reserved bit ${bit}`);
   }
 });
 
@@ -151,7 +153,10 @@ test('with untested sets allowed, each row steps through its settings, skipping 
   assert.deepEqual(stepsAny('tr', 0, 0, ROW.tdrive, 2), [`${TDRIVE} 0`, '0 0'], 'the TR: Agent or Off');
   assert.deepEqual(stepsAny('tr', 0, 0, ROW.reu, 1), ['0 0'], 'the TR: no REU');
   assert.deepEqual(stepsAny('tr-plus', MIDI | TDRIVE, DATEL, ROW.debug, 2), [`${MIDI | TDRIVE | DEBUG} ${DATEL}`, `${MIDI | TDRIVE} ${DATEL}`]);
-  assert.deepEqual(stepsAny('tr-plus', 0, 0, 9, 1), ['0 0'], 'no row past p');
+  assert.deepEqual(stepsAny('tr-plus', 0, 0, 10, 1), ['0 0'], 'no row past r');
+  assert.deepEqual(stepsAny('tr-plus', TDRIVE | SWIFT, 0, ROW.taskswitch, 2), [`${TDRIVE | SWIFT | TASKSW} 0`, `${TDRIVE | SWIFT} 0`],
+    'Task Switching beside a tested set, like Debug');
+  assert.deepEqual(stepsAny('tr', 0, 0, ROW.taskswitch, 1), ['0 0'], 'the TR: no Task Switching');
 });
 
 test('only sets run on hardware are offered, unless untested ones are allowed', { skip }, () => {
@@ -159,6 +164,9 @@ test('only sets run on hardware are offered, unless untested ones are allowed', 
     `status ${TDRIVE | REU} 0`, `status ${TDRIVE | SWIFT | DEBUG} 0`, `status ${SWIFT | REU} 0`, `status ${TDRIVE | SWIFT} ${TAGENT}`,
     `status ${MIDI | SWIFT} ${PASSPORT}`]),
   ['3', '3', '3', '3', '3', '3', '1', '1', '0'], 'none or one service, the listed running sets (Debug aside) are tested');
+  assert.deepEqual(run('tr-plus', [`status ${TDRIVE | SWIFT | REU | TASKSW | DEBUG} 0`, `status ${TASKSW} 0`, `status ${SWIFT | REU | TASKSW} 0`]),
+    ['3', '3', '1'], 'Task Switching only watches, so it leaves a set as tested as it was');
+  assert.deepEqual(run('tr', [`status ${TASKSW} 0`]), ['0'], 'the TR has no Task Switching');
   assert.deepEqual(run('tr', [`status ${TDRIVE} 0`, `status ${TDRIVE | SWIFT} 0`]), ['3', '1'], 'the TR lists single services only');
   assert.deepEqual(steps('tr-plus', TDRIVE | SWIFT, 0, ROW.reu, 2), [`${TDRIVE | SWIFT | REU} 0`, `${TDRIVE | SWIFT} 0`]);
   assert.deepEqual(steps('tr-plus', SWIFT, 0, ROW.reu, 1), [`${SWIFT} 0`], 'SwiftLink + REU alone is untested');
@@ -175,33 +183,34 @@ test('only sets run on hardware are offered, unless untested ones are allowed', 
 
 test('the settings fields: Special IO On / Off, then each row in key order, each a fixed width', { skip }, () => {
   const size = Number(run('tr-plus', ['describesize'])[0]);
-  const widths = [3, 13, 3, 3, 3, 3, 6, 3, 3, 5];
+  const widths = [3, 13, 3, 3, 3, 3, 6, 3, 3, 5, 3];
   const parse = (line) => {
     const fields = [...line.matchAll(/"([^"]*)"/g)].map((m) => m[1]);
     assert.equal(Number(line.split(' ').at(-1)), size, 'the fields fill IOS_DescribeSize');
     assert.deepEqual(fields.map((f) => f.length), widths);
     return fields.map((f) => f.trimEnd());
   };
-  //                                                          a      h MIDI          i SwiftLink  j REU  k GeoRAM  l KRepl  m TDrive  n Debug  o Mouse  p untested
+  //                                                          a      h MIDI          i SwiftLink  j REU  k GeoRAM  l KRepl  m TDrive  n Debug  o Mouse  p untested  r Task Switching
   assert.deepEqual(parse(run('tr-plus', [`describe 1 ${TDRIVE | SWIFT} ${PASSPORT}`])[0]),
-    ['On', '--', 'Web', 'Off', '--', '--', 'Auto', 'Off', '--', 'Hide'], 'beside a tested pair, only the REU and Debug keep it tested');
+    ['On', '--', 'Web', 'Off', '--', '--', 'Auto', 'Off', '--', 'Hide', 'Off'],
+    'beside a tested pair, only the REU, Debug and Task Switching keep it tested');
   assert.deepEqual(parse(run('tr-plus', [`describe 1 ${TDRIVE | SWIFT} ${PASSPORT | ALLOW}`])[0]),
-    ['On', '--', 'Web', 'Off', '--', 'Off', 'Auto', 'Off', 'Off', 'Allow']);
+    ['On', '--', 'Web', 'Off', '--', 'Off', 'Auto', 'Off', 'Off', 'Allow', 'Off']);
   assert.deepEqual(parse(run('tr-plus', [`describe 1 ${MIDI | MOUSE | TDRIVE} ${PASSPORT | ALLOW}`])[0]),
-    ['On', 'Passport/Sent', '--', '--', '--', 'Off', 'Auto', 'Off', 'On', 'Allow'], 'beside Kernal Replace the agent leaves Passport\'s registers alone');
-  assert.deepEqual(parse(run('tr-plus', [`describe 1 ${REU | KREPL | DEBUG} ${DATEL | ALLOW}`])[0]),
-    ['On', '--', 'Off', 'On', '--', 'On', 'Off', 'On', 'Off', 'Allow'], 'beside the REU and Kernal Replace, TDrive as the agent');
+    ['On', 'Passport/Sent', '--', '--', '--', 'Off', 'Auto', 'Off', 'On', 'Allow', 'Off'], 'beside Kernal Replace the agent leaves Passport\'s registers alone');
+  assert.deepEqual(parse(run('tr-plus', [`describe 1 ${REU | KREPL | DEBUG | TASKSW} ${DATEL | ALLOW}`])[0]),
+    ['On', '--', 'Off', 'On', '--', 'On', 'Off', 'On', 'Off', 'Allow', 'On'], 'beside the REU and Kernal Replace, TDrive as the agent');
   assert.deepEqual(parse(run('tr-plus', [`describe 1 ${SWIFT} ${NOWEB}`])[0])[2], 'On');
   assert.deepEqual(parse(run('tr-plus', [`describe 1 ${TDRIVE} ${TAGENT}`])[0])[6], 'Agent');
   assert.deepEqual(parse(run('tr', [`describe 0 ${TDRIVE} ${NAMESOFT}`])[0]),
-    ['Off', '--', '--', '--', '--', '--', 'Agent', 'Off', '--', 'Hide']);
+    ['Off', '--', '--', '--', '--', '--', 'Agent', 'Off', '--', 'Hide', '--']);
 });
 
-test('the settings page prints the ten fields where they fit on the line', { skip }, () => {
+test('the settings page prints the eleven fields where they fit on the line', { skip }, () => {
   const asm = fs.readFileSync(path.join(import.meta.dirname, '..', '..', 'C64', 'SettingsMenu', 'source', 'Pg_TRSettings.asm'),
     'utf8');
   const calls = [...asm.matchAll(/^(?:\+)?\s*\+MultiIOField\s+(\d+),\s*(\d+)/gm)].map((m) => [Number(m[1]), Number(m[2])]);
-  const widths = [3, 13, 3, 3, 3, 3, 6, 3, 3, 5];
+  const widths = [3, 13, 3, 3, 3, 3, 6, 3, 3, 5, 3];
   assert.equal(calls.length, widths.length);
   calls.forEach(([, col], i) => assert.ok(col + widths[i] <= 40, `field ${i} at column ${col}`));
   const seen = new Set();
@@ -340,15 +349,17 @@ test('the descriptor reads TR, then the running set in the EEPROM layout, with T
 
 test('saved bytes that were never written, from another layout, or a set that cannot run here, run nothing', { skip }, () => {
   for (const board of ['tr', 'tr-plus']) {
-    assert.deepEqual(run(board, ['saved 255 255 255 255', 'saved 0 0 0 0', 'saved 0 8 0 0', 'saved 64 0 0 0']),
+    assert.deepEqual(run(board, ['saved 255 255 255 255', 'saved 0 0 0 0', 'saved 0 16 0 0', 'saved 64 0 0 0']),
       [`0 ${NOWEB | TAGENT | 0x40 | ALLOW}`, '0 0', '0 0', '0 0'],
       'unwritten bytes or reserved bits; a reserved MIDI type and an unused size read as none');
     assert.deepEqual(run(board, ['saved 0 1 0 0']), [`${DEBUG} 0`], 'Debug lives in the second byte');
     assert.deepEqual(run(board, [`saved ${MIDI} 0 4 0`, `saved ${MIDI} 0 ${0x18 | SEQUENTIAL} 0`]),
       [`${MIDI} 0`, `${MIDI} ${NOWEB | SEQUENTIAL}`], 'a reserved MIDI type is Datel; reserved SwiftLink bits are dropped');
   }
-  assert.deepEqual(run('tr-plus', [`saved 0 2 0 0`, `saved ${0x20 | 0x40} 0 0 0`, `saved ${0x20 | 0x80} 0 0 0`]),
-    [`${KREPL} 0`, '0 0', '0 0'], 'Kernal Replace in the second byte; the old layout\'s TDrive Agent and Kernal Replace bits run nothing');
+  assert.deepEqual(run('tr-plus', [`saved 0 2 0 0`, `saved ${0x20 | 0x40} 0 0 0`, `saved ${0x20 | 0x80} 0 0 0`, 'saved 0 8 0 0']),
+    [`${KREPL} 0`, '0 0', '0 0', `${TASKSW} 0`],
+    'Kernal Replace and Task Switching in the second byte; the old layout\'s TDrive Agent and Kernal Replace bits run nothing');
+  assert.deepEqual(run('tr', ['saved 0 8 0 0']), ['0 0'], 'the TR: no Task Switching');
   assert.deepEqual(run('tr-plus', [`saved ${REU} 0 0 7`, `saved ${REU} 0 0 3`, `saved ${REU} 0 0 ${0x80 | 14}`, `saved ${GEORAM} 0 0 0`]),
     [`${REU} ${SIZE(7)}`, `${REU} 0`, `${REU} ${ALLOW | SIZE(14)}`, `${GEORAM} 0`], 'sizes 7-14 are kept, 1-6 read as autosize');
   assert.deepEqual(run('tr', [`saved ${TDRIVE} 0 0 0`, 'saved 0 2 0 0']), [`${TDRIVE} 0`, '0 0'], 'the TR: TDrive as the agent; no Kernal Replace');

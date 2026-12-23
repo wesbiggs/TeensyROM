@@ -289,11 +289,22 @@ void loop()
       if (VidTODClksKnown & rvtcC128) SetMachineInfoStr(); //the menu has reported, so the string exists: keep it current
    }
 
+#ifdef Fab04_FullDMACapable
+   if (TS_RestorePending()) TS_Poll();  //a snapshot launched from the menu: restore it once its loader runs (TaskSwitch.c)
+#endif
+
    if (BtnPressed)
    {
       CmdChannel->print("Button detected\n"); 
       SetLEDOn;
+#ifdef Fab04_FullDMACapable
+      const bool MenuBtn = (BtnPressed == BtnPressedMenuBtn);
+#endif
       BtnPressed=false;
+#ifdef Fab04_FullDMACapable
+      //the TR's own button, with Task Switching in the running set: snapshot the program before the menu takes the C64
+      if (MenuBtn && TS_ButtonSnapshot()) RemoteLaunched = false;  //the menu opens on the snapshots instead
+#endif
       IO1[rwRegIRQ_CMD] = ricmdNone; //just to be sure, should already be 0/none
       if (RemoteLaunched)
       {
@@ -469,6 +480,9 @@ FLASHMEM void SetUpMainMenuROM()
    nfcState &= ~nfcStateBitPaused; //clear paused bit in case paused by time critical function
    
    FreeCrtChips();
+#ifdef Fab04_FullDMACapable
+   TS_Stop();
+#endif
 #ifdef Fab04_REU
    FreeREU();
 #endif

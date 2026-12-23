@@ -211,6 +211,20 @@ FLASHMEM void HandleExecution()
             DoUnzip(sourceFS, FullFilePath);
             return;
          }
+
+         if (MenuSelCpy.ItemType == rtFileTRS)  //a Task Switching snapshot: a loader PRG starts as usual, then the snapshot goes over it
+         {
+#ifdef Fab04_FullDMACapable
+            char FullFilePath[MaxNamePathLength];
+            
+            FullPathToSelected(FullFilePath, sizeof FullFilePath, MenuSelCpy.Name);
+            if (!TS_PrepareRestore(sourceFS, FullFilePath, &MenuSelCpy)) return;
+            break;  //the loader is in RAM_Image, on to the PRG transfer below
+#else
+            SendMsgPrintfln("Restoring a snapshot needs a TR+");
+            return;
+#endif
+         }
          
          if (MenuSelCpy.ItemType == rtDirectory)
          {  //edit path as needed and load the new directory from SD/USB
@@ -435,6 +449,9 @@ FLASHMEM void HandleExecution()
          CartLoaded=true;
          break;      
       case rtFilePrg:
+#ifdef Fab04_FullDMACapable
+         if (!TS_RestorePending()) strlcpy(TS_LaunchName, MenuSelCpy.Name, sizeof TS_LaunchName);  //names a snapshot (TaskSwitch.c)
+#endif
          if (RunsInC128Mode(MenuSelCpy.Code_Image, MenuSelCpy.Size))
          {
             LaunchC128BasicPrg(MenuSelCpy.Code_Image, MenuSelCpy.Size);

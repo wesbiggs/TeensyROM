@@ -64,7 +64,7 @@ extern "C" FASTRUN IMXRT_REGISTER32_t *usb1_prime_in_phi2_window()
 
 FASTRUN void isrButton()
 {
-   BtnPressed = true;
+   BtnPressed = BtnPressedMenuBtn;  //true like every other way to the menu; the value says it was the button (Task Switching)
 }
 
 #ifndef MinimumBuild 

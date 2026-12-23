@@ -213,6 +213,7 @@ void FreeCrtChips();
       "d81",  rtD81,
       "reu",  rtFileREU,
       "zip",  rtFileZip,
+      "trs",  rtFileTRS,
 #ifdef VM_EXTENSIONS_ENABLED
       "trh",  rtFileTRH,
 #endif

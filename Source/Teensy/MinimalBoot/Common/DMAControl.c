@@ -310,6 +310,16 @@ FLASHMEM bool HoldC64()
    return WaitForDMAState(DMA_S_TransferReady, DMA_HANDSHAKE_CEILING_mS);
 }
 
+// One more transfer while HoldC64 or an earlier transfer keeps the computer stopped, which it still is after.  For a caller that
+// changes the mapping between transfers (Task Switching flips Ultimax, TaskSwitch.c), where the CPU must not run in between.
+FLASHMEM bool HeldDMA(DMA_Trans_RnW RnW, uint16_t StartAddr, uint8_t *Buffer, uint32_t Length)
+{
+   if (DMA_State != DMA_S_TransferReady && DMA_State != DMA_S_TransferComplete) return false;
+   SetUpDMA(RnW, StartAddr, Buffer, Length, DMA_ADDR_INCREMENT);
+   DMA_State = DMA_S_TransferExecuting;
+   return WaitForDMAState(DMA_S_TransferComplete, DMATransferCeilingmS(Length));
+}
+
 // A slice on a live C64 starts within DMA_TIMEOUT_CYCLES (~5 mS), so this holds a job to about
 // what its slice cap allows even on a bus that makes every handshake run to its own ceiling.
 #define DMA_SPANS_CEILING_mS  (C64SlicesMax * 5 + 1000)
@@ -346,15 +356,21 @@ FASTRUN void SampleStoreWatch(uint16_t Address, bool R_Wn)
    }
 }
 
+// Task Switching's shadow (TaskSwitch.c) holds fBusSnoopLate for as long as its program runs, and calls this after itself.
+void (*volatile fBusSnoopLateOwner)(uint16_t Address, bool R_Wn) = NULL;
+void (*volatile fBusSnoopLateNext)(uint16_t Address, bool R_Wn) = NULL;
+
 // The watch takes fBusSnoopLate, which isrPHI2 calls after the handlers, so it runs beside whatever holds
-// fBusSnoop, except on a cycle that holder takes: isrPHI2 leaves before the slot.  Masked so isrPHI2 never
-// sees the new address with the old watch state.
+// fBusSnoop, except on a cycle that holder takes: isrPHI2 leaves before the slot.  Beside Task Switching's
+// shadow it takes the slot after it instead.  Masked so isrPHI2 never sees the new address with the old watch state.
 MASKEDRUN void SampleWatchStart(uint16_t Address)
 {
    __disable_irq();
-   if (fBusSnoopLate != &SampleStoreWatch || SampleStoreAddr != Address) SampleHaveLast = false;
+   const bool Shared = fBusSnoopLateOwner != NULL && fBusSnoopLate == fBusSnoopLateOwner;
+   void (*volatile *Slot)(uint16_t, bool) = Shared ? &fBusSnoopLateNext : &fBusSnoopLate;
+   if (*Slot != &SampleStoreWatch || SampleStoreAddr != Address) SampleHaveLast = false;
    SampleStoreAddr = Address;
-   fBusSnoopLate = &SampleStoreWatch;
+   *Slot = &SampleStoreWatch;
    __enable_irq();
 }
 
@@ -362,6 +378,7 @@ MASKEDRUN void SampleWatchStop()
 {
    __disable_irq();
    if (fBusSnoopLate == &SampleStoreWatch) fBusSnoopLate = NULL;
+   if (fBusSnoopLateNext == &SampleStoreWatch) fBusSnoopLateNext = NULL;
    SampleLockArmed = SampleHaveLast = false;
    __enable_irq();
 }

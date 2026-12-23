@@ -345,6 +345,7 @@ const uint8_t OutputPins[] = {
                             
 #define ReadGPIO8           (*(volatile uint32_t *)IMXRT_GPIO8_ADDRESS)
 #define ReadButton          (ReadGPIO8 & CORE_PIN31_BITMASK)
+#define BtnPressedMenuBtn   2  //BtnPressed from the TR's own button (isrButton); anything else sets it to true
 #define ReadDotClkDebug     (ReadGPIO8 & CORE_PIN28_BITMASK)
                             
 #define ReadGPIO9           (*(volatile uint32_t *)IMXRT_GPIO9_ADDRESS)

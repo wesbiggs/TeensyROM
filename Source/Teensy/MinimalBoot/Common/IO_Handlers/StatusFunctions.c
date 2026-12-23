@@ -412,6 +412,16 @@ FLASHMEM void UpDirectory()
    }
 }
 
+FLASHMEM void ShowSnapshotsDir()
+{  //Shift+RUN/STOP in the menu, from any source: Task Switching's snapshots (TaskSwitch.c), on the SD card
+   IO1[rWRegCurrMenuWAIT] = rmtSD;
+   if (SDBegin() && !SD.exists("/Snapshots")) SD.mkdir("/Snapshots");
+   strcpy(DriveDirPath, "/Snapshots");
+   LoadDirectory(&SD);  //a missing card shows as its one entry, as for F3
+   IO1[rwRegCursorItemOnPg] = 0;
+   IO1[rwRegPageNumber]     = 1;
+}
+
 FLASHMEM void SetCursorToItemNum(uint16_t ItemNum)
 {
    IO1[rwRegPageNumber] = ItemNum/MaxItemsPerPage +1;
@@ -1653,6 +1663,7 @@ void (*StatusFunction[])() = //match RegStatusTypes order
    &DeleteSelectedFile,  // rsDeleteFile
    &PlaySidInHost,       // rsOpenInHost
    &MultiIOChange,       // rsMultiIOChange
+   &ShowSnapshotsDir,    // rsSnapshotsDir
 };
 static_assert(sizeof(StatusFunction) / sizeof(StatusFunction[0]) == rsNumStatusTypes,
               "StatusFunction[] / RegStatusTypes count mismatch");

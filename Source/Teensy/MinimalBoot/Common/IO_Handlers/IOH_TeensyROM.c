@@ -243,6 +243,7 @@ extern void EEPwriteNBuf(uint16_t addr, const uint8_t* buf, uint16_t len);
 extern void EEPwriteStr(uint16_t addr, const char* buf);
 extern bool LoadFile(FS *sourceFS, const char* FilePath, StructMenuItem* MyMenuItem);
 extern bool SDFullInit();
+extern bool SDBegin();
 extern bool USBFileSystemWait();
 extern void MountDxxFile();
 extern void EEPRemoteLaunch(uint16_t eepAdNameToLaunch);
@@ -1049,6 +1050,9 @@ void IO1Hndlr_TeensyROM(uint8_t Address, bool R_Wn)
                   break;
                case rCtlOpenInHostWAIT:
                   IO1[rwRegStatus] = rsOpenInHost; //work this in the main code
+                  break;
+               case rCtlSnapshotsDirWAIT:
+                  IO1[rwRegStatus] = rsSnapshotsDir; //work this in the main code
                   break;
                case rCtlMakeStrWAIT_First ... rCtlMakeStrWAIT_Last:
                   IO1[wRegControl] = Data; //preserve for later use

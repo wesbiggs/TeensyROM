@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // "Multi IO" Special IO: runs the services in a set together. With None, it is all the Special IO list holds, so the settings page
 // shows it as Special IO On / Off (key a). The set is two bytes in EEPROM (eepAdMultiIOMask1, eepAdMultiIOMask2: MIDI, SwiftLink,
-// REU, GeoRAM, USB Mouse, TDrive, Debug, Kernal Replace, USB Keyboard Out, see RegMultiIOBits), its settings two more
+// REU, GeoRAM, USB Mouse, TDrive, Debug, Kernal Replace, USB Keyboard Out, Task Switching, see RegMultiIOBits), its settings two more
 // (eepAdMultiIOCfg1, eepAdMultiIOCfg2: the MIDI type, SwiftLink's browser, how TDrive runs, the REU / GeoRAM size, untested sets
 // allowed). The settings page steps each service (keys h-p, RegMultiIORows). MultiIOMask holds the running set (IOS_Run), with
 // TDrive as its KERNAL or the agent.
@@ -214,6 +214,10 @@ FLASHMEM void InitHndlr_MultiIO()
       MIO_IO2Fn[10] = &UsbKbd_IO2;
       InitHndlr_UsbKbd();
    }
+#endif
+#ifdef Fab04_FullDMACapable
+   if (Mask & mioTaskSwitch) TS_Start();   // the shadow of the write-only registers, for the TR button's snapshot
+   else TS_Stop();
 #endif
    if (Mask & mioDebug)
    {

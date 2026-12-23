@@ -143,6 +143,9 @@ struct stcIOHandlers
    #ifdef USB_MIDI_SERIAL_KEYBOARD
       #include "IO_Handlers/IOH_UsbKbd.c"    //after IOServices.h (the descriptor), before IOH_MultiIO.c
    #endif
+   #ifdef Fab04_FullDMACapable
+      #include "IO_Handlers/TaskSwitch.c"    //Multi IO's Task Switching; needs IOH_KernalReplace.c and IOH_TeensyROM.c, before IOH_MultiIO.c
+   #endif
       #include "IO_Handlers/IOH_MultiIO.c"   //needs every service's handler above
       #include "IO_Handlers/IOH_ASID.c"
 #endif
