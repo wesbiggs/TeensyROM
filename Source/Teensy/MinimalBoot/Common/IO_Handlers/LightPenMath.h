@@ -287,6 +287,18 @@ static inline void LightPen_TouchToPen(const LightPenTouchCal &C, int32_t RawX, 
    Y = LightPen_TouchAxis(RawY, C.RawY, C.PenY);
 }
 
+// A touch on the text window's grid, as the TR's USB mouse registers serve it to a GEOS driver:
+//  X in 2-pixel steps (0-159, a $D013 step from the window's left edge), Y in lines (0-199)
+static inline void LightPen_TouchScreen(const LightPenTouchCal &C, int32_t RawX, int32_t RawY, uint8_t &X2, uint8_t &Y)
+{
+   int32_t PX, PY;
+   LightPen_TouchToPen(C, RawX, RawY, PX, PY);
+   PX -= LightPen_TextLeftX;
+   PY -= LightPen_TextTopLine;
+   X2 = (uint8_t)(PX < 0 ? 0 : PX > 159 ? 159 : PX);
+   Y = (uint8_t)(PY < 0 ? 0 : PY > 199 ? 199 : PY);
+}
+
 // The calibration as it is saved, in 4 bytes: each touch's X and Y as a share of the panel's range,
 //  0-255.  On a 16384 by 9600 panel a step is 64 by 38 units, under one $D013 step and about one
 //  line.  All zero, as a settings reset leaves them, is none; a usable calibration can't be all zero
