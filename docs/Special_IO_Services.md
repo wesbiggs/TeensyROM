@@ -10,16 +10,21 @@ Prototype. Special IO is now **On** or **Off**. While it is On, the services pic
 ▐i▌ SwiftLink:On   ▐l▌Kernal Repl:Off
 ▐j▌       REU:--   ▐m▌     TDrive:Auto
 ▐k▌    GeoRAM:--   ▐n▌      Debug:Off
+
+    ▐p▌  Untested IO combos: Hide
+  ▐q/Q▌        TR+ REU Size: Auto (RAM)
+    ▐r▌      Task Switching: Off
 ```
 
 - **a** (or **A**) switches Special IO On or Off. Off runs no Special IO; the rows below turn dark grey but keep their settings, so On brings them back.
-- **h-o** step one row to its next setting: MIDI Off, Datel/Siel, Sequential, Passport/Sent, Namesoft IRQ; SwiftLink Off, On (a terminal), Web (with the browser); the REU Off and On (its size is the saved one, autosize unless set otherwise, so the page names none); TDrive Off, Auto (its KERNAL, or the agent beside Kernal Replace), Agent (always the agent on a C64); the rest Off and On. A setting that can't run beside the rest, or that would leave a set no one has tested while untested sets are hidden, is skipped, and `--` marks a row with no setting but Off that is offered. Each step is saved. While Special IO is Off, h-p change nothing.
+- **h-o** (and **r**) step one row to its next setting: MIDI Off, Datel/Siel, Sequential, Passport/Sent, Namesoft IRQ; SwiftLink Off, On (a terminal), Web (with the browser); the REU Off and On (its size is the saved one, autosize unless set otherwise, so the page names none); TDrive Off, Auto (its KERNAL, or the agent beside Kernal Replace), Agent (always the agent on a C64); the rest Off and On. A setting that can't run beside the rest, or that would leave a set no one has tested while untested sets are hidden, is skipped, and `--` marks a row with no setting but Off that is offered. Each step is saved. While Special IO is Off, h-p change nothing.
 - **p** (Untested IO combos) is Hide or Allow: whether sets that fit but haven't been run on hardware are offered (see Tested sets below). Hide while the set is an untested one clears it.
 - On a TR the REU and Kernal Replace always show `--`, and TDrive steps Off, Agent.
 - Kernal Replace still loads the file picked with Shift-K below. It and TDrive KERNAL both serve the KERNAL from the bus snoop, so beside Kernal Replace TDrive runs as the agent.
 - Debug logs the IO accesses as before and answers none, so it runs beside anything. Its USB MIDI monitor stays off while MIDI is on, since both use the USB MIDI ports.
+- **r** (Task Switching, TR+ only, `--` on a TR) is Off or On. With it on, the TR button saves a snapshot of the running program to `SD:/Snapshots` before the menu comes back ([Task_Switching.md](Task_Switching.md)). It answers no register, so like Debug it runs beside any set and leaves a tested set tested.
 
-The firmware sends the ten fields (`rsstMultiIO`); the page holds the keys and labels.
+The firmware sends the eleven fields (`rsstMultiIO`); the page holds the keys and labels.
 
 ## The Special IO list
 
@@ -34,7 +39,7 @@ Wes's layout (Dec 22 2026). EEPROM 4235-4240 belong to MPE.TRH.
 | Address | Name | Bits |
 |---|---|---|
 | 4241 | `eepAdMultiIOMask1` | $01 MIDI, $02 SwiftLink, $04 REU (TR+), $08 GeoRAM, $10 USB Mouse In, $20 TDrive; $C0 reserved |
-| 4242 | `eepAdMultiIOMask2` | $01 Debug, $02 Kernal Replace (TR+), $04 USB Keyboard Out (no Settings row yet); $F8 reserved |
+| 4242 | `eepAdMultiIOMask2` | $01 Debug, $02 Kernal Replace (TR+), $04 USB Keyboard Out (no Settings row yet), $08 Task Switching (TR+); $F0 reserved |
 | 4243 | `eepAdMultiIOCfg1` | $07 MIDI: 0 Datel/Siel, 1 Sequential, 2 Passport/Sent, 3 Namesoft IRQ, 4-7 reserved. $18 SwiftLink: 0 Turbo/Modem with the browser, $08 no browser, $10/$18 reserved. $E0 TDrive: $20 always use the agent on a C64, $40 DMA (when ready; nothing reads it yet), $80 reserved |
 | 4244 | `eepAdMultiIOCfg2` | $0F REU / GeoRAM size: 0 autosize, 7-14 = 128 KB-16 MB (2^(10+value) bytes), 1-6 and 15 unused. $80 untested sets allowed (key p) for now, since the layout gives it no bit yet. $70 reserved |
 | 4245 | `eepAdTDriveSD` | $1F device number of the SD unit, 0 automatic or 8-30; $E0 reserved |
@@ -74,7 +79,7 @@ IO map, offsets in IO1 ($DE00) and IO2 ($DF00), following the Multi IO layout (a
 | Multi IO descriptor | none | $38-$3D, whatever the set (below); $3E-$3F free |
 | TDrive KERNAL | $0A-$11 mailbox | $80-$FF window |
 | TDrive Agent | $0A-$FF, its code | $40-$47 mailbox, $80-$FF window |
-| Kernal Replace, Debug | none | none |
+| Kernal Replace, Debug, Task Switching | none | none |
 
 Every listed set fits this map. The agent's code is 246 bytes, which fills IO1 from $0A to $FF, so its mailbox sits in unclaimed IO2 at $40-$47, not beside the KERNAL build's. Both mailboxes are 8 registers now: TDrive's own ID bytes are gone.
 
