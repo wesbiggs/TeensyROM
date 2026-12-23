@@ -845,8 +845,8 @@ CellHi
    }
 }
 CellOff    !byte 0, 1, 2, 40, 41, 42, 80, 81, 82
-GemColor   !byte 3, 2, 5, 7, 4, 8      ; cyan diamond, red circle, green square, yellow triangle,
-                                       ;  purple hexagon, orange star
+GemColor   !byte 3, 2, 5, 7, 4, 14     ; cyan diamond, red circle, green square, yellow triangle,
+                                       ;  purple hexagon, light blue star
 GemFirst
 !for g, 0, 5 {
    !byte GemChars + g*9
