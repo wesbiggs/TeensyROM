@@ -1,6 +1,6 @@
 ; SPDX-License-Identifier: MIT
 ;
-; Prism Pop: a gem-matching puzzle for the light pen, to show off the TeensyROM+ USB Mouse Light
+; C=jeweled: a gem-matching puzzle for the light pen, to show off the TeensyROM+ USB Mouse Light
 ;  Pen (and any real light pen).
 ;
 ; Tap a gem, then tap one next to it (or drag onto it) to swap them. A swap that lines up three
@@ -24,7 +24,6 @@ BasicEnd
    !src "source/Common.asm"
 
 Charset     = $3800
-SprData     = $3000
 GemChars    = $40             ; screen code of gem 0's first character; each gem takes 9
 Empty       = $ff
 NumGems     = 6
@@ -50,22 +49,9 @@ Start
    lda #$20
    ldx #1
    jsr ClearScreen
-   ldx #62
--  lda CrossSprite,x
-   sta SprData,x
-   dex
-   bpl -
-   lda #SprData/64
-   sta SprPtrs+CursorSpr
-   lda #7
-   sta CursorUpCol
-   lda #1
-   sta CursorDownCol
    jsr SndInit
    jsr PenInit
    jsr RandSeed
-   lda #0                        ; single reads pick the cell, so no dithering
-   jsr SetTRDither
    jsr DrawLabels
 
 NewGame
@@ -714,7 +700,7 @@ DrawFlagged
 DrawLabels
    jsr PrintAt
    !word PanelRow+40*1
-   !scr "prism pop", 0
+   !scr "c=jeweled", 0
    ldx #8
    lda #3
 -  sta ColorRAM+PanelCol+40*1,x

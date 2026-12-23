@@ -113,11 +113,11 @@
     },
     {
       "name": "LightPenGames",
-      "description": "Two light pen demo games, Prism Pop (gem matching) and Loaf Lob (catapult): .prg files to load with the USB Mouse Light Pen Special IO or a real light pen; not embedded in the firmware",
+      "description": "Two light pen demo games, C=jeweled (gem matching) and Angry Breads (catapult): .prg files to load with a light pen Special IO or a real light pen; not embedded in the firmware",
       "dir": "Source/C64/LightPenGames",
       "steps": [
-        { "assembler": "acme", "source": "source/PrismPop.asm", "output": "PrismPop.prg", "format": "cbm", "report": "PrismPopReport", "labels": "PrismPopLabels" },
-        { "assembler": "acme", "source": "source/LoafLob.asm", "output": "LoafLob.prg", "format": "cbm", "report": "LoafLobReport", "labels": "LoafLobLabels" }
+        { "assembler": "acme", "source": "source/CJeweled.asm", "output": "CJeweled.prg", "format": "cbm", "report": "CJeweledReport", "labels": "CJeweledLabels" },
+        { "assembler": "acme", "source": "source/AngryBreads.asm", "output": "AngryBreads.prg", "format": "cbm", "report": "AngryBreadsReport", "labels": "AngryBreadsLabels" }
       ],
       "headers": []
     },

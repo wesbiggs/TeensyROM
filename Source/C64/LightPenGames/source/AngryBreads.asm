@@ -1,6 +1,6 @@
 ; SPDX-License-Identifier: MIT
 ;
-; Loaf Lob: a catapult game for the light pen, to show off the TeensyROM+ USB Mouse Light Pen
+; Angry Breads: a catapult game for the light pen, to show off the TeensyROM+ USB Mouse Light Pen
 ;  (and any real light pen).
 ;
 ; Press on the loaf in the sling, pull it back and let go: it flies the opposite way, harder the
@@ -12,9 +12,9 @@
 ;  clamped to 40 pixels each way; the launch speed is 2.5 times the pull, in sixteenths of a pixel
 ;  a frame, so a full pull leaves at 6.25 pixels a frame.
 ;
-; The pull's X is the mean of the last 8 latches. On a TR+ the game turns the TR's dithering on,
-;  which makes those 8 average to the mouse's aim to 2 pixels instead of the 8-pixel steps of a
-;  single strike; with a real pen the mean smooths its jitter.
+; The pull's X is the mean of the last 8 latches. With the TR+'s dithering on, those 8 average to
+;  the aim to 2 pixels instead of the 8-pixel steps of a single strike; with it off, or a real pen,
+;  the mean smooths the jitter.
 ;
 ; Positions are in sprite coordinates (the text area is X 24-343, Y 50-249), kept in sixteenths
 ;  of a pixel for the flight.
@@ -39,10 +39,9 @@ BasicEnd
 }
 
 SprData     = $3000
-SprCursor   = SprData
-SprLoaf     = SprData+$40
-SprBin      = SprData+$80
-SprDot      = SprData+$c0
+SprLoaf     = SprData
+SprBin      = SprData+$40
+SprDot      = SprData+$80
 BinSpr      = 0               ; the bin is sprite 0 so it sits in front of the loaf
 LoafSpr     = 1
 DotSpr0     = 2               ; sprites 2-6 are the aiming dots
@@ -75,9 +74,7 @@ Start
    lda #$15                      ; screen $0400, the ROM's upper case characters
    sta VIC_MemPtr
    ldx #63
--  lda CrossSprite,x
-   sta SprCursor,x
-   lda LoafSprite,x
+-  lda LoafSprite,x
    sta SprLoaf,x
    lda BinSprite,x
    sta SprBin,x
@@ -85,8 +82,6 @@ Start
    sta SprDot,x
    dex
    bpl -
-   lda #SprCursor/64
-   sta SprPtrs+CursorSpr
    lda #SprLoaf/64
    sta SprPtrs+LoafSpr
    lda #SprBin/64
@@ -102,15 +97,9 @@ Start
    sta VIC_SprCol0+LoafSpr
    lda #11
    sta VIC_SprCol0+BinSpr
-   lda #0
-   sta CursorUpCol
-   lda #1
-   sta CursorDownCol
    jsr SndInit
    jsr PenInit
    jsr RandSeed
-   lda #TR_Dither
-   jsr SetTRDither
 
 NewGame
    lda #0
@@ -844,14 +833,14 @@ DrawLevel
    jsr ClearScreen
    jsr PrintAt
    !word Screen+1
-   !scr "loaf lob", 0
+   !scr "angry breads", 0
    jsr PrintAt
-   !word Screen+12
+   !word Screen+15
    !scr "level   of 6", 0
    lda Level                     ; one digit: "level 1 of 6"
    clc
    adc #$31
-   sta Screen+18
+   sta Screen+21
    jsr PrintAt
    !word Screen+28
    !scr "loaves", 0
