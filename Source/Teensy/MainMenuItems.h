@@ -54,6 +54,8 @@
 #include "TRMenuFiles/ROMs/MouseTest.prg.h"
 #ifdef Fab04_FullDMACapable
 #include "TRMenuFiles/ROMs/LightPenTest.prg.h"
+#include "TRMenuFiles/ROMs/AngryBreads.prg.h"
+#include "TRMenuFiles/ROMs/CJeweled.prg.h"
 #endif
 #include "TRMenuFiles/ROMs/Load8Run.prg.h"
 #include "TRMenuFiles/ROMs/c128basic.prg.h"
@@ -140,7 +142,13 @@ StructMenuItem dirGames[] =
 {
     rtDirectory, IOH_None         , (char*)UpDirString                        , NULL, 0 , //one dir level max, up Dir is always root
     rtFilePrg  , MIO_SwiftLink    , (char*)"Retromate Internet Chess v1.04"   , (uint8_t*)retromate_teensyrom_prg    , sizeof(retromate_teensyrom_prg) ,
+#ifdef Fab04_FullDMACapable
+    rtFilePrg  , IOH_LightPen     , (char*)"Angry Breads"                     , (uint8_t*)AngryBreads_prg            , sizeof(AngryBreads_prg) ,
+#endif
     rtFileCrt  , IOH_None         , (char*)"Beach Head II         256k MC"    , (uint8_t*)Beach_Head_II_crt          , sizeof(Beach_Head_II_crt) ,
+#ifdef Fab04_FullDMACapable
+    rtFilePrg  , IOH_LightPen     , (char*)"C=jeweled"                        , (uint8_t*)CJeweled_prg               , sizeof(CJeweled_prg) ,
+#endif
     rtBin16k   , IOH_None         , (char*)"Dig Dug"                          , (uint8_t*)Dig_Dug_bin                , sizeof(Dig_Dug_bin) ,      
     rtBin16k   , IOH_None         , (char*)"Donkey Kong"                      , (uint8_t*)Donkey_Kong_BIN            , sizeof(Donkey_Kong_BIN) ,      
     rtFileCrt  , IOH_None         , (char*)"Gorf!"                            , (uint8_t*)C64618_Gorf_8000_crt       , sizeof(C64618_Gorf_8000_crt) ,

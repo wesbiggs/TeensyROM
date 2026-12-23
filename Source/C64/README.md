@@ -56,7 +56,7 @@ What gets built, and how, is `tools/c64-projects.json`; the format is described 
 | `Minesweeper` | Minesweeper, played with a 1351 mouse in port 1, a joystick in port 2, or a USB mouse (from the TR menu, or with Special IO USB Mouse In, GeoRAM or REU+USB Mouse/Disk) |
 | `MouseTest` | USB Mouse Test, in the Test+Diags menu: a pointer, button and wheel indicators, and step totals for checking the USB mouse divider |
 | `PETSKEY` | PETSKEY: the C64 or C128 keyboard as a USB keyboard, through the USB Keyboard Out Special IO (the USB-only build of [PETSKEY Remote](https://github.com/wesbiggs/petskey-remote)'s C64 program; `source/gen/` is generated there) |
-| `LightPenGames` | Two light pen demo games, C=jeweled (gem matching) and Angry Breads (catapult): `.prg` files to load with a light pen Special IO (TR+) or a real light pen; not embedded in the firmware, so no header |
+| `LightPenGames` | Two light pen demo games, C=jeweled (gem matching) and Angry Breads (catapult): in the TR+ Games menu with the USB Light Pen Special IO; they also run with a real light pen |
 | `TRCustomBasicCommands` | Custom TR BASIC command extensions (built with KickAssembler) |
 | `v1541Wrapper` | Virtual 1541 wrapper (not currently used by the firmware; its header is still kept current) |
 | `BASIC` | Standalone BASIC `.prg` utilities: nothing to assemble, each is converted to a header |
