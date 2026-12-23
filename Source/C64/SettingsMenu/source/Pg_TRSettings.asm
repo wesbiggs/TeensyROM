@@ -51,9 +51,9 @@ ShowTRSettings:
    lda TblEscC+EscNameColor
    sta $0286  ;set text color
 
-   ;rows 5-9 and 14: Special IO and the Multi IO set. rsstMultiIO holds ten fields, each ending in a 0: Special IO On or Off (a),
-   ;then the setting of each row h-p (Off, On, a MIDI type, a TDrive, or -- where it can't fit beside the rest; p: whether sets
-   ;no one has tested are offered).
+   ;rows 5-9, 14 and 16: Special IO and the Multi IO set. rsstMultiIO holds eleven fields, each ending in a 0: Special IO On or Off
+   ;(a), then the setting of each row h-p and r (Off, On, a MIDI type, a TDrive, or -- where it can't fit beside the rest; p: whether
+   ;sets no one has tested are offered; r: Task Switching, a TR+ service).
    ;Print each field next to its key in turn; while Special IO is Off the settings are kept, and shown in dark grey.
    lda #rsstMultiIO
    sta rwRegSerialString+IO1Port   ;selects message and resets to start of string
@@ -71,6 +71,7 @@ ShowTRSettings:
    +MultiIOField 9, 34  ;n Debug
    +MultiIOField 5, 34  ;o USB Mouse
    +MultiIOField 14, 29 ;p untested sets: Hide / Allow
+   +MultiIOField 16, 29 ;r Task Switching
    lda TblEscC+EscNameColor
    sta $0286  ;set text color back
 
@@ -116,6 +117,13 @@ WaitTRSettingsKey:
    sec
    sbc #'h'
    sta wRegMultiIOToggle+IO1Port ;TR code skips settings that can't fit, and changes nothing while Special IO is Off
+   jsr WaitForTRWaitMsg
+   jmp ShowTRSettings  
+
++  cmp #'r'  ;Task Switching: the row after p, past the REU size keys
+   bne +
+   lda #mrowTaskSwitch
+   sta wRegMultiIOToggle+IO1Port ;as h-p
    jsr WaitForTRWaitMsg
    jmp ShowTRSettings  
 
@@ -193,6 +201,7 @@ MsgTRSettings:
 
    !tx EscC,EscArgSpaces+4, EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "p",   ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, "  Untested IO combos:", ChrReturn
    !tx EscC,EscArgSpaces+2, EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "q/Q", ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, "        TR+ REU Size:", ChrReturn
+   !tx EscC,EscArgSpaces+4, EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "r",   ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, "      Task Switching:", ChrReturn
    ;User Interface/other settings: their own page (Pg_UserInterface.asm)
    !tx 0
 

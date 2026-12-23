@@ -437,6 +437,14 @@ CtlWriteWaitDotsAnyKeyListMenuHighlightCur:
    jsr ListMenuItems ; reprint menu
    jmp HighlightCurrent 
 
++  cmp #ChrRun ;Shift+RUN/STOP: the Task Switching snapshots, SD:/Snapshots
+   bne +
+   lda #rCtlSnapshotsDirWAIT
+   sta wRegControl+IO1Port
+   jsr WaitForTRWaitMsg
+   jsr ListMenuItems ; reprint menu
+   jmp HighlightCurrent
+
 +  cmp #ChrHome ;top of directory
    bne +  
    lda #1  ;first page

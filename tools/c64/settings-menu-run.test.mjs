@@ -60,6 +60,24 @@ test('the TR page offers GeoRAM and the TDrive agent, not the REU, TDrive KERNAL
   assert.deepEqual([sim.mask, field(sim, 8, 34, 6)], [32, 'Agent '], 'one TDrive bit, the agent on the TR');
 });
 
+test('r steps Task Switching beside any set on the TR+, and the TR shows it as --', { skip }, () => {
+  const sim = page('tr-plus');
+  assert.match(sim.screen()[16], /^ {4}.r. {6}Task Switching: Off$/);
+  assert.equal(sim.press('r'), 'idle');
+  assert.equal(sim.mask, 0, 'nothing changes while Special IO is Off');
+  assert.equal(sim.press('a'), 'idle');
+  for (const k of ['j', 'm']) assert.equal(sim.press(k), 'idle');
+  assert.equal(sim.press('r'), 'idle');
+  assert.deepEqual([sim.mask, field(sim, 16, 29), field(sim, 8, 14)], [4 | 32 | 2048, 'On ', 'On '], 'beside a tested set, which stays tested');
+  assert.equal(sim.press('r'), 'idle');
+  assert.deepEqual([sim.mask, field(sim, 16, 29)], [4 | 32, 'Off']);
+  const tr = page('tr');
+  assert.equal(tr.press('a'), 'idle');
+  assert.equal(tr.press('r'), 'idle');
+  assert.deepEqual([tr.mask, field(tr, 16, 29)], [0, '-- ']);
+  assert.ok(!sim.log.some((l) => /scrolled|PLOT/.test(l)), sim.log.join('; '));
+});
+
 // The User Interface/other settings have a page of their own, next after TeensyROM General.
 test('the User Interface/other page holds the settings the General page had, and the USB mouse divider', { skip }, () => {
   const sim = new SettingsSim({ board: 'tr-plus' });
