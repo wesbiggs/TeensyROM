@@ -62,10 +62,14 @@ static const uint8_t TS_Loader[] PROGMEM =
 // ---- On the bus --------------------------------------------------------------------------------------------------------
 
 // The late snoop slot, every cycle while the service runs: a CPU write to the VIC, the SID or a CIA updates the shadow. The bit
-// mask picks pages $D0-$D7 and $DC-$DD; colour RAM, IO1 and IO2 pass. The data was set up well before the late slot.
+// mask picks pages $D0-$D7 and $DC-$DD; colour RAM, IO1 and IO2 pass. The data was set up well before the late slot. From the
+// stub's start to the restored program's first instruction the cycles are the stub's, or a held bus's that float, so they
+// don't count, and thread mode may read and write the shadow then without masking.
 FASTRUN void TS_LateSnoop(uint16_t Address, bool R_Wn)
 {
-   if (!R_Wn && (Address & 0xF000) == 0xD000 && ((0x30FF >> ((Address >> 8) & 0x0F)) & 1))
+   const uint8_t Phase = TS_F.Phase;
+   if (!R_Wn && (Address & 0xF000) == 0xD000 && ((0x30FF >> ((Address >> 8) & 0x0F)) & 1) &&
+       (Phase <= tspPushes || Phase == tspDone))
       TS_ShadowWrite(&TS_Shadow, Address, DataPortWaitRead());
    void (*Next)(uint16_t, bool) = fBusSnoopLateNext;
    if (Next != NULL) Next(Address, R_Wn);
@@ -98,9 +102,10 @@ static MASKEDRUN void TS_SetPhase(uint8_t Phase)
 
 // ---- The service ---------------------------------------------------------------------------------------------------------
 
-FLASHMEM void TS_Start()
+// The masked steps, each its own MASKEDRUN function: a flash cache miss with interrupts masked would hold isrPHI2 off past a
+// bus cycle (Constraints.md), and noinline keeps them out of the FLASHMEM callers.
+static MASKEDRUN void TS_LateInstall()
 {
-   TS_ShadowDefaults(&TS_Shadow, (IO1[wRegVid_TOD_Clks] & rvtcNTSC) != 0);
    __disable_irq();
    if (fBusSnoopLate != &TS_LateSnoop)
    {  // the sample store watch, if a host has it running, moves to the slot after the shadow
@@ -109,17 +114,52 @@ FLASHMEM void TS_Start()
       fBusSnoopLate = &TS_LateSnoop;
    }
    __enable_irq();
-   TS_Running = true;
-   Serial.printf("Task Switching: on\n");
 }
 
-FLASHMEM void TS_Stop()
+static MASKEDRUN void TS_LateRemove()
 {
    __disable_irq();
    if (fBusSnoopLate == &TS_LateSnoop) fBusSnoopLate = fBusSnoopLateNext;
    fBusSnoopLateNext = NULL;
    fBusSnoopLateOwner = NULL;
    __enable_irq();
+}
+
+// The freeze snoop in, holding what it replaces; the stub as the ROMH image, served only on a ROMH cycle, which only Ultimax
+// gives a PRG
+static MASKEDRUN void TS_Arm()
+{
+   __disable_irq();
+   TS_Held = fBusSnoop;
+   HIROM_Mask = TS_StubMask;
+   HIROM_Image = TS_Stub;
+   TS_F.Phase = tspWaitRead;
+   fBusSnoop = &TS_FreezeSnoop;
+   __enable_irq();
+}
+
+// The ROMH image back, and the program's snoop if the freeze snoop still holds the slot (a restore that completed gave it back)
+static MASKEDRUN void TS_Disarm()
+{
+   __disable_irq();
+   TS_F.Phase = tspIdle;
+   if (fBusSnoop == &TS_FreezeSnoop) fBusSnoop = TS_Held;
+   HIROM_Image = TS_SavedHIROM;
+   HIROM_Mask = TS_SavedHIROMMask;
+   __enable_irq();
+}
+
+FLASHMEM void TS_Start()
+{
+   TS_ShadowDefaults(&TS_Shadow, (IO1[wRegVid_TOD_Clks] & rvtcNTSC) != 0);   // the launch's handler swap: no program runs yet
+   TS_LateInstall();
+   TS_Running = true;
+   Serial.printf("Task Switching: on\n");
+}
+
+FLASHMEM void TS_Stop()
+{
+   TS_LateRemove();
    TS_Running = false;
 }
 
@@ -134,13 +174,7 @@ FLASHMEM static bool TS_Freeze()
    TS_Armed = true;
    TS_SavedHIROM = HIROM_Image;
    TS_SavedHIROMMask = HIROM_Mask;
-   __disable_irq();
-   TS_Held = fBusSnoop;
-   HIROM_Mask = TS_StubMask;
-   HIROM_Image = TS_Stub;   // served only on a ROMH cycle, which only Ultimax gives a PRG
-   TS_F.Phase = tspWaitRead;
-   fBusSnoop = &TS_FreezeSnoop;
-   __enable_irq();
+   TS_Arm();
 
    const uint32_t Began = millis();
    while (TS_Phase() != tspReady && millis() - Began < TS_FreezemS);
@@ -157,12 +191,7 @@ FLASHMEM static void TS_EndFreeze()
    TS_Armed = false;
    if (DMA_State != DMA_S_DisableReady) CloseDMA();
    SetResetAssert;
-   __disable_irq();
-   TS_F.Phase = tspIdle;
-   if (fBusSnoop == &TS_FreezeSnoop) fBusSnoop = TS_Held;
-   HIROM_Image = TS_SavedHIROM;
-   HIROM_Mask = TS_SavedHIROMMask;
-   __enable_irq();
+   TS_Disarm();
    SetNMIDeassert;
    SetGameDeassert;
 }
@@ -180,9 +209,7 @@ FLASHMEM static bool TS_ReadIO(TSSnapIO *IO)
       Ok = HeldDMA(DMA_READ, B, IO->CIA[c], 0x0D) && HeldDMA(DMA_READ, B + 0xE, IO->CIA[c] + 0xE, 2) &&
            HeldDMA(DMA_READ, B + 0x8, &Unlatch, 1);
    }
-   __disable_irq();
-   IO->Shadow = TS_Shadow;
-   __enable_irq();
+   IO->Shadow = TS_Shadow;   // the late snoop leaves it alone while the stub runs (TS_LateSnoop)
    return Ok;
 }
 
@@ -347,12 +374,7 @@ FLASHMEM static bool TS_Restore(File &F, uint8_t *Buf)
    TS_IORestore(&IO, &TS_Put, &Ctx);
    if (!Ctx.Ok) return false;
 
-   if (TS_Running && (H.Flags & tsfShadow))
-   {
-      __disable_irq();
-      TS_Shadow = IO.Shadow;
-      __enable_irq();
-   }
+   if (TS_Running && (H.Flags & tsfShadow)) TS_Shadow = IO.Shadow;   // the stub spins: the late snoop leaves it alone
    TS_SetHIRAM(H.DDR, H.Port);
    TS_StubPatchFinal(TS_Stub, &H);
    if (!CloseDMA()) return false;
@@ -394,10 +416,7 @@ FLASHMEM void TS_Poll()
             if (Ok)
             {
                TS_Armed = false;
-               __disable_irq();
-               HIROM_Image = TS_SavedHIROM;
-               HIROM_Mask = TS_SavedHIROMMask;
-               __enable_irq();
+               TS_Disarm();   // the restored program's snoop is back already; this puts back the ROMH image
                return;
             }
             TS_EndFreeze();
