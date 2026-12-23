@@ -92,6 +92,7 @@ stcIOHandlers IOHndlr_LightPenTouch =
   &CycleLightPen,       //called at the end of EVERY c64 cycle
 };
 
+#define LightPen_FlagDither  0x01   // eepAdLightPenFlags bit
 #define LightPen_RegAimX     0
 #define LightPen_RegAimY     1
 #define LightPen_RegStatus   2
@@ -122,7 +123,8 @@ static LightPenGeom LightPen_Geom;
 static volatile uint32_t LightPen_Aim;
 static volatile uint8_t  LightPen_AimX;            // what the aim should latch, for the registers
 static volatile bool     LightPen_Down;
-static volatile bool     LightPen_Dither;          // off at start; the test program's D key turns it on
+static volatile bool     LightPen_Dither;          // saved in EEPROM (eepAdLightPenFlags); the test program's D key toggles it
+static bool              LightPen_DitherSaved;     // what EEPROM holds
 static uint8_t           LightPen_Carry;           // the job's error diffusion carry
 // How many lines before the pen's line to ask for the bus: the safe DMA start can come lines later
 //  than asked, in a read-only loop at the next bad line, sprite fetch or interrupt.  A start that
@@ -149,6 +151,8 @@ static volatile uint8_t LightPen_CalBytes[8];      // LightPen_Cal's panel point
 static uint8_t          LightPen_Saved[4];         // the calibration from EEPROM, for when the panel's range is known
 static bool             LightPen_SavedWaiting;     // LightPen_Saved is still to be applied
 static int32_t          LightPen_Range[4];         // the panel's range: min X, max X, min Y, max Y
+static uint8_t          LightPen_CalToSave[4];     // a calibration for EEPROM, when the bus is quiet
+static bool             LightPen_CalSaveWaiting;
 static int32_t          LightPen_TouchX, LightPen_TouchY;  // the panel's last position
 static uint32_t LightPen_LastStartmS;
 
@@ -361,7 +365,27 @@ FLASHMEM static void LightPen_SaveCal(const LightPenTouchCal *C)
 {
    uint8_t B[4] = { 0, 0, 0, 0 };
    if (C) LightPen_TouchCalToBytes(*C, LightPen_Range[0], LightPen_Range[1], LightPen_Range[2], LightPen_Range[3], B);
-   EEPROM.put(eepAdTouchCal, B);
+   memcpy(LightPen_CalToSave, B, sizeof B);
+   LightPen_CalSaveWaiting = true;
+}
+
+// A flash write holds off interrupts, the PHI2 one too, so EEPROM is written only while no bus job
+//  is pending or wanted and the pen is up
+FLASHMEM static void LightPen_SaveWaiting()
+{
+   if (LightPen_Down || LightPen_Active || LightPen_WantBus) return;
+   if (LightPen_CalSaveWaiting)
+   {
+      LightPen_CalSaveWaiting = false;
+      EEPROM.put(eepAdTouchCal, LightPen_CalToSave);
+   }
+   const bool Dither = LightPen_Dither;
+   if (Dither != LightPen_DitherSaved)
+   {
+      LightPen_DitherSaved = Dither;
+      const uint8_t Flags = EEPROM.read(eepAdLightPenFlags);
+      EEPROM.write(eepAdLightPenFlags, Dither ? Flags | LightPen_FlagDither : Flags & ~LightPen_FlagDither);
+   }
 }
 
 // The calibration's two panel points, as the C64 reads them
@@ -394,7 +418,8 @@ FLASHMEM static void InitLightPenShared()
    LightPen_Active = false;
    LightPen_Status = 0;
    LightPen_Strikes = 0;
-   LightPen_Dither = false;
+   LightPen_DitherSaved = LightPen_Dither = EEPROM.read(eepAdLightPenFlags) & LightPen_FlagDither;
+   LightPen_CalSaveWaiting = false;
    LightPen_Carry = 0;
    LightPen_Leads = LightPenLeads();
    LightPen_Counted = false;
@@ -554,6 +579,7 @@ FLASHMEM void PollLightPen()
    if (LightPen_FromTouch) LightPen_FromPanel(Down, X, Y);
    else LightPen_FromMouse(Down, X, Y);
    LightPen_SetPen(Down, X, Y);
+   LightPen_SaveWaiting();
    const LightPenGeom &G = LightPen_Geom;
 
    static uint32_t LastLogmS;

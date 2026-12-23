@@ -174,7 +174,8 @@ enum InternalEEPROMmap
    eepAdTDriveSD      = 4245, // (1:uint8_t)    TDrive device number of the SD unit: bits 0-4, 0 = automatic or 8-30; bits 5-7 reserved
    eepAdTDriveUSB     = 4246, // (1:uint8_t)    the same for the USB unit (eepAdTDriveSD + 1)
    eepAdTouchCal      = 4247, // (4:uint8_t x4) USB Touchscreen Light Pen calibration: the two touches' X, Y as shares of the panel's range, 0-255; all 0 = none
-   eepAdNext          = 4251, // Next address to be used
+   eepAdLightPenFlags = 4251, // (1:uint8_t)    Light pen settings: bit 0 dithering on
+   eepAdNext          = 4252, // Next address to be used
    eepAdUnused        = eepAdNext, // Reserved for future use, initialized to 0
    eepAdUnusedSize    = (4284-eepAdUnused), //Max size = 4284 (emulated in flash)
 };
