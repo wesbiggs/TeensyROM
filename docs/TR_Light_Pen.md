@@ -30,7 +30,14 @@ A DMA write lands on a whole cycle, so a strike's X moves in steps of 4 in `$D01
 * The CPU is halted from the start to the strike while the pen is down. Where a bad line comes every 8 lines, that is about 10 lines a frame (around 600 cycles). For an aim in the top or bottom border, a program that only reads gives no start after the frame's last bad line, so the lead grows to reach back to it, and the CPU can be halted for up to about 120 lines on PAL (about 7500 cycles, 40% of the frame). An interrupt or a sprite a few lines before the aim cuts that short.
 * A program that only reads, with the screen off and no interrupts, gets no strikes.
 * While the TR holds the bus the CPU sees none of the lines that pass, so a program that waits for `$D012` to equal one line can miss it and stall for as long as the pen is down. A Dec 20 test showed this with the pen in the top rows, where the hold reached back across the test program's line `$FB`. The test program now waits on the VIC's raster flag in `$D019` instead, which latches even while the bus is held; a raster interrupt does the same.
+* No button. A real pen's button, a tip switch or a side button, is on a joystick direction line of control port 1 (usually left, pin 3), which the TR can't reach; it reaches only the pen line (pin 6, CIA1 PB4). So the TR is a pen without a button: a touch or a held mouse button makes it strike, and lifting stops it. A program can read the TR's pen-down bit at `+2`; GEOS's own driver, which reads the button from port 1, sees moves but no clicks.
 * Hardware tests (Dec 19, one C64 with a TR+): the first gave no strikes, as the old job asked for the bus only 24 cycles ahead; the second struck every frame, 8 pixels right of the aim, and now and then crashed to READY. `LightPen_StrikeLate` and the start above answer those two; not yet tested on hardware.
+
+## Programs that also work with a real pen
+A program that reads `$D013`/`$D014` the plain way works with both, with these differences on a real pen and a CRT:
+* A real pen latches whenever it sees a bright enough part of the picture, held against the screen or not, and sees nothing over dark areas. With the TR, a latch means the screen is touched. So don't take "a latch came" as "pressed" alone: read the button too (port 1's direction lines, or the TR's `+2` when the TR's ID is there).
+* Real pens jitter by a few units and sit a few pixels off, by pen and monitor, so average a few reads and let the user calibrate an offset; both are harmless with the TR.
+* Check `$D019` bit 3 to know a read is new, since the latch holds its last value between latches.
 
 ## Registers
 Read-only, at `$DE00` while the handler runs:
