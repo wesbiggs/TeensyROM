@@ -20,6 +20,10 @@
 //  its power adapter is drawn on; the other carries only a WCH device with no touch input.
 //
 // Runs in the USB host's interrupt; PollLightPen reads it with that interrupt masked.
+//  It also tells gestures apart (TouchGesture.h) whatever handler runs: a swipe up from the bottom
+//  border, which takes the TR back to its menu, and taps and sideways swipes for the menu.
+
+#include "TouchGesture.h"
 
 #define LightPenTouch_UsageTip     0x000D0042  // Tip Switch: the finger or pen is on the glass
 #define LightPenTouch_UsageCount   0x000D0054  // Contact Count: fingers down, in a frame's first report
@@ -50,7 +54,7 @@ protected:
    }
    void disconnect_collection(Device_t *) override
    {
-      if (Claimed && --Claimed == 0) { mydevice = NULL; Down = false; Event = true; }
+      if (Claimed && --Claimed == 0) { mydevice = NULL; Down = false; Event = true; TouchGesture_Cancel(Gesture); }
    }
    void hid_input_begin(uint32_t, uint32_t, int lgmin, int lgmax) override
    {
@@ -86,12 +90,36 @@ protected:
             MinY = NewMinY; MaxY = NewMaxY;
          }
          Event = true;
+         const uint8_t G = TouchGesture_Report(Gesture, Down, X, Y, millis(), MinX, MaxX, MinY, MaxY);
+         if (G == TouchGesture_UpFromBottom) SwipeUp = true;
+         else if (G != TouchGesture_None)
+         {
+            MenuGestureX = Gesture.X0;
+            MenuGestureY = Gesture.Y0;
+            MenuGesture = G;
+         }
       }
       GotTip = GotCount = GotX = GotY = false;
    }
 
+   // Gestures (TouchGesture.h), each kept until taken: a swipe up from the bottom border, and the last
+   //  tap or sideways swipe, with where it landed, for the TR menu
+   bool TakeSwipeUp() { const bool S = SwipeUp; SwipeUp = false; return S; }
+   uint8_t TakeMenuGesture(int32_t &GX, int32_t &GY)
+   {
+      const uint8_t G = MenuGesture;
+      GX = MenuGestureX;
+      GY = MenuGestureY;
+      MenuGesture = TouchGesture_None;
+      return G;
+   }
+
 private:
    volatile bool Event = false;
+   volatile bool SwipeUp = false;
+   volatile uint8_t MenuGesture = TouchGesture_None;
+   volatile int32_t MenuGestureX = 0, MenuGestureY = 0;
+   TouchGestureState Gesture;
    uint8_t Claimed = 0;
    bool InReport = false, GotTip = false, GotCount = false, GotX = false, GotY = false, NewDown = false;
    int32_t Count = 0, ItemMin = 0, ItemMax = 0;

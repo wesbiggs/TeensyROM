@@ -74,3 +74,15 @@ Tried so far on a HAMTYSAN 10.1" panel (USB `27C0:0859`, "TouchScreen") on a Mac
 The panel's position becomes the pen's through two reference points. Until a calibration sets them, the panel's whole range stands for the whole visible frame, borders included (PAL lines 16 to 299, NTSC 22 to 262), which is close for an HDMI converter that shows the frame edge to edge. To calibrate, press **C** in the test program: the yellow cross moves to a target near the top left of the text window; touch it and lift, then do the same where it moves, near the bottom right. Both targets sit inside the text window, since the border hides sprites. Rows 15 and 16 show the state, and row 17 the two points as the panel read them, X and Y in hex (`+18`-`+25`); until a calibration, they are the panel's own corners. Two touches too close together are ignored. A finished calibration is saved in EEPROM, 4 bytes at 4247-4250 (written once the pen is up and no bus job is pending, since a flash write holds off interrupts) (each touch's X and Y as a share of the panel's range, 0-255), and applied whenever the handler starts and the panel reports its range. Saving it this small costs at most one $D013 step (2 pixels) across and a line or two down. It is done once per panel and converter setting; after a calibration loaded from EEPROM, row 17 shows the points rebuilt from those bytes. All zero, as a settings reset leaves them, means none.
 
 Register `+17` carries it: bits 0-1 the step (0 none, 1 or 2 waiting for that target's touch), bit 5 a panel connected, bit 6 the touch screen setting, bit 7 calibrated. Writing 1 starts a calibration, and 0 cancels it, forgets the saved one and goes back to the panel's range. While the pen is down, the serial log adds a `LightPen touch:` line with the panel's raw position and range.
+
+### Gestures (TR+)
+With a touch screen plugged in, whatever Special IO is running:
+* **Swipe up from the bottom border** (start in the panel's bottom 15% and rise a quarter of its height, within 1.5 seconds) to go back to the TR menu, as the menu button does.
+
+In the TR menu:
+* **Tap a line** to highlight it, and **tap the highlighted line** to open it.
+* **Tap an F-key command** on the bottom two rows (F1, F3, F5, F7) to use it.
+* **Swipe left or right** (a quick sideways stroke across a fifth of the panel) for the cursor left or right keys, which turn the page. In the text viewer they do the same as those keys there.
+* A tap anywhere also answers "press any key".
+
+Taps are placed through the saved touch calibration, or the panel's whole range without one. The TR sends each to the menu with its IRQ handshake (`ricmdKey`, `ricmdTouch`, `rwRegTouchCol` in `Menu_Regs.h`); the gestures themselves are in [`TouchGesture.h`](../Source/Teensy/MinimalBoot/Common/IO_Handlers/TouchGesture.h).

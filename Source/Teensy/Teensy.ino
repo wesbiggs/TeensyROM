@@ -276,6 +276,10 @@ void setup()
      
 void loop()
 {
+#ifdef Fab04_FullDMACapable
+   if (usbHostTouch.TakeSwipeUp()) BtnPressed = true;  //a swipe up from a touch screen's bottom border: back to the TR menu
+   TRMenuTouch();
+#endif
    const uint8_t NewVidStd = RecheckVideoStd(VidStdRecheckNow);
    VidStdRecheckNow = false;
    if (NewVidStd != 0xff)

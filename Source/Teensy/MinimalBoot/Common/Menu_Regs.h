@@ -71,6 +71,7 @@ enum IO1_Registers  //offset from 0xDE00
    rwRegColorRefStart  = 42 , // Color ref transfer eeprom<->C64, WAIT on Write
                               //offsets defined in enum ColorRefOffsets
    //NextReg = rwRegColorRefStart+NumColorRefs,
+   rwRegTouchCol       = 49 , // TR+ touch screen: text column of a tap (ricmdTouch), its row in rwRegScratch
    wRegIRQNMITest      = 50 , // logs receipt of IRQ/DMA, and used for IO2 test via IO2Scratch
    wRegGameExROMCtl    = 51 , // Allows Exp Port test app to control Game and ExROM signals
    rwRegPwrUpDefaults3 = 52 , // EEPROM stored: power up default reg#3, see RegPowerUpDefaultMasks3
@@ -139,6 +140,8 @@ enum RegIRQCommands       //rwRegIRQ_CMD, echoed to wRegIRQ_ACK
    ricmdSIDInit        = 4, // re-init current SID (sub song # change)
    ricmdSetSIDSpeed    = 5, // Apply CIA timer reg values (rRegSIDCurSpeedHi/Lo)
    ricmdSIDVoiceMute   = 6, // Apply SID Voice Mute Settings
+   ricmdKey            = 7, // Act on the key in rwRegScratch as if pressed (TR+ touch screen swipe)
+   ricmdTouch          = 8, // A tap on a TR+ touch screen: text row in rwRegScratch, column in rwRegTouchCol
 };
 
 enum ColorRefOffsets       //Order matches TblEscC:
