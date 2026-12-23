@@ -49,13 +49,22 @@ class Game {
     this.keys = new Set();  // [column, row] of the C64 keyboard matrix, as "c,r"
     this.port1 = 0;         // bits port 1 holds low on $DC01: 0x10 fire (a 1351's left), 0x01 up (its right)
     this.pot = [0, 0];      // SID's POTX, POTY
+    this.lpFlag = 0;        // $D019 bit 3, set by a latch and cleared by writing it
+    this.lpx = 0;           // $D013, $D014
+    this.lpy = 0;
     this.cpu = new Mos6502({
       read: (a) => {
         if (a === 0xdc01) return this.portB();
         if (a === 0xd419 || a === 0xd41a) return this.pot[a - 0xd419];
+        if (a === 0xd013) return this.lpx;
+        if (a === 0xd014) return this.lpy;
+        if (a === 0xd019) return 0x70 | this.lpFlag;
         return this.pages[a & 0xff00] ? this.pages[a & 0xff00](a & 0xff) : this.ram[a];
       },
-      write: (a, v) => { if (!this.pages[a & 0xff00]) this.ram[a] = v; },
+      write: (a, v) => {
+        if (a === 0xd019) this.lpFlag &= ~v & 0x08;
+        else if (!this.pages[a & 0xff00]) this.ram[a] = v;
+      },
     });
     this.ram[S.level] = level;
     this.ram[S.seed] = seed & 0xff;
@@ -438,9 +447,9 @@ const BG3 = 0xc0;
 const BANNER = ' n for new game, q to quit ';
 const bannerAt = (g) => [...BANNER].map((_, i) => g.screen(12, 6 + i));
 
-test('the top row names both mice', () => {
+test('the top row names the mice and the light pen', () => {
   const g = new Game();
-  assert.deepEqual([...'usb or 1351 mouse'].map((_, i) => g.screen(0, 22 + i)), scr('usb or 1351 mouse'));
+  assert.deepEqual([...'mouse or light pen'].map((_, i) => g.screen(0, 21 + i)), scr('mouse or light pen'));
 });
 
 test('the end of a game puts the new-game banner across the middle, and a new game clears it', () => {
@@ -527,4 +536,167 @@ test('RUN/STOP+RESTORE quits as Q does, once RUN/STOP is up', () => {
   g.cpu.run((c) => { track(c); return c.pc === COLD || c.pc === CALLER; }, 1_000_000);
   assert.equal(g.cpu.pc, COLD);
   assert.deepEqual(calls, [0xff8a, 0xff81]);
+});
+
+// ------------------------------------------------------------------ light pen
+// The VIC latches the beam in sprite coordinates, X halved: a cell's middle pixel is at sprite X
+//  24 + 8 * column + 4 and the line 50 + 8 * row + 4.
+const latchAt = (textCol, textRow) => [(24 + 8 * textCol + 4) / 2, 50 + 8 * textRow + 4];
+
+function penGame(level = 0) {
+  const g = new Game({ level });
+  g.frame = (latch) => {
+    if (latch) {
+      [g.lpx, g.lpy] = latch;
+      g.lpFlag = 0x08;
+    }
+    g.call(S.API_READPEN);
+  };
+  g.frame(null);  // the frame NewGame's setup left tainted is not one the tests build
+  g.ram[S.penTaint] = 0;
+  return g;
+}
+const boardCell = (g, r, c) => latchAt(g.ram[S.leftCol] + c, TOP + r);
+
+test('a light pen moves the pointer to the latch, kept on the screen', () => {
+  const g = penGame();
+  const pos = () => [g.ram[S.posLo] | (g.ram[S.posHi] << 8), g.ram[S.posLo + 1] | (g.ram[S.posHi + 1] << 8)];
+  const before = pos();
+  g.frame([100, 150]);
+  assert.deepEqual(pos(), before, 'the first latch moved the pointer');
+  g.frame([100, 150]);
+  assert.deepEqual(pos(), [2 * 100 - 24, 150 - 50]);
+  g.frame([180, 251]);
+  assert.deepEqual(pos(), [319, 199], 'the right and bottom borders');
+  g.frame([5, 20]);
+  assert.deepEqual(pos(), [0, 0], 'the left and top borders');
+  g.frame([0xf8, 120]);
+  assert.deepEqual(pos(), [0, 70], 'the left border past the wrap');
+  assert.equal(g.lpFlag, 0, 'each latch is acknowledged');
+});
+
+test('lifting the pen opens the cell it was on, and only after it has been gone a few frames', () => {
+  const g = penGame();
+  g.frame(boardCell(g, 4, 4));
+  g.frame(boardCell(g, 4, 4));
+  g.frame(null);
+  g.frame(null);
+  assert.equal(g.isOpen(4, 4), false, 'opened while the pen could still be down');
+  g.frame(null);
+  assert.equal(g.isOpen(4, 4), true);
+  assert.equal(g.state, STATE.PLAYING);
+});
+
+test('a frame the pen misses does not lift it', () => {
+  const g = penGame();
+  g.frame(boardCell(g, 4, 4));
+  g.frame(boardCell(g, 4, 4));
+  g.frame(null);
+  g.frame(null);
+  g.frame(boardCell(g, 4, 4));
+  g.frame(null);
+  g.frame(null);
+  assert.equal(g.isOpen(4, 4), false);
+});
+
+test('one latch alone is not the pen: it neither moves the pointer nor clicks', () => {
+  const g = penGame();
+  const before = [g.ram[S.posLo], g.ram[S.posLo + 1]];
+  g.frame(boardCell(g, 4, 4));
+  for (let i = 0; i < 5; i++) g.frame(null);
+  assert.equal(g.isOpen(4, 4), false);
+  assert.equal(g.state, STATE.READY);
+  assert.deepEqual([g.ram[S.posLo], g.ram[S.posLo + 1]], before);
+});
+
+test('dragging the pen opens the cell it is lifted on, not the one it touched first', () => {
+  const g = penGame();
+  g.at(S.API_LEFT, 4, 4);
+  const [mr, mc] = [...g.cells()].find(([r, c]) => g.isMine(r, c));
+  const [sr, sc] = [...g.cells()].find(([r, c]) => !g.isMine(r, c) && !g.isOpen(r, c));
+  g.frame(boardCell(g, mr, mc));
+  g.frame(boardCell(g, mr, mc));
+  g.frame(boardCell(g, sr, sc));
+  for (let i = 0; i < 3; i++) g.frame(null);
+  assert.notEqual(g.state, STATE.LOST);
+  assert.equal(g.isOpen(sr, sc), true);
+});
+
+test('holding the pen on one cell flags it, and the lift after does nothing', () => {
+  const g = penGame();
+  g.at(S.API_LEFT, 4, 4);
+  const [sr, sc] = [...g.cells()].find(([r, c]) => !g.isOpen(r, c));
+  for (let i = 0; i < 20; i++) g.frame(boardCell(g, sr, sc));  // the first latch only readies the pen
+  assert.equal(g.isFlag(sr, sc), false, 'flagged early');
+  g.frame(boardCell(g, sr, sc));
+  assert.equal(g.isFlag(sr, sc), true);
+  for (let i = 0; i < 10; i++) g.frame(boardCell(g, sr, sc));
+  for (let i = 0; i < 3; i++) g.frame(null);
+  assert.equal(g.isFlag(sr, sc), true, 'held on, or the lift, changed the flag');
+  assert.equal(g.isOpen(sr, sc), false);
+});
+
+test('moving to another cell starts the hold again', () => {
+  const g = penGame();
+  for (let i = 0; i < 15; i++) g.frame(boardCell(g, 1, 1));
+  for (let i = 0; i < 15; i++) g.frame(boardCell(g, 1, 2));
+  assert.equal(g.isFlag(1, 1), false);
+  assert.equal(g.isFlag(1, 2), false);
+});
+
+test('the pen reaches the face and the level labels', () => {
+  const g = penGame();
+  const tap = (latch) => {
+    g.frame(latch);
+    g.frame(latch);
+    for (let i = 0; i < 3; i++) g.frame(null);
+  };
+  tap(latchAt(13, 24));
+  assert.equal(g.ram[S.level], 1);
+  assert.equal(g.cols, 16);
+  tap(boardCell(g, 4, 4));
+  assert.equal(g.state, STATE.PLAYING);
+  tap(latchAt(19, 2));
+  assert.equal(g.state, STATE.READY, 'the face starts a new game');
+});
+
+test('a latch after a key on PB4\'s row, or port 1\'s fire, is not the pen', () => {
+  for (const hold of [(g) => g.keys.add('7,4'), (g) => g.keys.add('4,4'), (g) => { g.port1 = 0x10; }]) {
+    const g = penGame();
+    hold(g);
+    g.call(S.API_READKEYS);
+    g.frame(boardCell(g, 4, 4));
+    assert.equal(g.lpFlag, 0, 'the latch is acknowledged');
+    assert.equal(g.ram[S.penHeld], 0, 'the latch was taken as the pen');
+    g.keys.clear();
+    g.port1 = 0;
+    g.call(S.API_READKEYS);
+    g.frame(boardCell(g, 4, 4));
+    g.frame(boardCell(g, 4, 4));
+    assert.equal(g.ram[S.penHeld], 1, 'the pen was not read once the key was up');
+  }
+});
+
+test('Space pressed between scans latches once, and neither moves the pointer nor drops a click there', () => {
+  const g = penGame();
+  g.at(S.API_LEFT, 4, 4);
+  g.openAfter = [...g.cells()].filter(([r, c]) => g.isOpen(r, c)).length;
+  const at = (r, c) => [8 * (g.ram[S.leftCol] + c) + 3, 8 * (TOP + r) + 3];
+  const [sr, sc] = [...g.cells()].find(([r, c]) => !g.isOpen(r, c));
+  [g.ram[S.posLo], g.ram[S.posLo + 1]] = at(sr, sc);
+  g.call(S.API_READKEYS);
+  g.frame(latchAt(0, 0));          // Space goes down after the scan: column 7 idles driven
+  g.keys.add('7,4');
+  g.call(S.API_READKEYS);          // Space flags at the pointer, which has not moved
+  assert.ok(g.isFlag(sr, sc), 'Space flagged somewhere else');
+  for (let i = 0; i < 5; i++) {
+    g.frame(latchAt(0, 0));
+    g.call(S.API_READKEYS);
+  }
+  g.keys.clear();
+  g.call(S.API_READKEYS);
+  for (let i = 0; i < 5; i++) g.frame(null);
+  assert.equal(g.ram[S.penHeld], 0);
+  assert.deepEqual([g.ram[S.posLo], g.ram[S.posLo + 1]], at(sr, sc));
+  assert.ok(g.isFlag(sr, sc) && [...g.cells()].filter(([r, c]) => g.isOpen(r, c)).length === g.openAfter, 'the pen clicked');
 });

@@ -53,7 +53,7 @@ What gets built, and how, is `tools/c64-projects.json`; the format is described 
 | `MIDI2SID` | MIDI-to-SID synthesizer application |
 | `SimpSwiftTerm` | Simple SwiftLink terminal program |
 | `TODCheck` | CIA Time-of-Day clock check utility |
-| `Minesweeper` | Minesweeper, played with a 1351 mouse in port 1, a joystick in port 2, or a USB mouse (from the TR menu, or with Special IO USB Mouse, GeoRAM or REU+USB Mouse/Disk) |
+| `Minesweeper` | Minesweeper, played with a 1351 mouse in port 1, a joystick in port 2, a USB mouse (from the TR menu, or with Special IO USB Mouse, GeoRAM or REU+USB Mouse/Disk), or a light pen (a TR+'s USB Light Pen among them) |
 | `LightPenGames` | Two light pen demo games, C=jeweled (gem matching) and Angry Breads (catapult): in the TR+ Games menu with the USB Light Pen Special IO; they also run with a real light pen |
 | `PETSKEY` | PETSKEY: the C64 or C128 keyboard as a USB keyboard, through the USB Keyboard Special IO (the USB-only build of [PETSKEY Remote](https://github.com/wesbiggs/petskey-remote)'s C64 program; `source/gen/` is generated there) |
 | `TRCustomBasicCommands` | Custom TR BASIC command extensions (built with KickAssembler) |
