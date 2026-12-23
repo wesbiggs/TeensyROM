@@ -22,10 +22,10 @@ Calibration applies to the touch screen only; dithering applies to either, as it
 With **P** on and a USB mouse plugged in, the TR draws an arrow by DMA where the pen is, so it can be steered before it is pressed. It takes a sprite the program has off in `$D015`, the last one free (sprite 7 first); with all eight on it draws none. The shape goes in the tape buffer at `$0340` (sprite block 13), so it shows only while the VIC uses bank 0, as BASIC and most text programs leave it; in another bank it stays off, and a program that uses the tape buffer will find the arrow there. Each update (every frame or so) reads back the sprite's position and shape pointer: if the program has changed them, it has taken the sprite, and the arrow moves to another free one. A program that switches the sprite off without taking it gets it back on. A program that reads `$D015`, sets a bit of its own and writes it back keeps the arrow's sprite on too, and the TR goes on drawing the arrow there, which is right unless the program meant to take that sprite without moving it. The logic is in [`LightPenPointer.h`](../Source/Teensy/MinimalBoot/Common/IO_Handlers/LightPenPointer.h).
 
 ## Games
-Two small games in [`Source/C64/LightPenGames`](../Source/C64/LightPenGames/README.md) show what a program can do with it. Load either `.prg` with the USB Mouse Light Pen Special IO set; both also read a real light pen.
+Two small games in [`Source/C64/LightPenGames`](../Source/C64/LightPenGames/README.md) show what a program can do with it. Load either `.prg` with the USB Mouse Light Pen or USB Touchscreen Light Pen Special IO set; both also read a real light pen.
 
-* **Prism Pop**: a gem-matching puzzle. Tap a gem, then tap or drag onto a neighbor to swap them.
-* **Loaf Lob**: press on the loaf in the sling, pull it back and let go to throw it into the bin, six bins in all.
+* **C=jeweled**: a gem-matching puzzle. Tap a gem, then tap or drag onto a neighbor to swap them.
+* **Angry Breads**: press on the loaf in the sling, pull it back and let go to throw it into the bin, six bins in all.
 
 ## How it works
 The VIC's LP input is wired to CIA1 port B bit 4 and control port 1's fire line, not to the cartridge port. So the TR takes the bus by DMA and, in the cycle the beam passes the aim, writes CIA1's DDRB with bit 4 set while PRB's bit 4 is 0: PB4 drives low, and the VIC latches. A second write puts DDRB back. The CPU is halted throughout, so it never sees PB4 low.

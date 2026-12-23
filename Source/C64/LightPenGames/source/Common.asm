@@ -1,7 +1,7 @@
 ; SPDX-License-Identifier: MIT
 ;
-; Shared code for the light pen games: the pen read, the cursor sprite, sound, random numbers
-;  and screen text. Included by each game after its BASIC stub.
+; Shared code for the light pen games: the pen read, sprites, sound, random numbers and screen
+;  text. Included by each game after its BASIC stub.
 ;
 ; The pen read is the plain one any light pen program uses, so it works with a real pen as well
 ;  as with the TR+ USB Mouse Light Pen: once a frame, after the VIC's raster flag says the frame's
@@ -12,8 +12,7 @@
 ; The frame wait polls the raster flag for line $FB, not $D012 itself: while the TR+ holds the
 ;  bus to strike, the CPU doesn't see the lines go by, and a compare on $D012 can miss its line.
 ;
-; With the TR+ handler there ("TRL" at $DE04), $DE00/$DE01 say where the mouse aims while the
-;  button is up, so the cursor can follow the mouse before it presses.
+; There is no pointer on the screen: the pen is where the player touches.
 
 VIC_SprX0   = $d000
 VIC_SprY0   = $d001
@@ -38,18 +37,10 @@ IRQ_Raster  = $01
 SID         = $d400
 SID_Volume  = $d418
 
-TR_AimX     = $de00
-TR_AimY     = $de01
-TR_ID       = $de04
-TR_Status   = $de02
-TR_Dither   = $08             ; TR_Status bit: write it to turn dithering on, 0 to turn it off
 
 Screen      = $0400
 ColorRAM    = $d800
 SprPtrs     = Screen+$3f8
-CursorSpr   = 7
-CursorCX    = 11              ; the crosshair's middle pixel within its sprite
-CursorCY    = 10
 
 zp_ptr      = $10             ; 16-bit pointers and scratch, in BASIC's zero page (we never
 zp_ptr2     = $12             ;  return to BASIC)
@@ -69,20 +60,9 @@ PenInit
    sta PenDown
    sta PenPressed
    sta PenReleased
-   sta HaveTR
    lda #3
    sta PenUpFrames
-   lda TR_ID                     ; the TR serves "TRL" in ASCII
-   cmp #$54
-   bne +
-   lda TR_ID+1
-   cmp #$52
-   bne +
-   lda TR_ID+2
-   cmp #$4c
-   bne +
-   inc HaveTR
-+  lda #$fb                      ; the raster flag, not an interrupt, at the bottom border
+   lda #$fb                      ; the raster flag, not an interrupt, at the bottom border
    sta VIC_Raster
    lda VIC_Ctrl1
    and #$7f
@@ -91,14 +71,7 @@ PenInit
    sta VIC_IRQFlag               ; drop a latch from before we started
    rts
 
-; A = TR_Dither or 0: turns the TR's dithering on or off, if the TR is there
-SetTRDither
-   ldx HaveTR
-   beq +
-   sta TR_Status
-+  rts
-
-; Once a frame: waits for the bottom border, reads the pen, plays sound, moves the cursor.
+; Once a frame: waits for the bottom border, reads the pen, plays sound.
 ;  After it: PenDown, PenPressed (went down this frame), PenReleased (lifted this frame),
 ;  PenLX/PenLY (the last latch, kept after the pen lifts), PenSX (16-bit)/PenSY in sprite
 ;  coordinates.
@@ -149,8 +122,7 @@ Frame
    stx PenSX+1
    lda PenLY
    sta PenSY
-   jsr SndTick
-   jmp UpdateCursor
+   jmp SndTick
 
 ; A = a $D013 value. Returns the sprite X of the beam (twice it) in A (low) and X (high).
 ;  Values from $E0 up are the left border past the wrap, so they come back as 0.
@@ -163,50 +135,6 @@ LatchToSprX
    bcc +
    inx
 +  rts
-
-!zone UpdateCursor
-UpdateCursor
-   lda PenDown
-   beq .up
-   lda PenSX
-   sta zp_a16
-   lda PenSX+1
-   sta zp_a16+1
-   ldy PenSY
-   lda CursorDownCol
-   jmp .show
-.up
-   lda HaveTR
-   beq .hide
-   lda TR_AimX
-   jsr LatchToSprX
-   sta zp_a16
-   stx zp_a16+1
-   ldy TR_AimY
-   lda CursorUpCol
-.show
-   sta VIC_SprCol0+CursorSpr
-   sec                           ; centre the crosshair on the point
-   lda zp_a16
-   sbc #CursorCX
-   sta zp_a16
-   lda zp_a16+1
-   sbc #0
-   sta zp_a16+1
-   tya
-   sec
-   sbc #CursorCY
-   ldx #CursorSpr
-   jsr SetSprPos
-   lda VIC_SprEn
-   ora #1 << CursorSpr
-   sta VIC_SprEn
-   rts
-.hide
-   lda VIC_SprEn
-   and #$ff - (1 << CursorSpr)
-   sta VIC_SprEn
-   rts
 
 ; ---- sprites ----
 
@@ -458,9 +386,6 @@ PenLX         !byte 0
 PenLY         !byte 0
 PenSX         !word 0
 PenSY         !byte 0
-HaveTR        !byte 0
-CursorUpCol   !byte 7
-CursorDownCol !byte 1
 FrameCount    !byte 0
 WaitCount     !byte 0
 RndLo         !byte $5a
@@ -470,26 +395,3 @@ SndWave       !byte 0
 SndFreq       !byte 0
 SndSweep      !byte 0
 Score         !byte 0, 0, 0
-
-CrossSprite                      ; 24x21, centre at (11, 10)
-   !byte %00000000, %00010000, %00000000
-   !byte %00000000, %00010000, %00000000
-   !byte %00000000, %00010000, %00000000
-   !byte %00000000, %00010000, %00000000
-   !byte %00000000, %00010000, %00000000
-   !byte %00000000, %00010000, %00000000
-   !byte %00000000, %00010000, %00000000
-   !byte %00000000, %00000000, %00000000
-   !byte %00000000, %00000000, %00000000
-   !byte %00000000, %00000000, %00000000
-   !byte %11111110, %00000000, %11111110
-   !byte %00000000, %00000000, %00000000
-   !byte %00000000, %00000000, %00000000
-   !byte %00000000, %00000000, %00000000
-   !byte %00000000, %00010000, %00000000
-   !byte %00000000, %00010000, %00000000
-   !byte %00000000, %00010000, %00000000
-   !byte %00000000, %00010000, %00000000
-   !byte %00000000, %00010000, %00000000
-   !byte %00000000, %00010000, %00000000
-   !byte %00000000, %00010000, %00000000
