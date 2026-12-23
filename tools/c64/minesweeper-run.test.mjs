@@ -724,3 +724,30 @@ test('Space pressed between scans latches once, and neither moves the pointer no
   assert.deepEqual([g.ram[S.posLo], g.ram[S.posLo + 1]], at(sr, sc));
   assert.ok(g.isFlag(sr, sc) && [...g.cells()].filter(([r, c]) => g.isOpen(r, c)).length === g.openAfter, 'the pen clicked');
 });
+
+test('the pen hides the pointer, and a mouse moving or clicking shows it again', () => {
+  const mouse = { dx: 0, dy: 0, buttons: 0 };
+  const g = penGame();
+  g.pages = { 0xdf00: trPage(mouse) };
+  g.call(S.API_FINDMOUSE);
+  g.ram[S.ptrShown] = 1;
+  g.call(S.API_READMOUSE);
+  assert.equal(g.ram[S.ptrShown], 1, 'a still mouse hid it');
+  g.frame(boardCell(g, 4, 4));
+  assert.equal(g.ram[S.ptrShown], 1, 'one latch, not yet the pen, hid it');
+  g.frame(boardCell(g, 4, 4));
+  assert.equal(g.ram[S.ptrShown], 0);
+  for (let i = 0; i < 3; i++) g.frame(null);
+  g.call(S.API_READMOUSE);
+  assert.equal(g.ram[S.ptrShown], 0, 'a still mouse showed it');
+  mouse.dx = 3;
+  g.call(S.API_READMOUSE);
+  assert.equal(g.ram[S.ptrShown], 1);
+  mouse.dx = 0;
+  g.frame(boardCell(g, 6, 6));
+  g.frame(boardCell(g, 6, 6));
+  assert.equal(g.ram[S.ptrShown], 0);
+  mouse.buttons = 2;
+  g.call(S.API_READMOUSE);
+  assert.equal(g.ram[S.ptrShown], 1, 'a click did not show it');
+});
