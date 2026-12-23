@@ -193,7 +193,6 @@ stcIOHandlers* IOHandler[] =  //Synch order/qty with enum enumIOHandlers
       &IOHndlr_MultiIO,            //IOH_MultiIO,
    #ifdef Fab04_FullDMACapable
       &IOHndlr_LightPen,           //IOH_LightPen,
-      &IOHndlr_LightPenTouch,      //IOH_LightPenTouch,
    #endif
       
    //*not* manually selectable, see LastSelectableIOH

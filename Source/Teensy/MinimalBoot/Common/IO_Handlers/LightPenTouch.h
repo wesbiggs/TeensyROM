@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-// A USB touch screen for the light pen (IOH_LightPen.c, "USB Touchscreen Light Pen"): the HID
+// A USB touch screen for the light pen (IOH_LightPen.c, "USB Light Pen"): the HID
 //  digitizer collections a touch panel reports, Touch Screen, Pen or Digitizer (page $0D), with
 //  the first contact's tip switch and absolute X and Y.  USBHost_t36's own DigitizerController
 //  only takes a vendor collection, so this reads the standard ones.
