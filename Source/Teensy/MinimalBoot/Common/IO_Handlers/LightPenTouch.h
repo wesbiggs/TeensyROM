@@ -102,6 +102,7 @@ protected:
       GotTip = GotCount = GotX = GotY = false;
    }
 
+public:
    // Gestures (TouchGesture.h), each kept until taken: a swipe up from the bottom border, and the last
    //  tap or sideways swipe, with where it landed, for the TR menu
    bool TakeSwipeUp() { const bool S = SwipeUp; SwipeUp = false; return S; }
