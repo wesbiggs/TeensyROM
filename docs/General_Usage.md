@@ -282,8 +282,7 @@
   * Mouse:
     * **USB Mouse**: the TeensyROM's USB mouse registers alone, at `$DE00`, for software with a TeensyROM USB mouse driver, such as a copy of Minesweeper loaded from a disk or card. GeoRAM and REU+USB Mouse/Disk carry the same registers beside their RAM. See [TeensyROM USB mouse registers](TR_USB_Mouse.md).
   * Light pen:
-    * **USB Mouse Light Pen** **(TR+ only)**: the USB mouse steers a light pen, and holding the left button makes the VIC-II latch it, so light pen software reads `$D013`/`$D014` and the light pen flag as if a pen were held to the screen. The TR menu's Light Pen Test starts it on its own. See [TeensyROM+ light pen](TR_Light_Pen.md).
-    * **USB Touchscreen Light Pen** **(TR+ only)**: the same, steered by a USB touch panel over the C64's picture: a touch holds the pen where the finger lands. The Light Pen Test (USB touchscreen) item starts it and can calibrate the panel. Untested on a panel so far. See [TeensyROM+ light pen](TR_Light_Pen.md#touch-screen).
+    * **USB Light Pen** **(TR+ only)**: a USB touch screen or a USB mouse steers a light pen, and a touch or the mouse's left button makes the VIC-II latch it, so light pen software reads `$D013`/`$D014` and the light pen flag as if a pen were held to the screen. **Utilities → Light Pen Setup** starts it on its own, calibrates the touch screen and sets its options (touch, mouse, dithering, and a pointer for the mouse). See [TeensyROM+ light pen](TR_Light_Pen.md).
   * Keyboard:
     * **USB Keyboard**: the C64 types on the computer the TeensyROM's micro-USB port is plugged into, for a copy of PETSKEY or PETSKEY Remote loaded from a disk or card. The TR menu's PETSKEY starts it on its own. Not in an Arduino IDE build. See [USB Keyboard](USB_Keyboard.md).
 
@@ -301,7 +300,7 @@
 | 512KB REU **(TR+ only)** | - | Whole range (the registers repeat every 32 bytes) |
 | REU+USB Mouse/Disk **(TR+ only)** | `$DE00`-`$DE7F` | Whole range |
 | USB Mouse | `$DE00`-`$DE05` | - |
-| USB Mouse Light Pen, USB Touchscreen Light Pen **(TR+ only)** | `$DE00`-`$DE11` | - |
+| USB Light Pen **(TR+ only)** | `$DE00`-`$DE1B` | - |
 | USB Keyboard | `$DE00`-`$DE06` | - |
 | None, Kernal Replace | - | - |
 

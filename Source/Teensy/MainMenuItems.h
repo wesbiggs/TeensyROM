@@ -171,10 +171,6 @@ StructMenuItem dirTest_Diags[] =
    rtFilePrg  , IOH_None         , (char*)"CIA TimeOfDay clock check(BASIC)" , (uint8_t*)cia_tod_prg                , sizeof(cia_tod_prg) ,
    rtFilePrg  , IOH_None         , (char*)"CIA TimeOfDay clock check(assy)"  , (uint8_t*)TODCheck_prg               , sizeof(TODCheck_prg) ,
    rtFilePrg  , IOH_TR_BASIC     , (char*)"DMA Pause Check"                  , (uint8_t*)DMACheck_prg               , sizeof(DMACheck_prg) , 
-#ifdef Fab04_FullDMACapable
-   rtFilePrg  , IOH_LightPen     , (char*)"Light Pen Test (USB mouse pen)"   , (uint8_t*)LightPenTest_prg           , sizeof(LightPenTest_prg) ,
-   rtFilePrg  , IOH_LightPenTouch, (char*)"Light Pen Test (USB touchscreen)" , (uint8_t*)LightPenTest_prg           , sizeof(LightPenTest_prg) ,
-#endif
 #ifdef Fab04_REU
    rtFilePrg  , IOH_REU          , (char*)"CMD 1750-1750XL REU Test    +REU" , (uint8_t*)reutest_prg                , sizeof(reutest_prg) , 
    rtFilePrg  , IOH_REU          , (char*)"REU-Checker v1.0            +REU" , (uint8_t*)reu_checker_v1_0_prg       , sizeof(reu_checker_v1_0_prg) , 
@@ -205,6 +201,9 @@ StructMenuItem dirUtilities[] =
 //     rtFilePrg  , IOH_Swiftlink    , (char*)"V-1541.19k.sl         +SwiftLink ", (uint8_t*)v1541wrap_prg              , sizeof(v1541wrap_prg) ,
 #ifdef USB_MIDI_SERIAL_KEYBOARD   //the tools/build-firmware.mjs USB type, not an Arduino IDE build
      rtFilePrg  , IOH_UsbKbd       , (char*)"PETSKEY: C64 keys as USB keyboard", (uint8_t*)PETSKEY_prg                , sizeof(PETSKEY_prg) ,
+#endif
+#ifdef Fab04_FullDMACapable
+     rtFilePrg  , IOH_LightPen     , (char*)"Light Pen Setup"                  , (uint8_t*)LightPenTest_prg           , sizeof(LightPenTest_prg) ,
 #endif
 };
 

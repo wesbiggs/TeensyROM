@@ -167,7 +167,7 @@ enum InternalEEPROMmap
    // 4235-4240: currently used by MPE.TRH for its desktop settings. Avoid them, or tell John S before reusing them.
    // 4241-4246: reserved for the Multi IO masks and TDrive device numbers (fork branch proto/combined-special-io).
    eepAdTouchCal      = 4247, // (4:uint8_t x4) USB Touchscreen Light Pen calibration: the two touches' X, Y as shares of the panel's range, 0-255; all 0 = none
-   eepAdLightPenFlags = 4251, // (1:uint8_t)    Light pen settings: bit 0 dithering on
+   eepAdLightPenFlags = 4251, // (1:uint8_t)    USB Light Pen settings: bit 0 dithering, 1 touch off, 2 mouse off, 3 pointer on
    // 4252 on: free.  eepAdNext stays at 4235 so that a reset zeroes the reserved and calibration bytes too
    eepAdNext          = 4235, // Next address to be used
    eepAdUnused        = eepAdNext, // Reserved for future use, initialized to 0
