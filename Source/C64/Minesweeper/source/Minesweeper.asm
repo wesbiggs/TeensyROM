@@ -83,6 +83,7 @@ penCol      = $48       ; the text column and row the pen is on
 penRow      = $49
 penSeen     = $4a       ; nonzero: the last frame latched while the pen was up
 potLive     = $4b       ; nonzero: last frame's POT readings were both a 1351's
+ptrShown    = $4c       ; nonzero: the pointer is on screen. A mouse or the joystick shows it, the pen hides it
 
 KEYS        = 7         ; F1, F3, F5, Return, N, Space, Q
 
@@ -213,6 +214,10 @@ Start
         sta $dc00
         cli
         jsr FindMouse
+        lda mregs+1             ; with no USB mouse, the pointer waits for a mouse or joystick to move
+        beq +
+        lda #1
++       sta ptrShown
         lda #0
         sta level
         sta fireHeld
@@ -346,7 +351,10 @@ ReadMouse
         eor #$ff
         and buttons
         sta pressed
-        lda buttons
+        beq +
+        lda #1
+        sta ptrShown
++       lda buttons
         sta lastBtn
         lsr pressed
         bcc +
@@ -433,6 +441,11 @@ PotDelta
 !zone MoveAxis
 ; A = signed movement, X = 0 for x, 1 for y; the pointer stays on the screen
 MoveAxis
+        cmp #0
+        bne +
+        rts
++       ldy #1
+        sty ptrShown
         ldy #0
         cmp #$80
         bcc +
@@ -495,7 +508,9 @@ ReadPen
         bne .down
         inc penSeen
         rts
-.down   jsr PenToPointer
+.down   lda #0
+        sta ptrShown
+        jsr PenToPointer
         lda #0
         sta penGone
         jsr PointerCell
@@ -584,6 +599,10 @@ ReadJoystick
         eor #$ff
         and #$1f
         sta joy
+        beq +
+        ldx #1
+        stx ptrShown
++       lda joy
         and #$0f
         bne .dir
         sta joyDelay
@@ -1595,6 +1614,10 @@ UpdateTimer
 .out    rts
 
 PlacePointer
+        lda ptrShown
+        beq +
+        lda #3
++       sta $d015
         lda posLo
         clc
         adc #24
