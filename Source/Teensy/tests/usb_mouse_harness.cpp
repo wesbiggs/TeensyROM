@@ -11,6 +11,9 @@
 //                  that axis lands first and prints "race BYTE"
 //   spurious AXIS  the next compare-exchange on AXIS's ready word fails without a reason,
 //                  as a weak one may
+// Built with -DFab04_FullDMACapable, as for the TR+, a USB touch screen too:
+//   panel MINX MAXX MINY MAXY   the touch screen's range (PAL; no calibration saved)
+//   touch 0|1 X Y               a touch report
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -39,6 +42,23 @@ static struct MouseController : USBHIDInput
    uint8_t getButtons() { return Buttons; }
    void mouseDataClear() { X = Y = 0; Buttons = 0; Available = false; }
 } usbHostMouse;
+
+#ifdef Fab04_FullDMACapable
+static struct
+{
+   bool Down = false, Event = false;
+   int32_t X = 0, Y = 0, MinX = 0, MaxX = 0, MinY = 0, MaxY = 0;
+   bool Available() const { return Event; }
+   void Clear() { Event = false; }
+} usbHostTouch;
+static struct
+{
+   template <typename T> void get(int, T &Value) { memset(&Value, 0, sizeof Value); }  // nothing saved
+} EEPROM;
+#define eepAdTouchCal 4247
+#define rvtcNTSC 0x10
+static uint8_t TimingVidTODClks = 0;  // PAL
+#endif
 
 static int Driven;
 static void DataPortWriteWaitLog(uint8_t Data) { Driven = Data; }
@@ -127,6 +147,16 @@ int main()
          usbHostMouse.Buttons = Value;
          usbHostMouse.Available = true;
       }
+#ifdef Fab04_FullDMACapable
+      else if (sscanf(Line, "panel %d %d %d %d", &usbHostTouch.MinX, &usbHostTouch.MaxX, &usbHostTouch.MinY, &usbHostTouch.MaxY) == 4) {}
+      else if (sscanf(Line, "touch %u %d %d", &Value, &X, &Y) == 3)
+      {
+         usbHostTouch.Down = Value != 0;
+         usbHostTouch.X = X;
+         usbHostTouch.Y = Y;
+         usbHostTouch.Event = true;
+      }
+#endif
       else if (!strncmp(Line, "unplug", 6)) usbHostMouse.Plugged = false;
       else if (!strncmp(Line, "plug", 4)) usbHostMouse.Plugged = true;
       else if (!strncmp(Line, "poll", 4)) PollUSBMouse();

@@ -27,10 +27,12 @@ Step 1 uses the block device's ID because the mouse's own can't be trusted at ei
 |:--|:--|:--|
 | `+0` | X | movement since the last read of `+0`; right is positive |
 | `+1` | Y | movement since the last read of `+1`; down is positive |
-| `+2` | Buttons | 1 = pressed: bit 0 left, bit 1 right, bit 2 middle; bits 3-7 are any further buttons the mouse has |
+| `+2` | Buttons | 1 = pressed: bit 0 left, bit 1 right, bit 2 middle; bits 3-6 are any further buttons the mouse has; bit 7 (TR+) a finger is on a touch screen |
 | `+3`-`+5` | ID | `TRM` |
+| `+6` | Touch X | (TR+) a finger's X on the text window, 0-159, in 2-pixel steps |
+| `+7` | Touch Y | (TR+) its Y, 0-199 |
 
-Writes to them do nothing. Nothing answers at `+6` and `+7`. Beside GeoRAM and the REU, the block device's registers start at `+8`.
+Writes to them do nothing. On the plain TR nothing answers at `+6` and `+7`. Beside GeoRAM and the REU, the block device's registers start at `+8`.
 
 ## Movement
 * X and Y are two's-complement bytes, at most 127 either way. Movement adds up between reads, so a larger one comes over several reads.
@@ -38,10 +40,11 @@ Writes to them do nothing. Nothing answers at `+6` and `+7`. Beside GeoRAM and t
 * Movement made before the Special IO started, at the TR menu for instance, is dropped.
 * The scroll wheel is not reported.
 
-## Touch screen as a trackpad (TR+)
-On the TR+, a USB touch screen moves the same registers, so GEOS and other software with a TR mouse driver can use it without a change. It works like a laptop trackpad, relative to wherever the pointer is:
-* Drag a finger anywhere on the screen to move the pointer by as much as the finger moved. Touching down doesn't move it, so a drag can start anywhere.
-* A quick tap, under a quarter of a second and moving no more than about 6 pixels, is a left click. A quick double tap is a double click.
-* To drag with the button held (an icon, a scroll bar), tap, then touch again within 0.3 seconds and drag; letting go releases the button.
+## Touch screen (TR+)
+On the TR+, a USB touch screen shows in the same registers, for a driver that places the pointer itself:
+* `+2` bit 7 is set while a finger is on the screen. The mouse's own buttons are bits 0-6.
+* `+6` is the finger's X on the text window, in 2-pixel steps (0-159), and `+7` its Y in lines (0-199). They hold the last place after the finger lifts. Outside the window they stop at its edges.
+* The place goes through the light pen's saved touch calibration (see [TR_Light_Pen.md](TR_Light_Pen.md)); with none, the panel's whole range stands for the visible frame, borders included.
+* On the plain TR, `+6` and `+7` don't answer and bit 7 stays clear.
 
-A finger's movement is scaled to the picture. With a light pen touch calibration saved (see [TR_Light_Pen.md](TR_Light_Pen.md)), one pixel of finger movement over the picture moves the pointer one pixel; without one, the panel's whole range stands for the visible frame, borders included. The driver keeps its own pointer, so the TR can't put it where the finger is.
+The TR's GEOS driver uses them: a finger puts the pointer under it and holds the button down, so a tap is a click, two quick taps a double click, and a drag drags. GEOS can't hover, so the pointer moves only while touched. A USB mouse works beside it.

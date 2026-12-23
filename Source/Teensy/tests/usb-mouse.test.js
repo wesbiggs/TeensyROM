@@ -21,6 +21,16 @@ const COUNTS_PER_STEP = 4;
 const MAX_STEP = 127;
 
 let harnessPath;
+let touchHarnessPath;
+function touchHarness() {
+  if (touchHarnessPath) return touchHarnessPath;
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'usb-mouse-touch-'));
+  touchHarnessPath = path.join(dir, 'harness');
+  const built = spawnSync('c++', ['-std=gnu++17', '-Wall', '-Wextra', '-Werror', '-DFab04_FullDMACapable', '-o', touchHarnessPath, HARNESS_SOURCE], { encoding: 'utf8' });
+  assert.equal(built.status, 0, built.stderr);
+  return touchHarnessPath;
+}
+
 function harness() {
   if (harnessPath) return harnessPath;
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'usb-mouse-'));
@@ -107,4 +117,29 @@ test('the buttons register follows the latest report, and clears when the mouse 
 test('a report the controller held when the mouse was unplugged is not delivered on replug', { skip }, () => {
   const got = run(['unplug', `report ${10 * COUNTS_PER_STEP} 0 1`, 'poll', 'plug', 'poll', read(X), read(BUTTONS)]);
   assert.deepEqual(got, ['00', '00']);
+});
+
+function runTouch(lines) {
+  const ran = spawnSync(touchHarness(), { input: lines.join('\n') + '\n', encoding: 'utf8' });
+  assert.equal(ran.status, 0, ran.stderr);
+  return ran.stdout.split(/\r?\n/).filter(Boolean);
+}
+
+test('on the TR+, a finger on a touch screen sets bit 7 of the buttons and its place on the text window at +6 and +7', { skip }, () => {
+  // the HAMTYSAN panel's range stands for the PAL frame: $D013 -6 to 198 across, lines 16 to 299 down
+  const centre = runTouch(['panel 0 16383 0 9599', 'touch 1 8191 4800', 'poll', read(BUTTONS), read(6), read(7)]);
+  // the middle of the frame: $D013 96 is 84 steps into the text window, line 158 is 107 lines down
+  assert.deepEqual(centre, ['80', (84).toString(16), (107).toString(16)]);
+  // past the window's edges it stops at them
+  assert.deepEqual(runTouch(['panel 0 16383 0 9599', 'touch 1 0 0', 'poll', read(6), read(7), 'touch 1 16383 9599', 'poll', read(6), read(7)]),
+    ['00', '00', (159).toString(16), (199).toString(16)]);
+  // lifting the finger clears bit 7 and leaves the place
+  assert.deepEqual(runTouch(['panel 0 16383 0 9599', 'touch 1 8191 4800', 'poll', 'touch 0 8191 4800', 'poll', read(BUTTONS), read(6)]), ['00', (84).toString(16)]);
+  // the mouse's own buttons come beside it, without bit 7
+  assert.deepEqual(runTouch(['panel 0 16383 0 9599', 'touch 1 8191 4800', 'poll', ...report(0, 0, 0x81), read(BUTTONS)]), ['81']);
+  assert.deepEqual(runTouch([...report(0, 0, 0x81), read(BUTTONS)]), ['01']);
+});
+
+test('on the TR+, "TRM" still reads at +3 to +5', { skip }, () => {
+  assert.deepEqual(runTouch([3, 4, 5].map(read)), ['54', '52', '4d']);
 });
