@@ -37,6 +37,8 @@ Two small games in [`Source/C64/LightPenGames`](../Source/C64/LightPenGames/READ
 * **C=jeweled**: a gem-matching puzzle. Tap a gem, then tap or drag onto a neighbor to swap them.
 * **Angry Breads**: press on the loaf in the sling, pull it back and let go to throw it into the bin, six bins in all.
 
+Minesweeper reads the light pen too, alongside its mice and joystick: **Games → Minesweeper (light pen)** starts it with the USB Light Pen Special IO set, and the plain Minesweeper entry keeps the USB mouse. Touch a cell and lift to open it; stay on one cell for 20 frames to flag it. Its own arrow hides while the pen is down and comes back when a mouse or joystick moves.
+
 ## How it works
 The VIC's LP input is wired to CIA1 port B bit 4 and control port 1's fire line, not to the cartridge port. So the TR takes the bus by DMA and, in the cycle the beam passes the aim, writes CIA1's DDRB with bit 4 set while PRB's bit 4 is 0: PB4 drives low, and the VIC latches. A second write puts DDRB back. The CPU is halted throughout, so it never sees PB4 low.
 
