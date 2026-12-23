@@ -299,6 +299,19 @@ static inline void LightPen_TouchScreen(const LightPenTouchCal &C, int32_t RawX,
    Y = (uint8_t)(PY < 0 ? 0 : PY > 199 ? 199 : PY);
 }
 
+// A touch on the 40 by 25 text screen: false outside it
+static inline bool LightPen_TouchTextCell(const LightPenTouchCal &C, int32_t RawX, int32_t RawY, uint8_t &Col, uint8_t &Row)
+{
+   int32_t PX, PY;
+   LightPen_TouchToPen(C, RawX, RawY, PX, PY);
+   PX -= LightPen_TextLeftX;      // $D013 steps of 2 pixels: 4 to a character
+   PY -= LightPen_TextTopLine;    // lines: 8 to a row
+   if (PX < 0 || PY < 0 || PX >= 40 * 4 || PY >= 25 * 8) return false;
+   Col = (uint8_t)(PX / 4);
+   Row = (uint8_t)(PY / 8);
+   return true;
+}
+
 // The calibration as it is saved, in 4 bytes: each touch's X and Y as a share of the panel's range,
 //  0-255.  On a 16384 by 9600 panel a step is 64 by 38 units, under one $D013 step and about one
 //  line.  All zero, as a settings reset leaves them, is none; a usable calibration can't be all zero

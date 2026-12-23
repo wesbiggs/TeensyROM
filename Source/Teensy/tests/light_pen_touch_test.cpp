@@ -35,6 +35,7 @@ public:
    static void driver_ready_for_hid_collection(USBHIDInput *d) { Drivers.push_back(d); }
 };
 
+static uint32_t millis() { return 0; }
 #include "../MinimalBoot/Common/IO_Handlers/LightPenTouch.h"
 
 // a stand-in for MouseController's claim: Desktop/Mouse or Pointer, one device
