@@ -31,7 +31,7 @@ function harness() {
 }
 
 const runHarness = (...args) => {
-  const ran = spawnSync(harness(), args, { encoding: 'utf8' });
+  const ran = spawnSync(harness(), args, { encoding: 'utf8', timeout: 60000 });
   assert.equal(ran.status, 0, ran.stderr);
   return ran.stdout.trim();
 };
@@ -128,7 +128,7 @@ test('the exact open takes only those sizes, and nothing between them', { skip }
 });
 
 // Each write of the operation fails in turn
-for (const [kind, scratches] of [['d64', 4]]) {
+for (const [kind, scratches] of [['d64', 4], ['dnp', 7]]) {
   test(`${kind}: a full directory whose growing fails keeps its files, and loses no block`, { skip }, () => {
     assert.equal(runHarness('growfail', kind), 'failed=7 lost=0 broken=0');
   });
@@ -137,13 +137,13 @@ for (const [kind, scratches] of [['d64', 4]]) {
   });
 }
 
-for (const kind of ['d64', 'd71', 'd81']) {
+for (const kind of ['d64', 'd71', 'd81', 'dnp']) {
   test(`${kind}: validate keeps the info blocks and VLIR records of GEOS files, those on the border sector included, and nothing for a file that is no GEOS file`, { skip }, () => {
     assert.equal(runHarness('validategeos', kind), 'validate=0 bam=1 record=-1,1 others=0,1 offdisk=0,1');
   });
 }
 
-for (const kind of ['d64', 'd81']) {
+for (const kind of ['d64', 'd81', 'dnp']) {
   test(`${kind}: validate stops at a sector it cannot read and changes nothing, but a link off the disk only ends its file`, { skip }, () => {
     assert.equal(runHarness('validateread', kind), 'first=-1,1 third=-1,1 marked=-11,1 link=0 side=-1,1');
   });
@@ -163,5 +163,36 @@ const PARTITION = [
 for (const [what, op, expected] of PARTITION) {
   test(`d81 partition: ${what}`, { skip }, () => {
     assert.equal(runHarness('partition', op), expected);
+  });
+}
+
+test('dnp: a 255-track partition has its sectors counted', { skip }, () => {
+  assert.equal(runHarness('dnp', 'sectors'), 'sectors=65280');
+});
+
+// The partition these start from is laid out by hand as VICE's format leaves one, so the engine's format is checked too
+const DNP = [
+  ['a block is one bit of the BAM, first sector in the top bit, and a taken one names the next free', 'blocks',
+    'alloc=0,0 bits=7f,bf free=2496,2494 taken=-4,1/65 freed=0,0 bits=ff,ff'],
+  ['a file runs on from the last track to 1/64 and up, and never into 1/35-1/63', 'wrap',
+    'first=3/255 next=1/70 same=1 full=-3 free=0 allocatable=0'],
+  ['a full directory takes a sector, and a sub-directory\'s entry counts it', 'grow',
+    'room=0 root=1/35 sub=1/65->1/83 check=0 files=9 type=86 blocks=3 files=9'],
+  ['a directory of 254 full sectors takes no more', 'limit', 'room=-3 create=-3 files=2032 same=1'],
+  ['a broken directory is refused, and growing one leaves an entry that is not its own alone', 'badlinks',
+    'free=-13 bam=-2 loop=-2 none=-8 parent=2,2 files=9'],
+  ['a pattern for scratch or copy passes over a directory', 'patterns', 'copy=0,1 scratch=2 left=SUB,1 entry=-9 used=2'],
+  ['a format gives the partition VICE\'s does, and goes back to the root', 'format', 'quick=1 full=1 root=1'],
+  ['validate rebuilds the BAM through all directories and deletes an unclosed file', 'validate',
+    'validate=1 bam=1 in-use=10 deep=1 root=2'],
+  ['validate refuses directories and chains that loop, and leaves the BAM alone', 'badtree', 'self=-2,1 remove=-14 loop=-2,1'],
+  ['directories are made and removed, but not one that is locked or holds a file', 'dirs',
+    'make=0,-4,-5 two=TWO,TR,1H up=1,1 empty=0 gone=-8 full=-14 locked=-7 removed=0 used=0 files=0'],
+  ['a directory whose making fails at any write leaves no entry and no lost block', 'dirfail', 'failed=5 lost=0 left=0'],
+];
+
+for (const [what, op, expected] of DNP) {
+  test(`dnp: ${what}`, { skip }, () => {
+    assert.equal(runHarness('dnp', op), expected);
   });
 }

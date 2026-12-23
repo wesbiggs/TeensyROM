@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MIT */
-/* Disk image engine (read + write) for .d64 (1541, 35/40 tracks), .d71 (1571, 70 tracks) and .d81 (1581, 80 tracks).
+/* Disk image engine (read + write) for .d64 (1541, 35/40 tracks), .d71 (1571, 70 tracks), .d81 (1581, 80 tracks) and .dnp (a CMD
+ * native partition, 1-255 tracks).
  * Portable C99, no malloc: all state lives in caller structs and sectors are fetched through a callback, so the same
  * code runs on the Teensy (SD/USB file backend) and on the host (tests, VICE mock). Names keep the d64_ prefix. */
 #ifndef D64_H
@@ -42,16 +43,17 @@ enum {
     D64_E_TOOBIG = -10,  /* REL file at its size limit -> DOS 52 */
     D64_E_BADSEC = -11,  /* the image's error table marks the sector bad: DOS code in d64_t.bad (20-24, 27, 29, 74) */
     D64_E_BUF = -12,     /* the caller's buffer is too small */
-    D64_E_BAM = -13      /* the BAM shows a sector free that the directory holds */
+    D64_E_BAM = -13,     /* the BAM shows a sector free that the directory holds */
+    D64_E_NOTEMPTY = -14 /* the directory to remove has entries */
 };
 
-enum { D64_FMT_D64 = 0, D64_FMT_D71 = 1, D64_FMT_D81 = 2 };
+enum { D64_FMT_D64 = 0, D64_FMT_D71 = 1, D64_FMT_D81 = 2, D64_FMT_DNP = 3 };
 
 typedef struct {
     d64_read_fn  read;
     d64_write_fn write;
     void       *ctx;
-    uint8_t     tracks;          /* 35 or 40 (d64), 70 (d71), 80 (d81) */
+    uint8_t     tracks;          /* 35 or 40 (d64), 70 (d71), 80 (d81), 1-255 (dnp) */
     uint8_t     fmt;             /* D64_FMT_* */
     uint8_t     ro;              /* write protect set from the C64 (W-1): writes fail as on a read-only image; d64_open clears it */
     /* Error table (the byte per sector some images carry after the data, as written by copiers / VICE): NULL = none. A read of a
@@ -59,10 +61,11 @@ typedef struct {
      * first such failure is kept in bad / bad_t / bad_s until the caller clears bad. Writes ignore the table. d64_open clears it. */
     const uint8_t *errtab;
     uint8_t     bad, bad_t, bad_s;
+    uint8_t     hdr_t, hdr_s;    /* dnp: the header of the directory in use (1/1 = the root; d64_open_dnp sets it), else 0 */
 } d64_t;
 
 typedef struct {
-    uint8_t  type;               /* raw type byte: bit7 closed, bit6 locked, low 3 = DEL/SEQ/PRG/USR/REL (d81 also 5 = a partition) */
+    uint8_t  type;               /* raw type byte: bit7 closed, bit6 locked, low 3 = DEL/SEQ/PRG/USR/REL (d81 also 5 = a partition, dnp 6 = DIR) */
     uint8_t  track, sector;      /* first data sector */
     uint16_t blocks;
     char     name[17];           /* PETSCII, $A0 padding stripped, NUL terminated */
@@ -119,13 +122,21 @@ typedef struct {
 } d64_rel_t;
 
 /* Memory-image backend (host tests / mock). Writable if data is. */
-typedef struct { uint8_t *data; size_t len; } d64_mem_t;
+typedef struct { uint8_t *data; size_t len; uint8_t dnp; } d64_mem_t;
 void d64_mem_init(d64_mem_t *m, uint8_t *data, size_t len);
 int  d64_open_mem(d64_t *d, d64_mem_t *m);          /* image size selects the format */
+int  d64_open_mem_dnp(d64_t *d, d64_mem_t *m);      /* a CMD native partition (see d64_open_dnp) */
 int  d64_open(d64_t *d, d64_read_fn rd, void *ctx, uint8_t tracks);   /* tracks: 35/40 = d64, 70 = d71, 80 = d81 */
 int  d64_open_size(d64_t *d, d64_read_fn rd, void *ctx, size_t file_size);   /* format from the file size (error bytes allowed); -1 if too small */
 int  d64_open_exact(d64_t *d, d64_read_fn rd, void *ctx, size_t file_size);  /* as d64_open_size, but -1 unless the size is exactly
                                                                                  one kind's, with or without error bytes */
+/* .dnp, a CMD native partition: 256 sectors per track, file_size / 64 KB tracks (a multiple of 64 KB, at most 255 tracks).
+ * Never chosen by size (a 3-track dnp is as long as a 40-track d64): the caller knows it from the name, and the open checks the
+ * content: it reads 1/1 and 1/2 and returns -1 unless d64_dnp_check passes (or the size is wrong). Opens on the root directory.
+ * d64_dnp_check: 0 when the size is whole tracks, the root header (1/1) and the BAM (1/2) both have 'H' at byte 2, and the BAM's
+ * track count (byte 8) matches the size; else -1. For a caller that reads those two sectors itself before switching to an image. */
+int  d64_open_dnp(d64_t *d, d64_read_fn rd, void *ctx, size_t file_size);
+int  d64_dnp_check(const uint8_t *hdr, const uint8_t *bam, size_t file_size);
 /* Error table: d64_errtab_offset = where it starts in a file of this size (-1: the file has none; after d64_open_size), d64_sectors =
  * the image's sector count (= the table's length). d64_open_mem sets errtab itself. d64_errcode: an error byte -> DOS code, 0 = no
  * read error (1 = OK; 2..6, 9, 11, 15 = 20..24, 27, 29, 74; the write errors 25 / 26 / 28 and unknown bytes read fine). */
@@ -145,7 +156,22 @@ int  d64_dir_next(d64_t *d, d64_dir_t *it, d64_entry_t *e);   /* 1 entry, 0 end,
 
 /* CBM wildcard match: '?' any one char, '*' rest of name. */
 int  d64_match(const char *name, const char *pattern);
-int  d64_find(d64_t *d, const char *pattern, d64_entry_t *e); /* 1 found, 0 not found, <0 error */
+int  d64_find(d64_t *d, const char *pattern, d64_entry_t *e); /* 1 found, 0 not found, <0 error; never a DIR entry */
+
+/* dnp sub-directories (other formats: enter = D64_E_NOTFOUND, up = 0, root does nothing). The directory in use is d64_t.hdr_t/hdr_s;
+ * d64_header, d64_dir_first, d64_find and the listing work on it, and new files go into it. A file handle keeps its own directory, so
+ * it can be closed from another.
+ *   d64_dir_enter: the closed DIR entry of exactly this name in the directory in use; 0, D64_E_NOTFOUND or a read error
+ *   d64_dir_up:    to the parent; 1 moved, 0 already at the root, <0 error */
+int  d64_dir_enter(d64_t *d, const char *name);
+int  d64_dir_up(d64_t *d);
+void d64_dir_root(d64_t *d);
+/* Make or remove a sub-directory of the directory in use (CMD's MD and RD; D64_E_TYPE on other formats).
+ *   d64_dir_make:   D64_E_EXISTS if there is one of this name; a file can have the same name. On D64_E_FULL nothing is made, but the
+ *                   directory in use may have grown
+ *   d64_dir_remove: exactly this name; D64_E_NOTFOUND, D64_E_LOCKED, or D64_E_NOTEMPTY for any entry in it, unclosed ones included */
+int  d64_dir_make(d64_t *d, const char *name);
+int  d64_dir_remove(d64_t *d, const char *name);
 
 int  d64_file_open(d64_t *d, const d64_entry_t *e, d64_file_t *f);
 int  d64_file_read(d64_t *d, d64_file_t *f, uint8_t *out, size_t n); /* bytes read; 0 = EOF; <0 error */
@@ -174,18 +200,20 @@ int  d64_close_write(d64_t *d, d64_wfile_t *w);
 /* DOS ",A": reopen a file for writing at its end (the entry shows as unclosed until d64_close_write). D64_E_NOTFOUND,
  * D64_E_TYPE for a REL file or a 1581 partition. On D64_E_FULL the file is put back as it was before the append. */
 int  d64_append(d64_t *d, const char *name, d64_wfile_t *w);
-int  d64_scratch_entry(d64_t *d, const d64_entry_t *e);          /* frees chain (d81 partition: its run of sectors), marks entry deleted */
-int  d64_scratch(d64_t *d, const char *pattern);                 /* returns files scratched or <0 */
+int  d64_scratch_entry(d64_t *d, const d64_entry_t *e);          /* frees chain (d81 partition: its run of sectors), marks entry deleted; D64_E_TYPE for a DIR entry */
+int  d64_scratch(d64_t *d, const char *pattern);                 /* returns files scratched or <0; passes over DIR entries */
 int  d64_rename(d64_t *d, const char *oldname, const char *newname);
-int  d64_format(d64_t *d, const char *name, const char *id);     /* id==NULL: quick (BAM + directory only) */
+int  d64_format(d64_t *d, const char *name, const char *id);     /* id==NULL: quick (BAM + directory only). A dnp ends up on its root */
 /* Call this only on an image that is known to be all-zero, such as a file or buffer just created: it writes the header,
  * BAM and first directory sector and nothing else, so every other sector keeps whatever it held. id is required. */
 int  d64_format_blank(d64_t *d, const char *name, const char *id);
 /* DOS "V": rebuild the BAM from the directory, the data chains, REL side sectors, 1581 partitions, and what GEOS adds:
  * info blocks, VLIR records and the border sector with the files on it; unclosed (splat) files are deleted.
  * Returns the number of files deleted, or <0. A chain that links off the disk is followed as far as it is valid. A sector that cannot be
- * read, or that the error table marks bad, ends the call with that error and the BAM as it was; unclosed files
- * met before it may be gone from the directory. */
+ * read, or that the error table marks bad, ends the call with that error and the BAM as it was (a dnp of over 64 tracks: a read that
+ * fails only in a later walk leaves the parts before it rebuilt); unclosed files met before it may be gone from the directory.
+ * A dnp is validated whole, from whichever directory is in use. It returns D64_E_LOOP, with the BAM as it was, for chains that hold
+ * more sectors than the partition between them, and for directories more than 32 deep. The walk is repeated for every 64 tracks. */
 int  d64_validate(d64_t *d);
 /* lock flag (bit 6 of the type: no scratch) of every closed file matching pattern: lock=1 set, 0 clear, -1 toggle.
  * Returns the number of files changed, or <0. */
@@ -212,16 +240,19 @@ int  d64_block_write(d64_t *d, uint8_t t, uint8_t s, const uint8_t *buf);   /* D
  * D64_E_IO = illegal. */
 int  d64_block_alloc(d64_t *d, uint8_t t, uint8_t s, uint8_t *nt, uint8_t *ns);
 int  d64_block_free(d64_t *d, uint8_t t, uint8_t s);                          /* mark t/s free in the BAM */
-/* The next data sector as a file write takes it: after *t, *s with the file interleave, or (*t == 0) the first in DOS order. */
+/* The next data sector as a file write takes it: after *t, *s with the file interleave, or (*t == 0) the first in DOS order. A dnp has
+ * no interleave: the next free sector up, from the directory in use, and round to 1/64 at the end. */
 int  d64_alloc_next(d64_t *d, uint8_t *t, uint8_t *s);
 
 /* Checks before a write, so a refusal comes before anything changes:
  *   d64_blocks_allocatable: data sectors the allocator can still hand out (per track the smaller of its BAM count and its
  *     free bits), which is d64_blocks_free when the BAM agrees with itself
  *   d64_dir_check: 0 when the header links to a chain of distinct directory sectors on the directory track;
- *     D64_E_NOTFOUND when it links nowhere, D64_E_LOOP with *t, *s the first link that breaks the chain
+ *     D64_E_NOTFOUND when it links nowhere, D64_E_LOOP with *t, *s the first link that breaks the chain (a dnp directory can be on
+ *     any track: a chain of over 254 sectors is the loop, with *t, *s a link in it)
  *   d64_dir_room: 1 when the directory has a free slot, 0 when it can take one more sector, D64_E_FULL when it cannot,
- *     D64_E_BAM with *t, *s a directory sector the BAM shows free (it could be handed out again); d64_dir_check's codes first */
+ *     D64_E_BAM with *t, *s a directory sector the BAM shows free (it could be handed out again); d64_dir_check's codes first.
+ *     A dnp directory can grow into a data sector, one d64_blocks_allocatable counts */
 int  d64_blocks_allocatable(d64_t *d);
 int  d64_dir_check(d64_t *d, uint8_t *t, uint8_t *s);
 int  d64_dir_room(d64_t *d, uint8_t *t, uint8_t *s);
