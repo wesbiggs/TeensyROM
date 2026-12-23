@@ -113,13 +113,16 @@
     },
     {
       "name": "LightPenGames",
-      "description": "Two light pen demo games, C=jeweled (gem matching) and Angry Breads (catapult): .prg files to load with a light pen Special IO or a real light pen; not embedded in the firmware",
+      "description": "Two light pen demo games, C=jeweled (gem matching) and Angry Breads (catapult), in the Games menu on the TR+ with the USB Light Pen Special IO; they also run with a real light pen",
       "dir": "Source/C64/LightPenGames",
       "steps": [
         { "assembler": "acme", "source": "source/CJeweled.asm", "output": "CJeweled.prg", "format": "cbm", "report": "CJeweledReport", "labels": "CJeweledLabels" },
         { "assembler": "acme", "source": "source/AngryBreads.asm", "output": "AngryBreads.prg", "format": "cbm", "report": "AngryBreadsReport", "labels": "AngryBreadsLabels" }
       ],
-      "headers": []
+      "headers": [
+        { "input": "build/CJeweled.prg", "dest": "CJeweled.prg.h", "progmem": true },
+        { "input": "build/AngryBreads.prg", "dest": "AngryBreads.prg.h", "progmem": true }
+      ]
     },
     {
       "name": "C128FastTest",
