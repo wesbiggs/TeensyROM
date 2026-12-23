@@ -181,7 +181,8 @@ int  d64_format(d64_t *d, const char *name, const char *id);     /* id==NULL: qu
 /* Call this only on an image that is known to be all-zero, such as a file or buffer just created: it writes the header,
  * BAM and first directory sector and nothing else, so every other sector keeps whatever it held. id is required. */
 int  d64_format_blank(d64_t *d, const char *name, const char *id);
-/* DOS "V": rebuild the BAM from the directory, the data chains, REL side sectors and 1581 partitions; unclosed (splat) files are deleted.
+/* DOS "V": rebuild the BAM from the directory, the data chains, REL side sectors, 1581 partitions, and what GEOS adds:
+ * info blocks, VLIR records and the border sector with the files on it; unclosed (splat) files are deleted.
  * Returns the number of files deleted, or <0. A chain that links off the disk is followed as far as it is valid. A sector that cannot be
  * read, or that the error table marks bad, ends the call with that error and the BAM as it was; unclosed files
  * met before it may be gone from the directory. */

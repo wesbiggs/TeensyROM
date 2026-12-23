@@ -27,6 +27,12 @@
 //   read, then is marked bad in an error table, and with its third sector linking to track 255 (which neither has);
 //   then a disk with a REL file whose first side sector (d81: super side sector) cannot be read;
 //   prints "first=<rc>,<0|1> third=<rc>,<0|1> marked=<rc>,<0|1> link=<rc> side=<rc>,<0|1>" (1: the image is as it was).
+// disk_image_harness validategeos d64|d71|d81: validates a GEOS disk with a sequential and a VLIR file and a second VLIR file on the
+//   border sector;
+//   then a disk of files that only look like GEOS files, or link off the disk, and a header with a border sector but no GEOS signature,
+//   then that header signed, with its border sector off the disk;
+//   prints "validate=<rc> bam=<0|1> record=<rc>,<0|1> others=<rc>,<0|1> offdisk=<rc>,<0|1>" (1: the image is as it was; on the first
+//   its BAM has the info blocks, records and borders taken; record: one of its VLIR records cannot be read).
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -485,6 +491,135 @@ static int ValidateRead(const char *Kind)
    return 0;
 }
 
+#define GEOS_BORDER    0xAB
+#define GEOS_SIGNATURE 0xAD
+#define FREE_TRACK     3   // a sector none of the test's files is in, on every kind
+#define FREE_SECTOR    5
+
+// The first sector of a new two-sector chain
+static int GeosChain(d64_t *Disk, uint8_t *Track, uint8_t *Sector)
+{
+   uint8_t Block[D64_SECTOR] = { 0 }, t = 0, s = 0;
+
+   if (d64_alloc_next(Disk, &t, &s)) return 1;
+   *Track = Block[0] = t; *Sector = Block[1] = s;
+   if (d64_alloc_next(Disk, &Block[0], &Block[1])) return 1;
+   if (d64_block_write(Disk, t, s, Block)) return 1;
+   t = Block[0]; s = Block[1];
+   Block[0] = 0; Block[1] = 0xFF;
+   return d64_block_write(Disk, t, s, Block);
+}
+
+// A file whose entry has these bytes from 21 on, and data that would be a record's t/s if it were read as a VLIR index
+static int LookAlike(d64_t *Disk, const char *Name, uint8_t Type, const uint8_t Bytes[4])
+{
+   const uint8_t Data[2] = { FREE_TRACK, FREE_SECTOR };
+   uint8_t Block[D64_SECTOR];
+   d64_entry_t Entry;
+
+   if (Save(Disk, Name, Data, sizeof Data) || d64_find(Disk, Name, &Entry) != 1) return 1;
+   if (d64_block_read(Disk, Entry.dir_t, Entry.dir_s, Block)) return 1;
+   Block[Entry.dir_slot * 32 + 2] = Type;
+   memcpy(Block + Entry.dir_slot * 32 + 21, Bytes, 4);
+   return d64_block_write(Disk, Entry.dir_t, Entry.dir_s, Block);
+}
+
+// Files validate must take nothing more for than their chain, and a VLIR file whose index and info block are off the disk
+static int LookAlikes(d64_t *Disk)
+{
+   const uint8_t Plain[4] = { FREE_TRACK, FREE_SECTOR, 1, 0 }, Sequential[4] = { 0, 0, 0, 7 }, Rel[4] = { 0, 0, 1, 7 };
+   const uint8_t OffDisk[4] = { (uint8_t)(Disk->tracks + 1), 0, 1, 7 };
+   uint8_t Block[D64_SECTOR];
+   d64_entry_t Entry;
+
+   if (LookAlike(Disk, "P", 0x82, Plain) || LookAlike(Disk, "Q", 0x83, Sequential) || LookAlike(Disk, "R", 0x84, Rel)) return 1;
+   if (LookAlike(Disk, "O", 0x83, OffDisk) || d64_find(Disk, "O", &Entry) != 1) return 1;
+   if (d64_block_free(Disk, Entry.track, Entry.sector) || d64_block_read(Disk, Entry.dir_t, Entry.dir_s, Block)) return 1;
+   Block[Entry.dir_slot * 32 + 3] = 255;
+   return d64_block_write(Disk, Entry.dir_t, Entry.dir_s, Block);
+}
+
+static int GeosSector(d64_t *Disk, const uint8_t *Block, uint8_t *Track, uint8_t *Sector)
+{
+   *Track = *Sector = 0;
+   return d64_alloc_next(Disk, Track, Sector) || d64_block_write(Disk, *Track, *Sector, Block);
+}
+
+static int GeosEntry(d64_t *Disk, uint8_t *Entry, char Name, bool Vlir)
+{
+   uint8_t Info[D64_SECTOR] = { 2, 5 }, Block[D64_SECTOR] = { 0, 0xFF };   // bytes 0/1 of an info block are no link
+
+   Entry[2] = 0x83;
+   memset(Entry + 5, 0xA0, 16);
+   Entry[5] = (uint8_t)Name;
+   Entry[23] = Vlir; Entry[24] = 7;
+   if (GeosSector(Disk, Info, &Entry[21], &Entry[22])) return 1;
+   if (!Vlir) return GeosChain(Disk, &Entry[3], &Entry[4]);
+   if (GeosChain(Disk, &Block[2], &Block[3]) || GeosChain(Disk, &Block[8], &Block[9])) return 1;
+   Block[5] = Block[7] = 0xFF;   // two empty records between the used ones
+   return GeosSector(Disk, Block, &Entry[3], &Entry[4]);
+}
+
+// Two GEOS files in the directory in use and one on its border sector
+static int GeosDirectory(d64_t *Disk, uint8_t HeaderTrack, uint8_t HeaderSector)
+{
+   uint8_t Block[D64_SECTOR], Border[D64_SECTOR] = { 0, 0xFF }, BorderTrack, BorderSector;
+   d64_entry_t Entry;
+
+   for (int Vlir = 0; Vlir < 2; Vlir++)
+   {
+      const char Name[2] = { (char)('S' + Vlir), 0 };
+      if (Save(Disk, Name, (const uint8_t *)"X", 1) || d64_find(Disk, Name, &Entry) != 1) return 1;
+      if (d64_block_free(Disk, Entry.track, Entry.sector)) return 1;
+      if (d64_block_read(Disk, Entry.dir_t, Entry.dir_s, Block)) return 1;
+      if (GeosEntry(Disk, Block + Entry.dir_slot * 32, Name[0], Vlir)) return 1;
+      if (d64_block_write(Disk, Entry.dir_t, Entry.dir_s, Block)) return 1;
+   }
+   if (GeosEntry(Disk, Border, 'B', true)) return 1;
+   if (GeosSector(Disk, Border, &BorderTrack, &BorderSector)) return 1;
+   if (d64_block_read(Disk, HeaderTrack, HeaderSector, Block)) return 1;   // after the allocation: a D64's header holds its BAM
+   Block[GEOS_BORDER] = BorderTrack; Block[GEOS_BORDER + 1] = BorderSector;
+   memcpy(Block + GEOS_SIGNATURE, "GEOS format v1.0", 16);
+   return d64_block_write(Disk, HeaderTrack, HeaderSector, Block);
+}
+
+static int ValidateGeos(const char *Kind)
+{
+   static uint8_t Good[sizeof Image];
+   const int D81 = !strcmp(Kind, "d81");
+   d64_t Disk;
+
+   if (BlankImage(&Disk, D81 ? 819200 : !strcmp(Kind, "d71") ? 349696 : 174848)) return 1;
+   if (GeosDirectory(&Disk, D81 ? 40 : 18, 0)) return 1;
+   memcpy(Good, Image, sizeof Good);
+   int Result = d64_validate(&Disk);
+   printf("validate=%d bam=%d ", Result, !memcmp(Good, Image, sizeof Good));
+
+   uint8_t Index[D64_SECTOR];
+   d64_entry_t Entry;
+   if (d64_find(&Disk, "T", &Entry) != 1 || d64_block_read(&Disk, Entry.track, Entry.sector, Index)) return 1;
+   MemRead = Disk.read;
+   Disk.read = ReadButOne;
+   BadTrack = Index[8]; BadSector = Index[9];   // the fourth record
+   Result = d64_validate(&Disk);
+   printf("record=%d,%d ", Result, !memcmp(Good, Image, sizeof Good));
+
+   if (BlankImage(&Disk, D81 ? 819200 : !strcmp(Kind, "d71") ? 349696 : 174848)) return 1;
+   if (LookAlikes(&Disk)) return 1;
+   uint8_t *Header = Image + d64_sector_offset(&Disk, D81 ? 40 : 18, 0);
+   Header[GEOS_BORDER] = FREE_TRACK; Header[GEOS_BORDER + 1] = FREE_SECTOR;   // and no signature
+   memcpy(Good, Image, sizeof Good);
+   Result = d64_validate(&Disk);
+   printf("others=%d,%d ", Result, !memcmp(Good, Image, sizeof Good));
+
+   Header[GEOS_BORDER] = 255;
+   memcpy(Header + GEOS_SIGNATURE, "GEOS", 4);
+   memcpy(Good, Image, sizeof Good);
+   Result = d64_validate(&Disk);
+   printf("offdisk=%d,%d\n", Result, !memcmp(Good, Image, sizeof Good));
+   return 0;
+}
+
 int main(int argc, char **argv)
 {
    if (argc == 3 && !strcmp(argv[1], "new")) return NewDisk(argv[2]);
@@ -498,6 +633,7 @@ int main(int argc, char **argv)
    if (argc == 3 && !strcmp(argv[1], "writefail")) return WriteFail(argv[2]);
    if (argc == 3 && !strcmp(argv[1], "partition")) return Partition(argv[2]);
    if (argc == 3 && !strcmp(argv[1], "validateread")) return ValidateRead(argv[2]);
+   if (argc == 3 && !strcmp(argv[1], "validategeos")) return ValidateGeos(argv[2]);
    if (argc == 3 && !strcmp(argv[1], "growfail")) return GrowFail(argv[2]);
    if (argc == 3 && !strcmp(argv[1], "scratchfail")) return ScratchFail(argv[2]);
    return 2;

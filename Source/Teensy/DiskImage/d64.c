@@ -1091,28 +1091,35 @@ VD_COLD int d64_format(d64_t *d, const char *name, const char *id) { return form
 VD_COLD int d64_format_blank(d64_t *d, const char *name, const char *id) { return id ? format(d, name, id, 0) : D64_E_NAME; }
 
 /* ---- validate ------------------------------------------------------------ */
+#define GEOS_STRUCTURE 23                              /* directory entry of a GEOS file: 0 = one chain, 1 = VLIR */
+#define GEOS_FILE_TYPE 24                              /* 0 = not a GEOS file */
+#define GEOS_VLIR      1
+
 typedef struct { uint8_t b[2][D64_SECTOR]; uint8_t t0, s0, t1, s1; } vbam_t;   /* the BAM sectors (d64: one; d71: 18/0, 53/0; d81: 40/1, 40/2) */
 
 VD_COLD static uint8_t *vbam_at(vbam_t *v, uint8_t t, uint8_t s) { return t == v->t0 && s == v->s0 ? v->b[0] : v->b[1]; }
 
-VD_COLD static void vbam_use(d64_t *d, vbam_t *v, uint8_t t, uint8_t s)
+VD_COLD static int vbam_use(d64_t *d, void *map, uint8_t t, uint8_t s)
 {
+    vbam_t *v = (vbam_t *)map;
     bamloc_t L;
-    if (t < 1 || t > bam_tracks(d) || s >= spt(d, t)) return;   /* 40-track images: tracks 36-40 are not in the BAM */
+    if (t < 1 || t > bam_tracks(d) || s >= spt(d, t)) return 0;   /* 40-track images: tracks 36-40 are not in the BAM */
     bam_loc(d, t, &L);
     uint8_t *bits = vbam_at(v, L.bt, L.bs) + L.bo, *cnt = vbam_at(v, L.ct, L.cs) + L.co, bit = (uint8_t)(1 << (s % 8));
     if (bits[s / 8] & bit) { bits[s / 8] &= (uint8_t)~bit; if (*cnt) (*cnt)--; }
+    return 0;
 }
+
+typedef int (*use_fn)(d64_t *d, void *map, uint8_t t, uint8_t s);   /* vbam_use: mark one sector used in its map */
 
 /* Mark a whole chain used; ends at an illegal link or after chain_limit sectors. A sector that cannot be read is an error: the rest of
  * the file would be taken for free. */
-VD_COLD static int vbam_chain(d64_t *d, vbam_t *v, uint8_t t, uint8_t s, uint8_t *tmp)
+VD_COLD static int mark_chain(d64_t *d, use_fn use, void *map, uint8_t t, uint8_t s, uint8_t *tmp)
 {
     for (uint16_t n = 0; t && n < chain_limit(d); n++) {
         if (d64_sector_offset(d, t, s) < 0) break;
         int r = rd(d, t, s, tmp);
-        if (r) return r;
-        vbam_use(d, v, t, s);
+        if (r || (r = use(d, map, t, s))) return r;
         t = tmp[0]; s = tmp[1];
     }
     return 0;
@@ -1124,6 +1131,36 @@ VD_COLD static void vbam_run(d64_t *d, vbam_t *v, uint8_t t, uint8_t s, uint16_t
         vbam_use(d, v, t, s);
         if (++s == spt(d, t)) { s = 0; t++; }
     }
+}
+
+/* A VLIR file's chain is one sector, the t/s of up to 127 records */
+VD_COLD static int mark_records(d64_t *d, use_fn use, void *map, uint8_t t, uint8_t s, uint8_t *tmp)
+{
+    uint8_t index[D64_SECTOR];
+    int r;
+    if (d64_sector_offset(d, t, s) < 0) return 0;
+    if ((r = rd(d, t, s, index))) return r;
+    for (int i = 2; i < D64_SECTOR; i += 2) if ((r = mark_chain(d, use, map, index[i], index[i + 1], tmp))) return r;
+    return 0;
+}
+
+/* Everything the closed file of directory entry p holds: its chain, a REL file's side sectors (d81: from the super side sector), a
+ * GEOS file's info block and records */
+VD_COLD static int mark_file(d64_t *d, use_fn use, void *map, const uint8_t *p, uint8_t *tmp)
+{
+    const int rel = (p[2] & 7) == 4, geos = !rel && p[GEOS_FILE_TYPE];
+    int r = mark_chain(d, use, map, p[3], p[4], tmp);
+    if (!r && rel) r = mark_chain(d, use, map, p[21], p[22], tmp);
+    if (!r && geos && d64_sector_offset(d, p[21], p[22]) >= 0) r = use(d, map, p[21], p[22]);   /* one sector: its bytes 0/1 can be anything */
+    if (!r && geos && p[GEOS_STRUCTURE] == GEOS_VLIR) r = mark_records(d, use, map, p[3], p[4], tmp);
+    return r;
+}
+
+/* GEOS keeps files moved to the deskTop's border in a directory sector of its own, linked from the header alone. 0/0 = none */
+VD_COLD static void geos_border(const d64_t *d, const uint8_t *hdr, uint8_t *t, uint8_t *s)
+{
+    const int has = !memcmp(hdr + 0xAD, "GEOS", 4) && d64_sector_offset(d, hdr[0xAB], hdr[0xAC]) >= 0;
+    *t = has ? hdr[0xAB] : 0; *s = has ? hdr[0xAC] : 0;
 }
 
 VD_COLD int d64_validate(d64_t *d)
@@ -1149,7 +1186,8 @@ VD_COLD int d64_validate(d64_t *d)
     vbam_use(d, &v, dt, 0);                                     /* header (d81: and the two BAM sectors) */
     if (d81) { vbam_use(d, &v, 40, 1); vbam_use(d, &v, 40, 2); }
     if ((r = rd(d, dt, 0, tmp))) return r;
-    uint8_t t = tmp[0] ? tmp[0] : dt, s = tmp[0] ? tmp[1] : dir_sector0(d);
+    uint8_t t = tmp[0] ? tmp[0] : dt, s = tmp[0] ? tmp[1] : dir_sector0(d), bt, bs;
+    geos_border(d, tmp, &bt, &bs);
     for (int guard = 0; t && guard < 64; guard++) {             /* the directory and every file in it */
         if ((r = rd(d, t, s, dirb))) return r;
         vbam_use(d, &v, t, s);
@@ -1159,11 +1197,11 @@ VD_COLD int d64_validate(d64_t *d)
             if (!p[2]) continue;
             if (!(p[2] & 0x80)) { p[2] = 0; dirty = 1; deleted++; continue; }   /* unclosed: its chain is not trusted, the entry goes */
             if (is_partition(d, p[2])) { vbam_run(d, &v, p[3], p[4], (uint16_t)(p[30] | p[31] << 8)); continue; }
-            if ((r = vbam_chain(d, &v, p[3], p[4], tmp))) return r;
-            if ((p[2] & 7) == 4 && (r = vbam_chain(d, &v, p[21], p[22], tmp))) return r;   /* REL side sectors (d81: from the super side sector) */
+            if ((r = mark_file(d, vbam_use, &v, p, tmp))) return r;
         }
         if (dirty && (r = wr(d, t, s, dirb))) return r;
         t = dirb[0]; s = dirb[1];
+        if (!t) { t = bt; s = bs; bt = 0; }
     }
     if ((r = wr(d, v.t0, v.s0, v.b[0]))) return r;
     if ((d81 || d71) && (r = wr(d, v.t1, v.s1, v.b[1]))) return r;

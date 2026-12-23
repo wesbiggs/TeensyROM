@@ -74,6 +74,12 @@ does not write the BAM. Going on would mark the rest of that file free while the
 save could overwrite it. VICE stops too. A link to a track or sector the disk does not have only ends its file here,
 where VICE stops for that as well.
 
+A GEOS file has sectors no chain from its directory entry reaches: its info block and, for a VLIR file, its records. Files
+on the deskTop's border are in a directory sector only the header links to. `d64_validate` keeps all of them. It goes by the
+entry's GEOS file type, not by the disk's signature, and takes a header's border sector wherever `GEOS` starts the signature:
+the rest is spelled `format V1.0` or `format v1.0`, and VICE frees the files' records under the second. Scratching a GEOS file
+frees only its chain, as a CBM drive does; the next validate gets the rest back.
+
 ## D81 partitions
 
 A 1581 partition is a directory entry of type 5 (CBM) that gives a first sector and a length: a run of sectors in a row

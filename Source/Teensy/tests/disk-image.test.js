@@ -137,6 +137,12 @@ for (const [kind, scratches] of [['d64', 4]]) {
   });
 }
 
+for (const kind of ['d64', 'd71', 'd81']) {
+  test(`${kind}: validate keeps the info blocks and VLIR records of GEOS files, those on the border sector included, and nothing for a file that is no GEOS file`, { skip }, () => {
+    assert.equal(runHarness('validategeos', kind), 'validate=0 bam=1 record=-1,1 others=0,1 offdisk=0,1');
+  });
+}
+
 for (const kind of ['d64', 'd81']) {
   test(`${kind}: validate stops at a sector it cannot read and changes nothing, but a link off the disk only ends its file`, { skip }, () => {
     assert.equal(runHarness('validateread', kind), 'first=-1,1 third=-1,1 marked=-11,1 link=0 side=-1,1');
