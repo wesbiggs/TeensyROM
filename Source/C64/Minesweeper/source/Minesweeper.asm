@@ -680,8 +680,9 @@ ReadKeys
         sta keysNow
 +       dex
         bpl -
-        lda #0                  ; with every column driven, PB4 reads low for any key on its row or
-        sta $dc00               ;  port 1's fire line: each latches the light pen as a pen does
+        lda #$6e                ; the columns the scan and the idle drive, with PB4's keys F1, M and
+        sta $dc00               ;  Space; port 1's fire line reads too. PA6 stays high, so SID's POT
+                                ;  lines stay on port 1 for ReadMouse's 1351
         lda $dc01
         and #$10
         bne +
