@@ -390,27 +390,51 @@ test("a 1351's buttons in port 1 are not read as F1 or Space", () => {
   assert.deepEqual([g.rows, g.state], [16, STATE.PLAYING]);
 });
 
+// A 1351 reads $40-$BF: 64 plus its counter, 7 bits. Adding $40 moves bits 6-1 by the same amount for
+//  every reading, so the steps between readings stay as written.
+const f1351 = (v) => 0x40 + (v & 0x7f);
+
 test('a 1351 in port 1 moves the pointer by its POTs, modulo 64, Y counting up', () => {
   const g = new Game();
+  g.pot = [f1351(0), f1351(0)];
+  g.call(S.API_READMOUSE);  // the first readings in a 1351's range only start it
   setPos(g, 160, 100);
-  g.pot = [20, 20];
+  g.pot = [20, 20].map(f1351);
   g.call(S.API_READMOUSE);
   assert.deepEqual(pos(g), [170, 90]);
-  g.pot = [10, 30];
+  g.pot = [10, 30].map(f1351);
   g.call(S.API_READMOUSE);
   assert.deepEqual(pos(g), [165, 85]);
-  g.pot = [10 + 126, 30];  // bits 6-1 wrap: +63 steps is -1
+  g.pot = [10 + 126, 30].map(f1351);  // bits 6-1 wrap: +63 steps is -1
   g.call(S.API_READMOUSE);
   assert.deepEqual(pos(g), [164, 85]);
-  g.pot = [11 + 126, 31];  // bit 0 is noise
+  g.pot = [11 + 126, 31].map(f1351);  // bit 0 is noise
   g.call(S.API_READMOUSE);
   assert.deepEqual(pos(g), [164, 85]);
-  g.pot = [9 + 126, 29];   // in either direction
+  g.pot = [9 + 126, 29].map(f1351);   // in either direction
   g.call(S.API_READMOUSE);
   assert.deepEqual(pos(g), [164, 85]);
-  g.pot = [(136 + 130) & 0xff, 31];  // 65 steps is +1
+  g.pot = [(136 + 130) & 0xff, 31].map(f1351);  // 65 steps is +1
   g.call(S.API_READMOUSE);
   assert.deepEqual(pos(g), [165, 85]);
+});
+
+test('POT readings outside a 1351\'s range never move the pointer', () => {
+  const g = new Game();
+  setPos(g, 160, 100);
+  let seed = 7;
+  const wander = () => (seed = (seed * 75 + 74) % 257) & 0xff;
+  for (let i = 0; i < 200; i++) {
+    g.pot = i < 100 ? [0xff, 0xff] : [0x02, wander()];  // nothing in port 1; one line held low, the other wandering
+    g.call(S.API_READMOUSE);
+    assert.deepEqual(pos(g), [160, 100], `moved at reading ${i}: ${g.pot}`);
+  }
+  g.pot = [f1351(40), f1351(90)];  // a 1351 plugged in starts where it is
+  g.call(S.API_READMOUSE);
+  assert.deepEqual(pos(g), [160, 100]);
+  g.pot = [f1351(44), f1351(90)];
+  g.call(S.API_READMOUSE);
+  assert.deepEqual(pos(g), [162, 100]);
 });
 
 test("a 1351's fire line clicks and its up line flags, once each press", () => {

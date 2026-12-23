@@ -82,6 +82,7 @@ penTaint    = $47       ; nonzero: something other than the pen may have pulled 
 penCol      = $48       ; the text column and row the pen is on
 penRow      = $49
 penSeen     = $4a       ; nonzero: the last frame latched while the pen was up
+potLive     = $4b       ; nonzero: last frame's POT readings were both a 1351's
 
 KEYS        = 7         ; F1, F3, F5, Return, N, Space, Q
 
@@ -220,6 +221,7 @@ Start
         sta penHeld
         sta penGone
         sta penSeen
+        sta potLive
         sta posHi
         sta posHi+1
         lda #160
@@ -294,13 +296,32 @@ TrmId   !raw "TRM"
 ; Both mice move the one pointer. The POTs are read first, while $DC00 has selected port 1 since the
 ;  last frame. Each read of the USB mouse's X or Y takes the movement since the last one.
 ReadMouse
-        lda $d419
+        ldx $d419
+        ldy $d41a
+        txa
+        jsr Is1351
+        bcs .noPots
+        tya
+        jsr Is1351
+        bcs .noPots
+        lda potLive
+        bne .pots
+        inc potLive             ; a 1351 plugged in: move from these readings on
+        stx potX
+        sty potY
+        jmp .usb
+.noPots lda #0
+        sta potLive
+        beq .usb
+.pots   tya
+        pha
+        txa
         ldy potX
         jsr PotDelta
         sty potX
         ldx #0
         jsr MoveAxis
-        lda $d41a
+        pla
         ldy potY
         jsr PotDelta
         sty potY
@@ -309,7 +330,7 @@ ReadMouse
         adc #1
         ldx #1
         jsr MoveAxis
-        lda mregs+1
+.usb    lda mregs+1
         beq .buttons
         ldy #REG_X
         lda (mregs),y
@@ -373,6 +394,15 @@ ReadPort1
         sta port1
         lda #$7f
         sta $dc00
+        rts
+
+!zone Is1351
+; A = a POT reading. Carry clear when a 1351 could have made it: it reads $40-$BF, while a port with
+;  nothing on it reads $FF and other devices anything, a line held near 0 or one that wanders.
+Is1351
+        sec
+        sbc #$40
+        cmp #$80
         rts
 
 !zone PotDelta
