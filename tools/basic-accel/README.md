@@ -237,6 +237,15 @@ cycle. A lag of more than 2 ms (a long pass of the main loop) is dropped rather 
 
 Speed 0 (1x) is the C64's own: TeensyCPU hands the program back to the 6510, as below.
 
+The governor paces the cycles the 6502 counts, and a float hook answers a routine of hundreds or
+thousands of cycles in the time of an RTS: with the hooks on, a `FOR I=1 TO 2000:NEXT` at 2x
+counted 1.24 million cycles where the ROM takes 1.96 million, and ran 3.4 times as fast as the
+C64. So at any selected speed the float routines and the functions run in the ROM
+(`BasicEmu.RomFloat`), and the C ports answer them only at maximum. The other hooks (CHRGET,
+PTRGET, the variable and array searches, the index multiply, MOVFM and MOVMF) leave the 6502's
+cycle count as the ROM would, so they stay on: `emu-model.test.mjs` checks that the count then
+comes within 1% of the ROM's alone (within 0.01% for the loop above and the sine plot).
+
 In Manual mode none is answered, and they reach the VIC as before (on a C128, `$D030` is its own
 2 MHz switch, which TurboEnable mode keeps from it). The default speed may also be maximum, which
 no register selects: no governor, as before. Badline timing on charges the governor the 25 x 40

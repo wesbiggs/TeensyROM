@@ -880,6 +880,7 @@ FLASHMEM static void TCPU_Slice()
          const bool Ntsc = MeasuredVidStd == rvtcNTSC;
          TeensyCPUPaceSet(&tcpuPace, &tcpuTurbo, Ntsc ? NTSCBusFreq : PALBusFreq, Ntsc ? 263 * 65 : 312 * 63,
                           tcpuScreenOn, micros(), tcpuCpu.Cycles);
+         BasicEmu.RomFloat = tcpuPace.Rate != 0;   // a set speed runs BASIC's float routines in the ROM, cycle for cycle
       }
       // the budget varies by up to 127 cycles, so a loop of 2048 cycles is not sampled at one PC
       tcpuPcJitter = tcpuPcJitter * 1103515245u + 12345u;

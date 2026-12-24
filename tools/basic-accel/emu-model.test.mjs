@@ -52,6 +52,20 @@ test('the sine plot is the same bitmap natively and on BasicEmu, hooked or not',
   assert.ok(hooked.instructions < plain.instructions / 2);
 });
 
+// At a set TeensyCPU speed the float routines run in the ROM, and the hooks left count the ROM's
+// cycles, so the 6502 counts what the ROM alone would
+test('with the float routines in the ROM, the hooks count the ROM\'s cycles', { skip }, () => {
+  for (const listing of ['10 for i=1 to 2000:next\n20 poke 828,1\n30 goto 30\n', fs.readFileSync(SINE_PLOT, 'utf8')]) {
+    const run = prepare(roms, listing);
+    const rom = run({ speed: 2, hooks: 0 });
+    const romFloat = run({ speed: 2, hooks: ALL_HOOKS, romFloat: true });
+    const hooked = run({ speed: 2, hooks: ALL_HOOKS });
+    assert.ok(hooked.cpuCycles < rom.cpuCycles * 0.7, `the float hooks counted ${hooked.cpuCycles} of ${rom.cpuCycles}`);
+    assert.ok(Math.abs(romFloat.cpuCycles / rom.cpuCycles - 1) < 0.01, `counted ${romFloat.cpuCycles}, the ROM alone ${rom.cpuCycles}`);
+    assert.equal(romFloat.bitmap, rom.bitmap);
+  }
+});
+
 // Arrays of each type, a variable table longer than a page, and spaces for CHRGET to skip
 const ARRAYS = `10 dim a(20),b%(5,7),c$(9)
 20 for i=0 to 20:a(i)=i*i/3:next
