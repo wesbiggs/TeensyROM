@@ -128,6 +128,9 @@ struct stcIOHandlers
    #ifdef TDrive_Agent
       #include "IO_Handlers/IOH_TDriveAgent.c"   //needs IOH_TDrive.c
    #endif    
+   #ifdef Fab04_TeensyCPU
+      #include "IO_Handlers/IOH_TeensyCPU.c"     //needs IOH_TDrive.c, and IOH_Debug.c's bus
+   #endif
       #include "IO_Handlers/IOH_TeensyROM.c" 
    #ifdef Fab04_Freezers
       #include "IO_Handlers/IOH_SuperSnapshotV5.c"
@@ -190,6 +193,9 @@ stcIOHandlers* IOHandler[] =  //Synch order/qty with enum enumIOHandlers
       &IOHndlr_None,               //IOH_UsbKbd: held in every build, so a saved Multi IO keeps its number; None without the keyboard USB type
    #endif
       &IOHndlr_MultiIO,            //IOH_MultiIO,
+   #ifdef Fab04_TeensyCPU
+      &IOHndlr_TeensyCPU,          //IOH_TeensyCPU,
+   #endif
       
    //*not* manually selectable, see LastSelectableIOH
                                    

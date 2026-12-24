@@ -76,6 +76,7 @@
    rwRegPwrUpDefaults3 = 52 ; EEPROM stored: power up default reg#3, see RegPowerUpDefaultMasks3
    rwRegMultiIOCfg2 = 53 ; EEPROM stored: Special IO config reg#2, see RegMultiIOCfg2Masks
    wRegMultiIOToggle = 54 ; write a RegMultiIORows row (keys h-p, u, d): step that row of the Multi IO set to its next setting that fits (IOServices.h), and save it; nothing while Special IO is Off
+   rRegCharRomCopy = 55 ; Nonzero: XferCopyRun copies the character ROM to $C000 before the launch (TeensyCPU reads it there)
 
 ; These are used for the MIDI2SID app, keep in synch or make separate handler
    StartSIDRegs = 64 ; start of SID Regs, matching SID Reg order ($D400)

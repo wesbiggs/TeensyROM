@@ -42,8 +42,13 @@ void IO1Hndlr_TDrive(uint8_t Address, bool R_Wn);
 // (MultiIOMask, IOServices.h) holds that TDrive. The remote control and the listings while a program runs treat both alike.
 // TD_IsKernalHandler: the one that serves a KERNAL (PreStart loads it).
 #define TD_MultiIOHas(h, Bit) ((h) == IOH_MultiIO && (MultiIOMask & (Bit)))
+#ifdef Fab04_TeensyCPU
+   #define TD_IsEmuHandler(h) ((h) == IOH_TeensyCPU)   // IOH_TeensyCPU.c: the same KERNAL and drive, run on the Teensy's 6502
+#else
+   #define TD_IsEmuHandler(h) false
+#endif
 #if defined(Fab04_TDrive)
-   #define TD_IsKernalHandler(h) TD_MultiIOHas(h, iosTDriveKernal)
+   #define TD_IsKernalHandler(h) (TD_MultiIOHas(h, iosTDriveKernal) || TD_IsEmuHandler(h))
 #else
    #define TD_IsKernalHandler(h) false
 #endif

@@ -76,6 +76,7 @@ enum IO1_Registers  //offset from 0xDE00
    rwRegPwrUpDefaults3 = 52 , // EEPROM stored: power up default reg#3, see RegPowerUpDefaultMasks3
    rwRegMultiIOCfg2    = 53 , // EEPROM stored: Special IO config reg#2, see RegMultiIOCfg2Masks
    wRegMultiIOToggle   = 54 , // write a RegMultiIORows row (keys h-p, u, d): step that row of the Multi IO set to its next setting that fits (IOServices.h), and save it; nothing while Special IO is Off
+   rRegCharRomCopy     = 55 , // Nonzero: XferCopyRun copies the character ROM to $C000 before the launch (TeensyCPU reads it there)
   
    // These are used for the MIDI2SID app, keep in synch or make separate handler
    StartSIDRegs        = 64 , // start of SID Regs, matching SID Reg order ($D400)
@@ -524,6 +525,9 @@ enum enumIOHandlers //Synch order/qty with IOHandler[] (IOHandlers.h)
       IOH_USBMouse,
       IOH_UsbKbd,   //held in every build, so Multi IO keeps its number (runs as None without USB_MIDI_SERIAL_KEYBOARD)
       IOH_MultiIO,         //the services in eepAdMultiIOMask1/2 together (IOH_MultiIO.c): with None, all the a/A list has (Special IO On/Off). The single services above still run for GEOS, the C128, the freezers
+   #ifdef Fab04_TeensyCPU
+      IOH_TeensyCPU,
+   #endif
 
    //*not* manually selectable, see LastSelectableIOH
       
