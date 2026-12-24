@@ -265,11 +265,17 @@ cycle. A lag of more than 2 ms (a long pass of the main loop) is dropped rather 
 
 | Register | Modes | |
 |---|---|---|
-| `$D031` | Registers, TurboEnable | bits 0-3: speed index 0-15 (1, 2, 3, 4, 5, 6, 8, 10, 12, 14, 16, 20, 24, 32, 40, 48x, the U64's table); bit 7: badline timing off |
+| `$D031` | Registers, TurboEnable | bits 0-3: speed index 0-15 (1, 2, 3, 4, 5, 6, 8, 10, 12, 14, 16, 20, 24, 32, 40, 48x, the U64's table); bit 7: badline timing off. TeensyCPU's own, with bits 0-3 at 15: bits 4-6 at 1-6 select 64, 80, 96, 128, 160 and 192x, and at 7 maximum |
 | `$D030` | TurboEnable | write bit 0: 0 = 1x with badline timing, 1 = the default speed; read bit 0: turbo on |
 | `$D07A`, `$D07B` | Registers, TurboEnable | write: 1x, 20x (the SuperCPU's pair) |
 
 Speed 0 (1x) is the C64's own: TeensyCPU hands the program back to the 6510, as below.
+
+The U64 leaves `$D031` bits 4-6 unused, and Ultimate programs write them as 0, so they keep the
+16 speeds and read back what they wrote. A program that knows TeensyCPU writes `$1F` to `$7F`
+(`$9F` to `$FF` with badline timing off) for the speeds above 48x; on an Ultimate, assuming it
+ignores those bits, that is 48x, its fastest. `$D031` reads them back, and maximum reads as `$7F`.
+A selected speed the core cannot keep up with runs as fast as the core does.
 
 The governor paces the cycles the 6502 counts, and a float hook answers a routine of hundreds or
 thousands of cycles in the time of an RTS: with the hooks on, a `FOR I=1 TO 2000:NEXT` at 2x
