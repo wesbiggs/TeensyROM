@@ -221,7 +221,7 @@ the `1x` line the listing prints now:
 
 On the same NTSC breadbin under TeensyCPU it took 107 jiffies in all: 154× VICE's NTSC run.
 
-The listing's speed loop on the TR+ (December 24, 2026, `firmware/teensycpu-turbo`, badline
+The listing's speed loop on a TR+ in an NTSC C64 (December 24, 2026, `firmware/teensycpu-turbo`, badline
 timing on), in jiffies. Speedup is the 1x total over each speed's; 1x runs on the 6510 itself.
 Each selected speed comes within 2% of its multiple, a little over it, and maximum is about 158
 times the C64:
