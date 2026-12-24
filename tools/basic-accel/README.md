@@ -286,11 +286,36 @@ cycle. A lag of more than 2 ms (a long pass of the main loop) is dropped rather 
 
 Speed 0 (1x) is the C64's own: TeensyCPU hands the program back to the 6510, as below.
 
-The U64 leaves `$D031` bits 4-6 unused, and Ultimate programs write them as 0, so they keep the
-16 speeds and read back what they wrote. A program that knows TeensyCPU writes `$1F` to `$7F`
-(`$9F` to `$FF` with badline timing off) for the speeds above 48x; on an Ultimate, assuming it
-ignores those bits, that is 48x, its fastest. `$D031` reads them back, and maximum reads as `$7F`.
-A selected speed the core cannot keep up with runs as fast as the core does.
+### Speeds above the Ultimate's
+
+The U64's table stops at 48x, and TeensyCPU's core runs BASIC faster than that, so `$D031` has six
+more speeds and maximum. The U64 leaves bits 4-6 unused, and Ultimate programs write them as 0, so
+they keep the 16 speeds and read back what they wrote. A program that knows TeensyCPU writes them
+with bits 0-3 at 15:
+
+| `$D031` | Speed | With badline timing off |
+|---|---|---|
+| `$0F` | 48x, the U64's fastest | `$8F` |
+| `$1F` | 64x | `$9F` |
+| `$2F` | 80x | `$AF` |
+| `$3F` | 96x | `$BF` |
+| `$4F` | 128x | `$CF` |
+| `$5F` | 160x | `$DF` |
+| `$6F` | 192x | `$EF` |
+| `$7F` | maximum: no governor, float hooks on | `$FF` |
+
+Bits 4-6 count only with bits 0-3 at 15, so on an Ultimate, assuming it ignores them, each of these
+is 48x, its fastest. `$D031` reads back what was written, and maximum, however it was reached (the
+default speed, or `POKE 53296,1`), reads as `$7F`. A program that reads `$D031` and masks bits 0-3
+sees 15 for all of them.
+
+A selected speed the core cannot keep up with runs as fast as the core does. On the TR+ in an NTSC
+C64, with BASIC's float routines run in the ROM as every selected speed runs them, the core tops
+out at about 64x on the Rugg/Feldman mix: 64x to 192x each took about 257 jiffies, 63 times the
+C64. Maximum, with the float hooks answering in C, took 104, about 2.5 times as fast, most of the
+difference in the float-heavy BM8 (106 jiffies against 17). So for BASIC, 80x to 192x are 64x for
+now; they leave room for machine code with little I/O, which the core runs faster, and for a
+faster core. The tables under [Results](#results) give each speed's figures.
 
 The governor paces the cycles the 6502 counts, and a float hook answers a routine of hundreds or
 thousands of cycles in the time of an RTS: with the hooks on, a `FOR I=1 TO 2000:NEXT` at 2x
