@@ -221,6 +221,31 @@ the `1x` line the listing prints now:
 
 On the same NTSC breadbin under TeensyCPU it took 107 jiffies in all: 154× VICE's NTSC run.
 
+The listing's speed loop on the TR+ (December 24, 2026, `firmware/teensycpu-turbo`, badline
+timing on), in jiffies. Speedup is the 1x total over each speed's; 1x runs on the 6510 itself.
+Each selected speed comes within 2% of its multiple, a little over it, and maximum is about 158
+times the C64:
+
+| Speed | BM1 | BM2 | BM3 | BM4 | BM5 | BM6 | BM7 | BM8 | Total | Speedup |
+|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|
+| 1x | 78 | 573 | 1082 | 1216 | 1321 | 1967 | 3092 | 6959 | 16288 | 1.0x |
+| 2x | 38 | 283 | 535 | 600 | 653 | 973 | 1529 | 3440 | 8051 | 2.0x |
+| 3x | 26 | 188 | 355 | 399 | 434 | 647 | 1017 | 2288 | 5354 | 3.0x |
+| 4x | 20 | 141 | 267 | 300 | 325 | 484 | 761 | 1714 | 4012 | 4.1x |
+| 5x | 16 | 113 | 213 | 239 | 260 | 387 | 609 | 1370 | 3207 | 5.1x |
+| 6x | 13 | 94 | 177 | 200 | 216 | 322 | 507 | 1142 | 2671 | 6.1x |
+| 8x | 9 | 70 | 133 | 150 | 163 | 242 | 380 | 856 | 2003 | 8.1x |
+| 10x | 8 | 56 | 107 | 119 | 130 | 193 | 304 | 685 | 1602 | 10.2x |
+| 12x | 7 | 47 | 88 | 100 | 108 | 161 | 253 | 570 | 1334 | 12.2x |
+| 14x | 6 | 40 | 76 | 86 | 93 | 138 | 217 | 489 | 1145 | 14.2x |
+| 16x | 4 | 35 | 66 | 75 | 81 | 121 | 190 | 428 | 1000 | 16.3x |
+| 20x | 4 | 28 | 54 | 59 | 65 | 97 | 152 | 342 | 801 | 20.3x |
+| 24x | 4 | 23 | 44 | 50 | 54 | 81 | 127 | 285 | 668 | 24.4x |
+| 32x | 2 | 18 | 33 | 37 | 41 | 60 | 95 | 214 | 500 | 32.6x |
+| 40x | 2 | 14 | 26 | 30 | 33 | 48 | 76 | 171 | 400 | 40.7x |
+| 48x | 1 | 12 | 22 | 25 | 27 | 40 | 64 | 142 | 333 | 48.9x |
+| Maximum | 0 | 6 | 9 | 10 | 12 | 18 | 31 | 17 | 103 | 158.1x |
+
 Machine code, which none of the BASIC hooks help, runs at about a third of that. The demo mode of
 [c64-bitcoin-miner](https://github.com/ytmytm/c64-bitcoin-miner), a cc65 program hashing SHA-256
 with 32-bit arithmetic, built to print the jiffies it takes to reach its winning nonce, hashed its
