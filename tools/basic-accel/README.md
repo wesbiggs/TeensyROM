@@ -200,10 +200,19 @@ TI at 830-831 and 1 at 828 in place of `END`.
 
 `benchmarks/rugg-feldman-all.bas` runs the eight in one program, for one figure over the whole
 mix. Each starts after a `CLR`, so its variables are created in the same order as in its own
-listing, and its jiffies go to 832 + 2 × (n − 1); at the end it prints each and their total. A
-`GOTO` or `GOSUB` back to an earlier line searches from the start of the program, so each
-benchmark after the first also steps over the lines before it, and runs slower than its own
-listing. Its own baseline, from VICE's x64sc, is therefore:
+listing, and its jiffies go to 832 + 2 × (n − 1). A `GOTO` or `GOSUB` back to an earlier line
+searches from the start of the program, so each benchmark after the first also steps over the
+lines before it, and runs slower than its own listing. Where `$D031` reads as anything but 255
+(an Ultimate's or TeensyCPU's turbo register; the VIC's unused registers read 255), it runs the
+eight at each of the 16 speeds, 1x first (on TeensyCPU, the 6510 itself), then at maximum
+(`POKE 53296,1`), keeping each round's times at $C008, and prints a line for each speed:
+`1x: 79 581 ... 7010, total 16507`. Otherwise it runs them once, as `1x`. The first round's
+total also goes to 830-831 for the host model. After each change of speed it counts to 50 before
+the next round, so TeensyCPU has taken the program from the 6510 when the clock starts.
+
+The baseline below, from VICE's x64sc, was taken with an earlier version of the listing, which
+printed a line before and after each benchmark and had no speed loop, so it differs a little from
+the `1x` line the listing prints now:
 
 | | BM1 | BM2 | BM3 | BM4 | BM5 | BM6 | BM7 | BM8 | Total |
 |---|---|---|---|---|---|---|---|---|---|

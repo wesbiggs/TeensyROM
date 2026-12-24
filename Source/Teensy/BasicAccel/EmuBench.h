@@ -162,6 +162,7 @@ static EMU_BENCH_FN uint8_t EmuBenchRead(uint16_t Addr)
       uint32_t Line = EmuBenchC64.LastLine % EMU_BENCH_PAL_LINES;
       if (R == 0x11) return (uint8_t)((EmuBenchC64.Io[0x011] & 0x7f) | (Line >> 1 & 0x80));
       if (R == 0x12) return (uint8_t)Line;
+      if (R >= 0x2f) return 0xff;  // the VIC's unused registers, $D030/$D031 among them
       if (R == 0x19)
          return (uint8_t)(EmuBenchC64.VicIrq | ((EmuBenchC64.VicIrq & EmuBenchC64.Io[0x01a] & 0x0f) ? 0x80 : 0) | 0x70);
       return EmuBenchC64.Io[R];
