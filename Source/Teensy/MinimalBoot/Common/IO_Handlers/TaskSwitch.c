@@ -13,7 +13,10 @@
 // - On a .TRS launch (TS_PrepareRestore, from HandleExecution): the menu starts a small loader PRG instead, through the usual PRG
 //   path, so the IO handler, its bus snoop (TDrive KERNAL, Kernal Replace) and TDrive's mount are what any launch sets up. Once
 //   the handler swap is done (TS_Poll, from loop() while a restore waits), the loader is frozen like any program, the snapshot is
-//   written over it and the stub runs the snapshot's last instructions.
+//   written over it and the stub runs the snapshot's last instructions. That launch runs the snapshot's Special IO settings, not
+//   the menu's: Multi IO with the set and cfg it ran (TS_RestoreSet, read by TDriveSwift_Remap) and TDrive's device numbers
+//   (TS_RestoreDevices, read by TD_LoadDevices), even with Special IO Off. Nothing goes to the EEPROM; back in the menu
+//   (MultiIOLoadSaved) the saved settings run again.
 // Included from IOHandlers.h after IOH_KernalReplace.c and IOH_TeensyROM.c (HIRAM_State, HandshakeSnoop), before IOH_MultiIO.c.
 
 #include "TaskSwitchCore.h"
@@ -48,6 +51,11 @@ static uint8_t   TS_RestoreState = tsrIdle;
 static uint32_t  TS_RestoreAt;
 static FS       *TS_RestoreFS = NULL;
 static char      TS_RestorePath[MaxNamePathLength];
+static bool      TS_SetPending = false;         // from TS_PrepareRestore until the menu is back: the launch runs the snapshot's settings
+static IOSMask   TS_SetMask = 0;                // its running Multi IO set
+static IOSCfg    TS_SetCfg = 0;
+static bool      TS_SetHasDevices = false;      // a snapshot from before tsfDevices: TDrive's numbers stay as the EEPROM has them
+static uint8_t   TS_SetDevices[2];
 
 // A BASIC line, 10 SYS 2061, then SEI and a jump to itself: something to freeze once the menu has started it like any PRG
 static const uint8_t TS_Loader[] PROGMEM =
@@ -227,6 +235,9 @@ FLASHMEM static bool TS_SaveTo(File &F, uint8_t *Buf)
    TS_HeaderFromFreeze(&H, &TS_F);
    H.IOSMask = MultiIOMask;
    H.IOSCfg = MultiIOCfg;
+   H.Devices[0] = EEPROM.read(eepAdTDriveSD) & 0x1F;
+   H.Devices[1] = EEPROM.read(eepAdTDriveUSB) & 0x1F;
+   H.Flags |= tsfDevices;
    H.Time = (uint32_t)(Teensy3Clock.get() + (int16_t)(int8_t)IO1[rwRegTimezone] * 30 * 60);
    strlcpy(H.Name, TS_LaunchName, sizeof H.Name);
    Serial.printf("Task Switching: PC $%04x A $%02x X $%02x Y $%02x SP $%02x P $%02x $00 $%02x $01 $%02x\n",
@@ -318,8 +329,19 @@ FLASHMEM bool TS_PrepareRestore(FS *SourceFS, const char *FullPath, StructMenuIt
       SendMsgPrintfln("This snapshot is from a %s machine", (H.VidTODClks & rvtcNTSC) ? "NTSC" : "PAL");
       return false;
    }
+   if (!IOS_Fits(H.IOSMask, H.IOSCfg))   // a set from another build
+   {
+      SendMsgPrintfln("This snapshot's Special IO set can't run with this firmware");
+      return false;
+   }
    if (strlen(FullPath) >= sizeof TS_RestorePath) return false;
    strcpy(TS_RestorePath, FullPath);
+   TS_SetMask = H.IOSMask;
+   TS_SetCfg = H.IOSCfg;
+   TS_SetHasDevices = (H.Flags & tsfDevices) != 0;
+   TS_SetDevices[0] = H.Devices[0];
+   TS_SetDevices[1] = H.Devices[1];
+   TS_SetPending = true;
    TS_RestoreFS = SourceFS;
    strlcpy(TS_LaunchName, H.Name, sizeof TS_LaunchName);
    SendMsgPrintfln("Restoring %s", H.Name[0] ? H.Name : "a snapshot");
@@ -430,6 +452,29 @@ FLASHMEM void TS_Poll()
    }
    Serial.printf("Task Switching: the loader never started, no restore\n");
    TS_RestoreState = tsrIdle;
+   TS_SetPending = false;
 }
 
 FLASHMEM bool TS_RestorePending() { return TS_RestoreState != tsrIdle; }
+
+// TDriveSwift_Remap (IOH_MultiIO.c): true while a restore's launch is on its way or its program runs, with the snapshot's running
+// set and cfg, which take the place of whatever Special IO is set to
+FLASHMEM bool TS_RestoreSet(IOSMask *Mask, IOSCfg *Cfg)
+{
+   if (!TS_SetPending) return false;
+   *Mask = TS_SetMask;
+   *Cfg = TS_SetCfg;
+   return true;
+}
+
+// TD_LoadDevices (IOH_TDrive.c): the snapshot's TDrive device numbers, SD then USB, when it has them
+FLASHMEM bool TS_RestoreDevices(uint8_t *Dev)
+{
+   if (!TS_SetPending || !TS_SetHasDevices) return false;
+   Dev[0] = TS_SetDevices[0];
+   Dev[1] = TS_SetDevices[1];
+   return true;
+}
+
+// MultiIOLoadSaved: back in the menu, the saved settings run again
+FLASHMEM void TS_EndRestoreSet() { TS_SetPending = false; }

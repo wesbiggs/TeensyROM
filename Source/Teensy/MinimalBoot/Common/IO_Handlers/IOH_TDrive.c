@@ -26,6 +26,9 @@
 
 void TDrive_PreStart(bool agent = false);   // called from KERNALPreStart(), see StatusFunctions.c; agent: for IOH_TDriveAgent
 uint8_t TDriveSwift_Remap(uint8_t ioh);   // IOH_MultiIO.c; used by KERNALPreStart() and IOHandlerSelectInit()
+#ifdef Fab04_FullDMACapable
+bool TS_RestoreDevices(uint8_t *Dev);      // TaskSwitch.c: a snapshot's TDrive device numbers while its restore runs
+#endif
 void IO2Hndlr_TDrive(uint8_t Address, bool R_Wn);
 void TDrive_NoteLaunch();   // KERNALPreStart(), before anything there can free the menu's listing (below)
 
@@ -661,6 +664,10 @@ FLASHMEM static void TD_SaveDevices(void *ctx, uint8_t pin0, uint8_t pin1)
 
 FLASHMEM static void TD_LoadDevices()
 {
+#ifdef Fab04_FullDMACapable
+   uint8_t Snap[2];   // a snapshot's restore runs its own numbers (TaskSwitch.c)
+   if (TS_RestoreDevices(Snap)) { tdrive_set_devices(&vio->vd, Snap[0], Snap[1]); return; }
+#endif
    tdrive_set_devices(&vio->vd, TD_EEPDevice(0), TD_EEPDevice(1));   // validates: unset / garbage / duplicate = automatic
 }
 

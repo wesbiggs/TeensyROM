@@ -90,6 +90,7 @@ enum enumTSFlags   // TSSnapHeader.Flags
 {
    tsfShadow      = 0x01,   // the write-only registers in the IO block came from the bus (the service ran from the program's start)
    tsfReentered   = 0x02,   // an IRQ took the vector before the NMI did; the frame is the IRQ's, which resumes into the IRQ again
+   tsfDevices     = 0x04,   // Devices holds TDrive's device numbers (a snapshot from before it has zeros there)
 };
 
 #pragma pack(push, 1)
@@ -104,11 +105,12 @@ struct TSSnapHeader
    uint8_t  P;              // as pushed
    uint16_t PC;             // as pushed
    uint8_t  DDR, Port;      // the 6510's $00 and $01
-   uint16_t IOSMask;        // the running Multi IO set, as IOS_Run gives it
-   uint16_t IOSCfg;
+   uint16_t IOSMask;        // the running Multi IO set, as IOS_Run gives it: the restore's launch runs it (TS_RestoreSet)
+   uint16_t IOSCfg;         // its cfg (MIDI type, REU size and the rest)
    uint32_t Time;           // RTC seconds, local time
    char     Name[32];       // what the menu launched, 0-ended
-   uint8_t  Reserved[6];
+   uint8_t  Devices[2];     // with tsfDevices: TDrive's SD and USB device numbers (eepAdTDriveSD/USB bits 0-4, 0 = automatic)
+   uint8_t  Reserved[4];
 };
 
 struct TSCIAShadow

@@ -292,6 +292,9 @@ static IOSMask MultiIOSavedMask(IOSCfg Cfg)
 FLASHMEM void MultiIOLoadSaved()
 {
    MultiIOLaunchDrop = 0;
+#ifdef Fab04_FullDMACapable
+   TS_EndRestoreSet();   // a snapshot's settings ran only for its restore
+#endif
    MultiIOCfg  = MultiIOSavedCfg();
    const IOSMask Picked = MultiIOSavedMask(MultiIOCfg);
    MultiIOMask = IOS_Run(Picked, MultiIOCfg);
@@ -324,10 +327,17 @@ FLASHMEM void MultiIOChange()
 // row of IOSMenuSets gives under the default (IOS_LaunchSet, IOServices.h). Multi IO itself runs the saved set, without
 // MultiIOLaunchDrop. Any other handler runs as it asks (a cartridge, ASID, GEOS's, the C128's agent).
 // Sets MultiIOMask (the running set) / MultiIOCfg for the launch; the menu sets them back to the saved set (MultiIOLoadSaved). Called by
-// IOHandlerSelectInit(), KERNALPreStart() and the agent's PreStart / C128 checks, so it reads only EEPROM and gives the same
-// answer every time.
+// IOHandlerSelectInit(), KERNALPreStart() and the agent's PreStart / C128 checks, so it reads only EEPROM (and, for a snapshot's
+// restore, the snapshot's set) and gives the same answer every time.
 FLASHMEM uint8_t TDriveSwift_Remap(uint8_t ioh)
 {
+#ifdef Fab04_FullDMACapable
+   {  // a snapshot's restore (TS_PrepareRestore): Multi IO with the set and cfg the snapshot ran, whatever Special IO is set to
+      IOSMask Mask;
+      IOSCfg  Cfg;
+      if (TS_RestoreSet(&Mask, &Cfg)) { MultiIOMask = Mask; MultiIOCfg = Cfg; return IOH_MultiIO; }
+   }
+#endif
    const IOSCfg  Cfg = MultiIOSavedCfg();
    const IOSMask Saved = MultiIOSavedMask(Cfg) & ~MultiIOLaunchDrop;   // less a service is a set that still fits
    if (ioh == IOH_MultiIO) { MultiIOMask = IOS_Run(Saved, Cfg); MultiIOCfg = Cfg; return ioh; }

@@ -18,7 +18,7 @@ If the freeze or the save fails, the menu comes back as for any button press and
 - **What comes back approximately:** the SID registers come back but not each voice's oscillator and envelope position, so a note may restart. CIA timers come back at the count they had when read, a few cycles after the freeze. The raster line differs, so a raster split can flicker for a frame. Interrupts that were pending at the freeze are lost, as with any freezer.
 - **Registers the C64 can't read back** (the raster compare, the SID, CIA timer latches, interrupt masks and TOD alarms) are taken from the bus while Task Switching runs, starting from what the KERNAL's I/O init leaves. They are right only if the service was on when the program was launched.
 - **The REU's contents are not saved**, so a program that keeps data in the REU (Quest for the King's cache, say) won't resume correctly. Open TDrive files are lost; a program frozen mid-load won't finish that load. TDrive mounts its remembered image at the restore's launch.
-- **The restore uses the Special IO set as it is now**, not as it was at the snapshot (the file records both). A PAL snapshot won't restore on an NTSC machine, or the other way round.
+- **The restore runs the snapshot's Special IO settings**: Multi IO with the set and cfg the program ran (MIDI type, REU size and the rest) and TDrive's device numbers, even when Special IO is now Off or set otherwise. Nothing is written to the EEPROM; back in the menu, the settings saved there run again. A set this firmware can't run is refused with a message. Snapshots made before the device numbers were recorded keep the current numbers. A PAL snapshot won't restore on an NTSC machine, or the other way round.
 - If the program holds /NMI low (a CIA2 or SwiftLink interrupt it never acknowledged), the freeze can't happen and nothing is saved.
 
 ## How it works
@@ -41,7 +41,7 @@ While Task Switching is in the running set, `TS_LateSnoop` takes the late snoop 
 
 ### The restore
 
-A `.trs` launch is turned into an ordinary PRG launch of an 18-byte loader (`10 SYS 2061` then `SEI` / `JMP *`), so the menu's PRG start sets up the IO handler, its bus snoop and TDrive exactly as for any program. When the handler swap is done (`TS_Poll`, from `loop()` while a restore waits), the loader is frozen like any program, then with the CPU held: the 64 KB with Ultimax off; colour RAM and the IO with Ultimax on (`TS_IORestore`). Timers are stopped, loaded with their saved count by force load, given their real latch, and started last after the interrupt masks. TOD hours go in first and tenths last; 12 goes in with AM/PM inverted, as a 6526 flips it. Then the stub's last instructions are patched with the snapshot's SP, port and registers, and it runs `LDX #sp / TXS / LDA #ddr / STA $00 / LDA #port / STA $01 / LDA #a / LDX #x / LDY #y / RTI`. The RTI pulls the frame the snapshot's own freeze pushed, which is in the restored RAM, and the freeze snoop turns Ultimax off on the RTI's last stack read, before the CPU fetches from the restored PC, then puts the program's snoop back. A KERNAL snoop is told where $01 left HIRAM, since it saw none of the stub's writes.
+A `.trs` launch is turned into an ordinary PRG launch of an 18-byte loader (`10 SYS 2061` then `SEI` / `JMP *`), so the menu's PRG start sets up the IO handler, its bus snoop and TDrive exactly as for any program. For that launch, `TDriveSwift_Remap` returns Multi IO with the snapshot's running set and cfg (`TS_RestoreSet`) and `TD_LoadDevices` takes its device numbers (`TS_RestoreDevices`), until `MultiIOLoadSaved` runs back in the menu. When the handler swap is done (`TS_Poll`, from `loop()` while a restore waits), the loader is frozen like any program, then with the CPU held: the 64 KB with Ultimax off; colour RAM and the IO with Ultimax on (`TS_IORestore`). Timers are stopped, loaded with their saved count by force load, given their real latch, and started last after the interrupt masks. TOD hours go in first and tenths last; 12 goes in with AM/PM inverted, as a 6526 flips it. Then the stub's last instructions are patched with the snapshot's SP, port and registers, and it runs `LDX #sp / TXS / LDA #ddr / STA $00 / LDA #port / STA $01 / LDA #a / LDX #x / LDY #y / RTI`. The RTI pulls the frame the snapshot's own freeze pushed, which is in the restored RAM, and the freeze snoop turns Ultimax off on the RTI's last stack read, before the CPU fetches from the restored PC, then puts the program's snoop back. A KERNAL snoop is told where $01 left HIRAM, since it saw none of the stub's writes.
 
 ### The file
 
@@ -49,7 +49,7 @@ Little-endian, `TS_FileSize` bytes:
 
 | Offset | Size | Holds |
 |---|---|---|
-| 0 | 64 | `TSSnapHeader`: `TRSNAP`, version 1, PAL/NTSC and C128 bits, flags, A X Y SP P PC $00 $01, the running Multi IO set and cfg, RTC time, the launched name |
+| 0 | 64 | `TSSnapHeader`: `TRSNAP`, version 1, PAL/NTSC and C128 bits, flags, A X Y SP P PC $00 $01, the running Multi IO set and cfg, RTC time, the launched name, TDrive's SD and USB device numbers (flag `tsfDevices`) |
 | 64 | 65536 | RAM |
 | 65600 | 1024 | colour RAM, low nibbles |
 | 66624 | `sizeof(TSSnapIO)` | the VIC and CIAs as read, then the shadow |
