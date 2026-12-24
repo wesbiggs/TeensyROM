@@ -246,6 +246,21 @@ times the C64:
 | 48x | 1 | 12 | 22 | 25 | 27 | 40 | 64 | 142 | 333 | 48.9x |
 | Maximum | 0 | 6 | 9 | 10 | 12 | 18 | 31 | 17 | 103 | 158.1x |
 
+The speeds above 48x (`$D031` bits 4-6), in a second run from 48x the same day, against the 1x
+total above. With the float routines in the ROM, the core tops out at about 64x: 80x to 192x run
+no faster than 64x. Maximum, with the float hooks answering in C, is about 2.5 times that:
+
+| Speed | BM1 | BM2 | BM3 | BM4 | BM5 | BM6 | BM7 | BM8 | Total | Speedup |
+|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|
+| 48x | 2 | 12 | 22 | 25 | 27 | 40 | 64 | 142 | 334 | 48.8x |
+| 64x | 1 | 10 | 17 | 21 | 22 | 33 | 47 | 107 | 258 | 63.1x |
+| 80x | 1 | 9 | 17 | 20 | 23 | 32 | 47 | 106 | 255 | 63.9x |
+| 96x | 2 | 9 | 18 | 20 | 23 | 32 | 47 | 106 | 257 | 63.4x |
+| 128x | 2 | 9 | 18 | 20 | 23 | 32 | 47 | 106 | 257 | 63.4x |
+| 160x | 2 | 9 | 17 | 21 | 22 | 33 | 47 | 106 | 257 | 63.4x |
+| 192x | 1 | 10 | 17 | 21 | 22 | 33 | 47 | 106 | 257 | 63.4x |
+| Maximum | 1 | 5 | 10 | 10 | 11 | 19 | 31 | 17 | 104 | 156.6x |
+
 Machine code, which none of the BASIC hooks help, runs at about a third of that. The demo mode of
 [c64-bitcoin-miner](https://github.com/ytmytm/c64-bitcoin-miner), a cc65 program hashing SHA-256
 with 32-bit arithmetic, built to print the jiffies it takes to reach its winning nonce, hashed its
