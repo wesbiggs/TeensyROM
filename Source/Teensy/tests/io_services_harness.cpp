@@ -33,8 +33,10 @@
 #ifdef TRPLUS
    #define Fab04_REU
    #define Fab04_KernalReplace
+   #define Fab04_TDrive
    #define Fab04_Freezers
 #endif
+#define TDrive_Agent
 #define IOS_HOST   // IOServices.h without its firmware part (IOSDesc, IOS_DescIO2)
 #define USB_MIDI_SERIAL_KEYBOARD   // the USB type of every tools/build-firmware.mjs image, which offers USB Keyboard Out
 
@@ -48,10 +50,10 @@ static const Named Names[] =
    N(IOH_None), N(IOH_Swiftlink), N(IOH_MIDI_Datel), N(IOH_MIDI_Sequential), N(IOH_MIDI_Passport), N(IOH_MIDI_NamesoftIRQ),
    N(IOH_Debug), N(IOH_GeoRAM), N(IOH_USBMouse), N(IOH_UsbKbd),
 #ifdef TRPLUS
-   N(IOH_REU), N(IOH_KernalReplace), N(IOH_REU_TRPage),
+   N(IOH_REU), N(IOH_KernalReplace), N(IOH_REU_TRPage), N(IOH_TDrive),
 #endif
-   N(IOH_MultiIO), N(IOH_TeensyROM), N(IOH_EasyFlash),
-   N(MIO_SwiftLink), N(MIO_USBMouse), N(MIO_REU), N(MIO_MIDIDatel), N(MIO_MIDISequential), N(MIO_MIDIPassport),
+   N(IOH_TDriveAgent), N(IOH_MultiIO), N(IOH_TeensyROM), N(IOH_EasyFlash),
+   N(MIO_SwiftLink), N(MIO_USBMouse), N(MIO_REU), N(MIO_MIDIDatel), N(MIO_MIDISequential), N(MIO_MIDIPassport), N(MIO_TDrive), N(MIO_SwiftLinkTDrive),
 #undef N
 };
 

@@ -25,7 +25,6 @@
 #include "../tdrive/tdrive_io.c"
 
 void TDrive_PreStart(bool agent = false);   // called from KERNALPreStart(), see StatusFunctions.c; agent: for IOH_TDriveAgent
-uint8_t TDriveSwift_Remap(uint8_t ioh);   // IOH_TDriveSwift.c (IOH_TDriveAgent.c on the plain TR); used by KERNALPreStart() and IOHandlerSelectInit()
 void IO2Hndlr_TDrive(uint8_t Address, bool R_Wn);
 void TDrive_NoteLaunch();   // KERNALPreStart(), before anything there can free the menu's listing (below)
 
@@ -51,17 +50,18 @@ stcIOHandlers IOHndlr_TDrive =
 #endif
 
 // The TDrive Special IOs: the remote control and the listings while a program runs treat them all alike. TD_IsKernalHandler: the
-// ones that serve a KERNAL (PreStart loads it).
-#if defined(Fab04_TDrive) && defined(Fab04_REU)
-   #define TD_IsKernalHandler(h) ((h) == IOH_TDrive || (h) == IOH_TDriveSwift || (h) == IOH_TDriveSwiftREU || (h) == IOH_TDriveREU)
-#elif defined(Fab04_TDrive)
-   #define TD_IsKernalHandler(h) ((h) == IOH_TDrive || (h) == IOH_TDriveSwift)
+// ones that serve a KERNAL (PreStart loads it). Multi IO counts when its running set (MultiIOMask, IOServices.h) holds that TDrive.
+#define TD_MultiIOHas(h, Bit) ((h) == IOH_MultiIO && (MultiIOMask & (Bit)))
+#if defined(Fab04_TDrive)
+   #define TD_IsKernalHandler(h) ((h) == IOH_TDrive || TD_MultiIOHas(h, iosTDriveKernal))
 #else
    #define TD_IsKernalHandler(h) false
 #endif
-#define TD_IsHandler(h) (TD_IsKernalHandler(h) || (h) == IOH_TDriveAgent)
+#define TD_IsAgentHandler(h) ((h) == IOH_TDriveAgent || TD_MultiIOHas(h, iosTDriveAgent))
+#define TD_IsHandler(h) (TD_IsKernalHandler(h) || TD_IsAgentHandler(h))
 
-#define TD_MboxBase    0x10  // mailbox at $DE10-$DE1A: $DE00-$DE07 stays free for the SwiftLink ACIA (see IOH_TDriveSwift.c)
+#define TD_MboxBase    0x0A  // mailbox at $DE0A-$DE11, the Multi IO layout's spot: $DE00-$DE09 stays free for the SwiftLink ACIA and
+                             //    the MIDI interfaces (IOServices.h). The KERNAL knows it answers from the descriptor (IO2 $DF38)
 #define TD_CwdLen      96
 #define TD_PathLen     (2 * TD_CwdLen + 4)   // folder + '/' + a host name (imgName: under TD_CwdLen characters)
 
@@ -643,15 +643,24 @@ FLASHMEM static int TD_HfWrite(void *ctx, int unit, const uint8_t *buf, int n)
 }
 
 // ---- fixed device numbers in EEPROM (0 / out of range = automatic, see tdrive_set_devices) --------------------
+// eepAdTDriveSD / eepAdTDriveUSB: the number in bits 0-4, bits 5-7 reserved (kept as they are)
+#define TD_DevMask 0x1F
+FLASHMEM static uint8_t TD_EEPDevice(uint8_t unit) { return EEPROM.read(eepAdTDriveSD + unit) & TD_DevMask; }
+FLASHMEM static void TD_EEPSetDevice(uint8_t unit, uint8_t pin)
+{
+   const uint8_t Old = EEPROM.read(eepAdTDriveSD + unit);
+   EEPROM.write(eepAdTDriveSD + unit, (Old & ~TD_DevMask) | (pin & TD_DevMask));
+}
+
 FLASHMEM static void TD_SaveDevices(void *ctx, uint8_t pin0, uint8_t pin1)
 {
-   EEPROM.write(eepAdTDriveSD, pin0);          // written by "U0>"+CHR$(n) on the drive's command channel
-   EEPROM.write(eepAdTDriveUSB, pin1);
+   TD_EEPSetDevice(0, pin0);                   // written by "U0>"+CHR$(n) on the drive's command channel
+   TD_EEPSetDevice(1, pin1);
 }
 
 FLASHMEM static void TD_LoadDevices()
 {
-   tdrive_set_devices(&vio->vd, EEPROM.read(eepAdTDriveSD), EEPROM.read(eepAdTDriveUSB));   // validates: unset / garbage / duplicate = automatic
+   tdrive_set_devices(&vio->vd, TD_EEPDevice(0), TD_EEPDevice(1));   // validates: unset / garbage / duplicate = automatic
 }
 
 // ---- mount at start-up: the image opened in the TeensyROM menu, else the one remembered in the sidecar ------------------
@@ -1083,6 +1092,7 @@ void TD_AltPoll();
 
 FLASHMEM void InitHndlr_TDrive()
 {
+   IOS_DescFill(IOSDesc, iosTDriveKernal, 0);   // the standalone handler's descriptor; Multi IO fills its own after this
    if (tdProbing)                   // the menu did not finish the probe (not with this menu): numbers back, the KERNAL's own scan
    {                                // settles them; InitHndlr_KernalReplace() below hooks the replacement KERNAL in
       tdProbing = false;
@@ -1369,7 +1379,7 @@ FLASHMEM size_t TDrive_RemoteIdleStatus(int unit, char *out, size_t cap)
    const char *slash = strrchr(path, '/');
    size_t cl = slash ? (size_t)(slash - path) : 0;
    memcpy(cwd, path, cl); cwd[cl] = 0;
-   uint8_t pin = EEPROM.read(eepAdTDriveSD + unit);                   // 0 = automatic
+   uint8_t pin = TD_EEPDevice(unit);                                  // 0 = automatic
    if (pin < 8 || pin > 30) pin = 0;
    int n = snprintf(out, cap,
       "{\"unit\":%d,\"storage\":\"%s\",\"running\":false,\"device\":%u,\"fixed\":%u,\"mounted\":%s,\"writable\":true,\"path\":\"%s\",\"cwd\":\"%s\"}",
@@ -1884,8 +1894,7 @@ FLASHMEM void TD_AltButtonInit()
 
 static_assert(offsetof(vio_hot_t, cmd) == VIO_CMD && offsetof(vio_hot_t, arg) == VIO_ARG && offsetof(vio_hot_t, data) == VIO_DATA &&
               offsetof(vio_hot_t, stat) == VIO_STAT && offsetof(vio_hot_t, st) == VIO_ST && offsetof(vio_hot_t, len) == VIO_LEN &&
-              offsetof(vio_hot_t, dev0) == VIO_DEV0 && offsetof(vio_hot_t, dev1) == VIO_DEV1 &&
-              offsetof(vio_hot_t, id0) == VIO_ID0 && offsetof(vio_hot_t, id1) == VIO_ID1, "register bytes must stay in register order");
+              offsetof(vio_hot_t, dev0) == VIO_DEV0 && offsetof(vio_hot_t, dev1) == VIO_DEV1, "register bytes must stay in register order");
 
 #ifdef Fab04_TDrive
 FASTRUN void IO1Hndlr_TDrive(uint8_t Address, bool R_Wn)
@@ -1907,8 +1916,10 @@ FASTRUN void IO1Hndlr_TDrive(uint8_t Address, bool R_Wn)
 
 FASTRUN void IO2Hndlr_TDrive(uint8_t Address, bool R_Wn)
 {
-   Address -= VIO_WIN_OFS;                                 // window at $DF80-$DFFF; $DF00-$DF7F wraps past it: open bus
-   if (!vioReady || Address >= VIO_WIN) return;           // (the REU's registers in IOH_TDriveREU.c)
+   if (Address < VIO_WIN_OFS) { IOS_DescIO2(Address, R_Wn); return; }   // below the window: the descriptor (IO2 $38-$3D, IOServices.h),
+   //                                                         the rest open bus (the REU's registers under Multi IO, REUSnoopShare.c)
+   Address -= VIO_WIN_OFS;                                 // window at $DF80-$DFFF
+   if (!vioReady) return;
    if (R_Wn) DataPortWriteWaitLog(vioHot.window[Address]);   // straight from the struct, as in IO1Hndlr_TDrive
    else
    {

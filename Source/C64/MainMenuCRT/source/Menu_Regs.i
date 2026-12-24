@@ -178,7 +178,7 @@
    rsstBannerSettings = 11 ; row 0 of Settings: version + " Settings", centered; the word is left off if it won't fit
    rsstBannerHelp = 12 ; row 0 of Help: version + " Help", the same way
    rsstBannerTest = 13 ; row 0 of the port tests: version + " Test", the same way
-   rsstMultiIO = 14 ; Special IO On/Off, then the setting of each RegMultiIORows row but TDrive's (On/Off/a type or size, or -- where none fits): ten 0-ended fields (IOServices.h)
+   rsstMultiIO = 14 ; Special IO On/Off, then the setting of each RegMultiIORows row (On/Off/a type or size, or -- where none fits): eleven 0-ended fields (IOServices.h)
 
 
 ;enum RegMultiIOBits  // eepAdMultiIOMask1 (bits 0-7) and eepAdMultiIOMask2 (bits 8-15): the services the "Multi IO" Special IO runs together (IOServices.h, IOH_MultiIO.c)
@@ -187,10 +187,10 @@
    mioREU = 0x0004 ; REU (TR+ only), of the size in eepAdMultiIOCfg2
    mioGeoRAM = 0x0008 ; GeoRAM, of the size in eepAdMultiIOCfg2
    mioUSBMouse = 0x0010 ; USB mouse in (alone: the TR block device is GEOS's, see GeosIOHandler)
-   mioTDrive = 0x0020 ; TDrive (reserved; no board runs it on this branch): its KERNAL on a TR+ C64, the agent otherwise or with miocTDriveAgent (IOS_Run)
+   mioTDrive = 0x0020 ; TDrive: its KERNAL on a TR+ C64, the agent otherwise or with miocTDriveAgent (IOS_Run)
 ;                    0x00C0  reserved
    mioDebug = 0x0100 ; Debug: logs IO1/IO2 accesses, and incoming MIDI while MIDI is off
-   mioKernalReplace = 0x0200 ; Kernal Replace, the <Shift-K> file (TR+ only; TDrive would run as the agent beside it)
+   mioKernalReplace = 0x0200 ; Kernal Replace, the <Shift-K> file (TR+ only; TDrive runs as the agent beside it)
    mioUSBKbdOut = 0x0400 ; USB Keyboard Out (IOH_UsbKbd.c; needs the USB_MIDI_SERIAL_KEYBOARD USB type)
 ;                    0xF800  reserved for future handlers
 
@@ -203,7 +203,7 @@
    miocMIDINamesoftIRQ = 3 ;    Namesoft $DE00-$DE03, IRQ
    miocSwiftMask = 0x0018 ; SwiftLink (0x10 and 0x18 reserved):
    miocSwiftNoWeb = 0x0008 ;    a terminal without the browser (ATBROWSE) and its 64 KB queue; clear: Turbo/Modem with it
-   miocTDriveMask = 0x00E0 ; TDrive (reserved with it; 0x80 reserved):
+   miocTDriveMask = 0x00E0 ; TDrive (0x80 reserved):
    miocTDriveAgent = 0x0020 ;    always run the agent on a C64; clear: its KERNAL where that can run
    miocTDriveDMA = 0x0040 ;    DMA (when ready; nothing reads it yet)
    miocRAMSizeMask = 0x0F00 ; REU / GeoRAM size: 0 autosize (what RAM the rest of the set leaves), 7-14 (0x0700-0x0E00)
@@ -218,7 +218,7 @@
    mrowREU = 2 ; j  Off, On
    mrowGeoRAM = 3 ; k  Off, On
    mrowKernalReplace = 4 ; l  Off, On
-   mrowTDrive = 5 ; m  reserved for TDrive: no row on the page yet
+   mrowTDrive = 5 ; m  Off, Auto (KERNAL where it can run), Agent; the TR: Off, Agent
    mrowDebug = 6 ; n  Off, On
    mrowUSBMouse = 7 ; o  USB Mouse In: Off, On
    mrowUntested = 8 ; p  Hide, Allow: sets that fit but aren't tested (miocAllowUntested)

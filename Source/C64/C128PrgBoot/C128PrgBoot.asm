@@ -92,17 +92,23 @@ loaded  lda prgEnd
         lda #SYSTEM_BANK
         sta MMU_CR
         ; TDrive agent (teensyrom-tdrive, docs/DESIGN.md 56): let it hook the KERNAL's vectors now that the program is in memory
-        lda $df09
-        cmp #$d6
+        lda $df38               ; Multi IO's descriptor: "TR", then TDrive in Mask1 ($DF3A) and the agent in Cfg1 ($DF3C), then
+        cmp #$54                ; its INSTALL entry (agent at $DE0A + 12)
         bne +
-        lda $df0a
-        cmp #$64
+        lda $df39
+        cmp #$52
         bne +
-        lda $de14
+        lda $df3a
+        and #$20
+        beq +
+        lda $df3c
+        and #$20
+        beq +
+        lda $de16
         cmp #$20
         bne +
         lda #$a5
-        jsr $de14
+        jsr $de16
 +
         lda prgEnd              ; an empty program (Exit to C128 BASIC with the agent): BASIC without RUN
         cmp #<(BASIC_START + 2)

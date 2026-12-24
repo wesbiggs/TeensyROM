@@ -35,7 +35,7 @@ FLASHMEM void PrintResetSnapshot()
 }
 #endif
 
-//menu programs paired with a Multi IO set run it, with the default set's Kernal Replace and Debug; Multi IO runs the saved
+//menu programs paired with a Multi IO set run it, with the default set's TDrive, Kernal Replace and Debug; Multi IO runs the saved
 //set (MultiIO_Remap, IOH_MultiIO.c)
 #define IOHandlerInit(h) IOHandlerInit(MultiIO_Remap(h))
 void IOHandlerNextInit()
@@ -44,10 +44,6 @@ void IOHandlerNextInit()
    IOHandlerInit(IO1[rwRegNextIOHndlr]);
 }
 
-#ifdef TDrive_Any
-   //menu programs keep the virtual drive: SwiftLink / REU ones get the matching TDrive Special IO (TDriveSwift_Remap)
-   #define IOHandlerInit(h) IOHandlerInit(TDriveSwift_Remap(h))
-#endif
 void IOHandlerSelectInit()
 { //called after cart loaded, PRG x-fer finished, or exit to basic (rsIOHWSelInit)
    PendingfBusSnoop = NULL; //clean slate for whatever InitHndlr below is about to stage

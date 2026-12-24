@@ -1,13 +1,15 @@
 /* Mailbox register engine for the TR+ virtual drive.
  *
- *   IO1 ($DE10, offsets below are relative to it): +0 CMD (W: trigger)  +1 ARG (RW)  +2 DATA (R)  +3 STAT (R)  +4 ST (R)  +5 LEN (RW)
+ *   IO1 ($DE0A, offsets below are relative to it): +0 CMD (W: trigger)  +1 ARG (RW)  +2 DATA (R)  +3 STAT (R)  +4 ST (R)  +5 LEN (RW)
  *                                                  +6 DEV0 (R)  +7 DEV1 (R): IEC device number of the SD / USB drive now (0 = none)
- *                                                  +8: unused (reads 0; the BORDER register until 0.9.0.63). A gap on purpose: see the ID registers below
- *                                                  +9 ID0, +10 ID1 (R): VIO_ID0_VAL / VIO_ID1_VAL while the handler answers (the KERNAL's reset hook, see VIO_MENU)
+ *   No ID registers of their own any more: the 6502 knows a TDrive handler answers from Multi IO's descriptor, IO2 $DF38-$DF3D
+ *   ('T', 'R', then the running set in the layout of EEPROM 4241-4244: IOS_DescFill in IOServices.h), which the standalone
+ *   TDrive handlers answer too. Until 0.9.0.83 the mailbox had ID0 / ID1 ($D6 $64) at +9 / +10, and +8 was the BORDER register
+ *   until 0.9.0.63.
  *   IO2 ($DF80): 128-byte window (RW): file name in, data blocks in/out. $DF00-$DF7F is not ours: the REU's registers live
- *                there in the "TDrive+REU" and "TDrive+Swift+REU" handlers (IOH_TDriveREU.c); the others leave it unanswered.
+ *                there when Multi IO runs TDrive KERNAL with the REU (REUSnoopShare.c); the others leave it unanswered.
  *   The agent's handler (IOH_TDriveAgent.c: the plain TR, TDrive Agent, a C128 in 128 mode) serves the agent from IO1 instead and
- *   answers the same registers at IO2 $DF00 (offsets as above); the window stays at $DF80.
+ *   answers the same registers at IO2 $DF40 (offsets as above); the window stays at $DF80.
  *
  * ISR side (vio_io*_read/write) is O(1) and never touches storage. Everything
  * else runs from vio_poll() in the main loop. Portable C: host tests and the
@@ -36,7 +38,7 @@
 extern "C" {
 #endif
 
-enum { VIO_CMD = 0, VIO_ARG = 1, VIO_DATA = 2, VIO_STAT = 3, VIO_ST = 4, VIO_LEN = 5, VIO_DEV0 = 6, VIO_DEV1 = 7, /* 8: unused */ VIO_ID0 = 9, VIO_ID1 = 10, VIO_NREGS = 11 };
+enum { VIO_CMD = 0, VIO_ARG = 1, VIO_DATA = 2, VIO_STAT = 3, VIO_ST = 4, VIO_LEN = 5, VIO_DEV0 = 6, VIO_DEV1 = 7, VIO_NREGS = 8 };
 #define VIO_BUSY    0x80
 #define VIO_OK      0x5A
 #define VIO_NOTMINE 0xA5
@@ -45,13 +47,6 @@ enum { VIO_CMD = 0, VIO_ARG = 1, VIO_DATA = 2, VIO_STAT = 3, VIO_ST = 4, VIO_LEN
 #define VIO_BRD_SET     0xC0   /* | colour 0..15: set the border to it */
 #define VIO_BRD_SAVE    0xB0   /* remember the current border colour */
 #define VIO_BRD_RESTORE 0xD0   /* set the border back to the remembered colour */
-/* ID registers: the KERNAL's reset entry ($FCE2, also SYS64738) sends VIO_MENU only when it reads these. A launch from the TR menu
- * resets the C64 too, while the menu's own IO1 handler still answers: its $DE19/$DE1A are a SID's init address (0 without a SID),
- * and no tune starts in I/O space, so $D6xx never shows there. Unanswered, the bus floats to $DE. Do not move them down onto the unused
- * offset 8: the menu's $DE18 is the last search letter (a shifted V is $D6) and its $DE19 the init address's high byte ($64 for a tune
- * at $64xx), a pair that could pass for the IDs (and the mailbox gate td_here would then write the menu's EEPROM registers). */
-#define VIO_ID0_VAL 0xD6
-#define VIO_ID1_VAL 0x64
 #define VIO_WIN     128   /* window size: names, fast LOAD / SAVE blocks (a power of two, see vio_io2_read) */
 #define VIO_WIN_OFS 0x80  /* the window starts at IO2 + this ($DF80) */
 #define VIO_SCANREQ 0x3C   /* answer to the first LISTEN / TALK / fast LOAD / fast SAVE of a run: "scan the bus, then ask again" (see VIO_SCAN) */
@@ -66,7 +61,7 @@ enum {
     VIO_SCAN       = 14,   /* start of the reset-time bus scan: releases the automatic units' numbers. DATA = units that need a number */
     VIO_FREE       = 15,   /* ARG = a device number nobody answered at; it goes to the next unit that needs one. DATA = units still waiting */
     VIO_MENU       = 16,   /* back to the TR menu: answered OK, then the Teensy writes back what is unsaved and resets the C64 into its menu
-                              (TDrive Config's Q; the KERNAL's cold start, SYS64738, once it has read VIO_ID0_VAL / VIO_ID1_VAL) */
+                              (TDrive Config's Q; the KERNAL's cold start, SYS64738, once Multi IO's descriptor reads 'T' 'R') */
     VIO_FLOAD_DMA  = 17,   /* the next part of a fast LOAD, ARG/LEN = the address its first byte goes to (the KERNAL's $AE/$AF). Answered as
                               VIO_FLOAD_BLK (DATA = bytes in the window), or, when the host can DMA and the address allows it (vio_dma_ok), with
                               DATA = 0: up to dma_max bytes were written into C64 RAM by DMA and the end pointer into $AE/$AF (VIO_DMA_PTR).
@@ -96,7 +91,7 @@ enum {
 
 /* Registers + window: the only memory the bus ISR reads or writes (~140 bytes). Keep in DTCM. */
 typedef struct {
-    volatile uint8_t cmd, arg, data, stat, st, len, dev0, dev1, unused8, id0, id1, pending;   /* cmd..id1 are in register order (unused8: offset 8, reads 0) (see the static_assert in IOH_TDrive.c) */
+    volatile uint8_t cmd, arg, data, stat, st, len, dev0, dev1, pending;   /* cmd..dev1 are in register order (see the static_assert in IOH_TDrive.c) */
     uint8_t window[VIO_WIN];
 } vio_hot_t;
 
