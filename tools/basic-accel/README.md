@@ -205,7 +205,7 @@ searches from the start of the program, so each benchmark after the first also s
 lines before it, and runs slower than its own listing. Where `$D031` reads as anything but 255
 (an Ultimate's or TeensyCPU's turbo register; the VIC's unused registers read 255), it runs the
 eight at each of the 16 speeds, 1x first (on TeensyCPU, the 6510 itself), then at maximum
-(`POKE 53296,1`), keeping each round's times at $C008, and prints a line for each speed:
+(`POKE 53296,1`), keeping each round's times at $C008, and prints a line for each speed as its round ends:
 `1x: 79 581 ... 7010, total 16507`. Otherwise it runs them once, as `1x`. The first round's
 total also goes to 830-831 for the host model. After each change of speed it counts to 50 before
 the next round, so TeensyCPU has taken the program from the 6510 when the clock starts.
