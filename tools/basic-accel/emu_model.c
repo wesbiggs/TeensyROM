@@ -3,9 +3,10 @@
 // model are.
 //
 //   emu_model BASIC KERNAL CHARGEN PROGRAM.prg [--speed N] [--read N] [--write N] [--hook N]
-//             [--hooks MASK] [--native] [--live] [--dump FILE]
+//             [--hooks MASK] [--native] [--rom-float] [--live] [--dump FILE]
 //
-// Prints what the run took as JSON. --dump FILE writes the 64K of RAM at the end. --live runs it
+// Prints what the run took as JSON. --rom-float leaves the float routines to the ROM, as a set
+// TeensyCPU speed does. --dump FILE writes the 64K of RAM at the end. --live runs it
 // as the TR+ does to show it: the writes EmuBenchLiveAddr passes go to a second C64, whose
 // screen, bitmap and VIC registers the JSON gives as well.
 #define _POSIX_C_SOURCE 200809L  // clock_gettime under -std=c99
@@ -67,16 +68,18 @@ int main(int argc, char **argv)
 {
    EmuBenchOptions Opt = { .Speed = 20, .ReadCost = 3, .WriteCost = 1, .HookCost = 2, .MaxC64Cycles = 600e6, .MaxNs = UINT64_MAX };
    uint32_t Hooks = (1u << BasicEmuHook_Count) - 1;
+   bool RomFloat = false;
    const char *Dump = NULL;
    if (argc < 5)
    {
       fprintf(stderr, "usage: emu_model BASIC KERNAL CHARGEN PROGRAM.prg [--speed N] [--read N] [--write N] [--hook N]\n"
-                      "                 [--hooks MASK] [--native] [--live] [--dump FILE]\n");
+                      "                 [--hooks MASK] [--native] [--rom-float] [--live] [--dump FILE]\n");
       return 2;
    }
    for (int i = 5; i < argc; i++)
    {
       if (!strcmp(argv[i], "--native")) Opt.Native = true;
+      else if (!strcmp(argv[i], "--rom-float")) RomFloat = true;
       else if (!strcmp(argv[i], "--live")) Opt.Live = ModelLive;
       else if (i + 1 < argc && !strcmp(argv[i], "--speed")) Opt.Speed = atof(argv[++i]);
       else if (i + 1 < argc && !strcmp(argv[i], "--read")) Opt.ReadCost = atof(argv[++i]);
@@ -106,6 +109,7 @@ int main(int argc, char **argv)
       return 2;
    }
    BasicEmuInit(NULL, Basic, Kernal, Chargen, Hooks);
+   BasicEmu.RomFloat = RomFloat;   // as at a set TeensyCPU speed
 
    EmuBenchResult R;
    clock_t Began = clock();

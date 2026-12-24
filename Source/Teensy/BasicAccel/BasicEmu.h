@@ -21,7 +21,9 @@
 //   - BasicEmuInit patches a JAM over the first byte of each float routine CbmFloat.h ports, in
 //     the copy of the ROM. Reaching one calls the C port with the 6502's registers, and returns
 //     from the routine; if the port declines (the ROM raises an
-//     error itself), the patched instruction runs and the ROM carries on.
+//     error itself), the patched instruction runs and the ROM carries on. The C port takes far
+//     fewer of the 6502's cycles than the ROM routine would, so where the 6502 is paced to a
+//     speed, RomFloat leaves these routines to the ROM.
 //   - The same way, BASIC's hottest loops outside the float routines are answered in C, leaving
 //     the 6502 as the ROM's loop would, cycle count included: PTRGET, which reads a name and
 //     finds its variable, the search of the variables alone for the names PTRGET leaves to the
@@ -120,6 +122,10 @@ typedef struct {
    uint64_t HookTicks;  // BASIC_EMU_HOOK_CLOCK's ticks in the hooks
    uint64_t HookTicksBy[BasicEmuHook_Count];
    uint64_t HookEnd;    // the 6502's Cycles as the last hook answered left them
+   // With RomFloat set, the float hooks leave their routines to the ROM, as a C port takes far
+   // fewer of the 6502's cycles than the routine would: a speed paced by counted cycles then holds
+   // for BASIC too. The other hooks count the ROM's cycles themselves.
+   bool RomFloat;
    CbmFinMemo FinMemo;
 #ifdef CPU6502_RUN_CACHE
    BasicEmuVarSlot VarSlot[BASIC_EMU_VAR_SLOTS];
@@ -298,6 +304,7 @@ static BASIC_EMU_FN __attribute__((unused)) void BasicEmuInit(const uint8_t Ram[
    BasicEmu.HookTicks = 0;
    memset(BasicEmu.HookTicksBy, 0, sizeof BasicEmu.HookTicksBy);
    memset(&BasicEmu.FinMemo, 0, sizeof BasicEmu.FinMemo);
+   BasicEmu.RomFloat = false;
    BasicEmu.Ddr = 0x2f;
    BasicEmu.Port = 0x37;
 #ifdef CPU6502_RUN_CACHE
@@ -980,6 +987,11 @@ static BASIC_EMU_FN bool BasicEmuHook(Cpu6502 *Cpu)
       return true;
    }
 
+   if (BasicEmu.RomFloat)   // the float routines and the functions, run in the ROM
+   {
+      Cpu6502Exec(Cpu, BasicEmu.Original[Id]);
+      return true;
+   }
    CbmCpu Cbm;  // on the stack, in DTCM on the Teensy: the 6502's run between hooks evicts RAM2 from the cache
    CbmCpu *C = &Cbm;
    C->Peek = BasicEmuCbmPeek;

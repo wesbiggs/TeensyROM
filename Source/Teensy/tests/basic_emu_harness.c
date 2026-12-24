@@ -160,6 +160,17 @@ static void Hooks(void)
    Check("no hook while BASIC is banked out", Cpu.PC == 0x1000 + sizeof Code && BasicEmu.HookCalls[BasicEmuHook_FMult] == 0,
          "the hook ran on RAM");
 
+   // RomFloat: the routine runs in the ROM (an RTS here), and FAC is left as it was
+   Setup(1u << BasicEmuHook_FMult);
+   BasicEmu.RomFloat = true;
+   memcpy(&BasicEmu.Ram[0x61], Three, 5);
+   memcpy(&BasicEmu.Ram[0x2000], Two, 5);
+   Cpu = Call(Code, sizeof Code);
+   Check("with RomFloat set, a float routine runs in the ROM, cycle for cycle",
+         Cpu.PC == 0x1000 + sizeof Code && BasicEmu.Ram[0x61] == 0x82 && Cpu.Cycles == 2 + 2 + 6 + 6 &&
+            BasicEmu.HookCalls[BasicEmuHook_FMult] == 0,
+         "the C port answered it");
+
    // a hook left out of the mask is the ROM's own byte
    Setup(0);
    Cpu = Call(Code, sizeof Code);
