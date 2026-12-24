@@ -235,14 +235,49 @@ cycle. A lag of more than 2 ms (a long pass of the main loop) is dropped rather 
 | `$D030` | TurboEnable | write bit 0: 0 = 1x with badline timing, 1 = the default speed; read bit 0: turbo on |
 | `$D07A`, `$D07B` | Registers, TurboEnable | write: 1x, 20x (the SuperCPU's pair) |
 
+Speed 0 (1x) is the C64's own: TeensyCPU hands the program back to the 6510, as below.
+
 In Manual mode none is answered, and they reach the VIC as before (on a C128, `$D030` is its own
 2 MHz switch, which TurboEnable mode keeps from it). The default speed may also be maximum, which
 no register selects: no governor, as before. Badline timing on charges the governor the 25 x 40
 cycles a frame the C64's badlines take, as an average while the screen is on: the core does not
 know where the raster is. `IOH_TeensyCPU.c` sets the mode and the default (`TCPU_TurboMode`,
-`TCPU_TurboSpeed`, `TCPU_TurboNoBadlines`; for now Registers mode at maximum speed, so a
-program's `POKE 53297,N` sets the speed); the profile prints the speed a command ran at.
-`turbo.test.js` checks the registers in each mode and the governor's arithmetic.
+`TCPU_TurboSpeed`, `TCPU_TurboNoBadlines`; for now TurboEnable mode at maximum speed, so a
+program's `POKE 53296,0` goes to 1 MHz and `POKE 53296,1` back to maximum, and `POKE 53297,N` sets
+a speed); the profile prints the speed a command ran at. `turbo.test.js` checks the registers in
+each mode and the governor's arithmetic.
+
+### Moving between the 6510 and TeensyCPU
+
+A program moves to the C64's own 6510 when it asks for 1 MHz, or writes a register that sets up
+an interrupt only the real chips can deliver: `$D01A` with any enable bit, `$DC0D` enabling
+anything but timer A, `$DD0D` enabling an NMI. The write has already reached the chip, so the
+6510 takes the interrupt once it runs. At the next stop between two instructions,
+`IOH_TeensyCPU.c` writes the emulator's RAM back by DMA (the RAM under I/O while the park loop has
+`$01` at `$34`), brings the parked 6510 to resume code served from IO2 at `$DF00`, restores the
+park routine's bytes and the NMI vectors behind it, and lets it run into the program's registers
+(`TeensyCPUHandoff.h`). TDrive's handlers then answer the 6510's LOAD and SAVE.
+
+While the 6510 runs, a late bus snoop watches its writes to `$D030` and `$D031` (`$D031` only on a
+C128, where `$D030` is the machine's own 2 MHz switch), one test on each write cycle. A request for
+speed that stands for 25 ms moves the program back: the 6510 is parked by NMI, its registers read
+from the park routine's pushes and its RAM read whole with `$01` at `$34`. A program that turns
+turbo off around each frame's raster work asks again within a frame, so it stays on the 6510. A
+request made with VIC interrupts still on (`$D01A`) is refused: the program stays on the 6510.
+
+So a program that needs the raster for some of its time can still borrow the Teensy's speed for the
+rest, with the same `$D030` write that selects 2 MHz on a C128 and turbo on an Ultimate:
+
+```
+LDA #1 : STA $D030   ; world building, decompression: TeensyCPU's default speed
+LDA #0 : STA $D030   ; back on the 6510, raster interrupts and all
+```
+
+What carries over and what does not: RAM, the registers, the 6510's `$00`/`$01` and the chips'
+own state all do. The emulator takes CIA1 timer A's latch to be the KERNAL's, since a CIA's latch
+cannot be read, and an interrupt the program set up while on the 6510 (other than timer A's) is
+not delivered once it is back here. `handoff.test.js` runs the park routine and the resume code on
+the 6502 core.
 
 ## Limitations
 
