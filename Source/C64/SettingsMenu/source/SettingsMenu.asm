@@ -48,7 +48,7 @@ SysAddress:
 bPageNum:  ;current page num/default
    !byte 0
    
-NumPages = 10 ;num of pages in tblSettingsPages
+NumPages = 11 ;num of pages in tblSettingsPages
 
 bTotalPages:
    !byte NumPages
@@ -57,6 +57,7 @@ tblSettingsPages:
    ;!word GeneralSettings
    !word IndexMenu
    !word TRSettings
+   !word UISettings
    !word StartupOptionsMenu
    !word ColorConfigMenu
    !word MIDIMenu
@@ -73,6 +74,7 @@ PageIdxInstalledExt = (tblPageInstalledExt - tblSettingsPages) / 2
    !src "source/Pg_Index.asm"
    !src "source/Pg_InfoOther.asm"
    !src "source/Pg_TRSettings.asm"
+   !src "source/Pg_UserInterface.asm"
    !src "source/Pg_StartupOptions.asm"
    !src "source/Pg_ColorConfig.asm"
    !src "source/Pg_MIDISettings.asm"

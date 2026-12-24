@@ -101,6 +101,32 @@ test('bit 7 of the buttons register is set from the start, so a driver can tell 
   assert.deepEqual(run([read(BUTTONS), read(WHEEL), read(FEATURES)]), ['80', '00', '00']);
 });
 
+// Today's shift floored; any divider must too, or the dead zone at 0 would be wider than a step.
+for (const divider of [1, 3, 4, 31]) {
+  test(`divider ${divider}: each read is the floored change in counts over the divider, in both directions`, { skip }, () => {
+    const counts = [-1, -2, 5, 7, -9, 2, 30, -61, 1, 33];
+    const lines = [`settings ${divider.toString(16)}`, 'init'];
+    const expected = [];
+    let total = 0;
+    for (const c of counts) {
+      lines.push(...report(c, -c), read(X), read(Y));
+      expected.push(floorSteps(total + c, divider) - floorSteps(total, divider), floorSteps(-total - c, divider) - floorSteps(-total, divider));
+      total += c;
+    }
+    assert.deepEqual(run(lines).map(signed), expected);
+  });
+}
+
+test('a stored divider of 0 reads as 4, and only bits 4:0 of the settings byte are the divider', { skip }, () => {
+  const got = run(['settings 0', 'init', ...report(40, 0), read(X), 'settings e3', 'init', ...report(30, 0), read(X)]).map(signed);
+  assert.deepEqual(got, [10, 10]);
+});
+
+test('a changed divider takes effect when the handler next starts', { skip }, () => {
+  const got = run(['settings 1', ...report(8, 0), read(X), 'init', ...report(8, 0), read(X)]).map(signed);
+  assert.deepEqual(got, [2, 8]);
+});
+
 test('a large movement arrives over several reads, 127 at most each, then the remainder', { skip }, () => {
   const steps = 300;
   const got = run([...report(steps * COUNTS_PER_STEP, 0), ...Array(5).fill(read(X))]).map(signed);
