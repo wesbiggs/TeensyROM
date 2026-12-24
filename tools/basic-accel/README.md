@@ -313,9 +313,12 @@ A selected speed the core cannot keep up with runs as fast as the core does. On 
 C64, with BASIC's float routines run in the ROM as every selected speed runs them, the core tops
 out at about 64x on the Rugg/Feldman mix: 64x to 192x each took about 257 jiffies, 63 times the
 C64. Maximum, with the float hooks answering in C, took 104, about 2.5 times as fast, most of the
-difference in the float-heavy BM8 (106 jiffies against 17). So for BASIC, 80x to 192x are 64x for
-now; they leave room for machine code with little I/O, which the core runs faster, and for a
-faster core. The tables under [Results](#results) give each speed's figures.
+difference in the float-heavy BM8 (106 jiffies against 17). Any 6510 code tops out about there:
+no hook helps plain machine code, so its maximum is already its ceiling, and the c64-bitcoin-miner
+run under [Results](#results) came to 61x. The core runs about the same number of instructions a
+second whatever they are, so code of short instructions or many I/O accesses tops out lower, in
+multiples of the C64. 80x to 192x are 64x for now, and leave room for a faster core.
+The tables under [Results](#results) give each speed's figures.
 
 The governor paces the cycles the 6502 counts, and a float hook answers a routine of hundreds or
 thousands of cycles in the time of an RTS: with the hooks on, a `FOR I=1 TO 2000:NEXT` at 2x
