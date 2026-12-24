@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 // usb_kbd_harness: the USB Keyboard Out Special IO (IOH_UsbKbd.c), driven from stdin one command
 // a line, as the C64, the main loop and the USB core would drive it:
-//   w REG VAL      an IO2 write of VAL (hex) at $DF16+REG (hex)
-//   r REG          an IO2 read at $DF16+REG, printing "read XX" or "open"
+//   w REG VAL      an IO2 write of VAL (hex) at $DF0B+REG (hex)
+//   r REG          an IO2 read at $DF0B+REG, printing "read XX" or "open"
 //   r2 ADDR        an IO2 read at $DF00+ADDR (hex), the descriptor included
 //   io1            "none" when the handler answers nothing in IO1
 //   poll           the polling handler
@@ -105,7 +105,7 @@ static bool IOS_DescIO2(uint8_t Address, bool R_Wn)
 static void IOWrite(uint8_t Reg, uint8_t Val)
 {
    BusData = Val;
-   IOHndlr_UsbKbd.IO2Hndlr((uint8_t)(0x16 + Reg), false);
+   IOHndlr_UsbKbd.IO2Hndlr((uint8_t)(0x0B + Reg), false);
 }
 
 int main()
@@ -124,7 +124,7 @@ int main()
       {
          Driven = -1;
          const uint8_t Addr = (uint8_t)std::strtoul(A.c_str(), NULL, 16);
-         IOHndlr_UsbKbd.IO2Hndlr(Cmd == "r" ? (uint8_t)(0x16 + Addr) : Addr, true);
+         IOHndlr_UsbKbd.IO2Hndlr(Cmd == "r" ? (uint8_t)(0x0B + Addr) : Addr, true);
          if (Driven < 0) std::printf("open\n");
          else std::printf("read %02x\n", Driven);
       }

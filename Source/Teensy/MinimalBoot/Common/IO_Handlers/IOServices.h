@@ -151,12 +151,13 @@ static const stcIOSService IOSServices[IOS_NumServices] =   // in bit order of a
 //              descriptor
 //   Agent      reserved: IO1 $0A-$FF the agent, IO2 $40-$47 mailbox, $80-$FF window. The agent is 246 bytes, all of IO1 from $0A,
 //              so its mailbox can't share the KERNAL build's
-//   USB Kbd    IO2 $16-$19 (IOH_UsbKbd.c), in the REU's repeats (Travis, Dec 22 2026). No ID bytes: PETSKEY reads the descriptor
+//   USB Kbd    IO2 $0B-$0E (IOH_UsbKbd.c), just past the REU's registers, in its repeats (Wes, Dec 23 2026). No ID bytes: PETSKEY reads
+//              the descriptor
 //   Kernal R.  none: it answers the KERNAL ROM's reads through the bus snoop (IOH_KernalReplace.c)
 //   Debug      none
 #define IOS_MouseBase 0x30   // IO2
 #define IOS_MouseRegs 8      // USBMouse_NumRegs: X, Y, buttons, "TRM", wheel, features
-#define IOS_KbdBase   0x16   // IO2: USB Keyboard Out (UsbKbd_IO2Base)
+#define IOS_KbdBase   0x0B   // IO2: USB Keyboard Out (UsbKbd_IO2Base)
 #define IOS_KbdRegs   4
 #define IOS_DescBase  0x38   // IO2: Multi IO's descriptor
 #define IOS_DescRegs  6

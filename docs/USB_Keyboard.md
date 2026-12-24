@@ -4,7 +4,7 @@ The firmware has a Special IO, **USB Keyboard Out**, that lets a C64 or C128 pro
 into whatever the TeensyROM's micro-USB port is plugged into: a PC, a Mac, a MiSTer. The
 computer sees a standard USB keyboard and needs no driver or host software.
 
-The Special IO is four registers in IO2, at `$DF16`–`$DF19`. A program writes HID key presses and releases to
+The Special IO is four registers in IO2, at `$DF0B`–`$DF0E`. A program writes HID key presses and releases to
 them; it doesn't need to know anything about USB.
 **PETSKEY**, in the TR menu under Utilities, uses it to turn the whole C64 keyboard into a
 USB keyboard. It is the USB-only build of
@@ -39,31 +39,31 @@ with a key down, the key is released within 3 seconds.
 
 | Address | Write | Read |
 |---|---|---|
-| `$DF16` | press HID usage *n* | status: bit 0 = a USB host has set up the keyboard, bit 1 = event queue full |
-| `$DF17` | release usage *n* | the host's LEDs: bit 0 Num Lock, 1 Caps Lock, 2 Scroll Lock, 3 Compose, 4 Kana |
-| `$DF18` | any value: release every key | interface version, 2 |
-| `$DF19` | any value: heartbeat | 0 |
+| `$DF0B` | press HID usage *n* | status: bit 0 = a USB host has set up the keyboard, bit 1 = event queue full |
+| `$DF0C` | release usage *n* | the host's LEDs: bit 0 Num Lock, 1 Caps Lock, 2 Scroll Lock, 3 Compose, 4 Kana |
+| `$DF0D` | any value: release every key | interface version, 2 |
+| `$DF0E` | any value: heartbeat | 0 |
 
-They sit where the Multi IO layout keeps them ([Special IO: services side by side](Special_IO_Services.md)), clear of SwiftLink's
+They sit where the Multi IO layout keeps them ([Special IO: services side by side](Special_IO_Services.md)), just past the REU's registers and clear of SwiftLink's
 `$DE00`, so the two can run together. A program tells that they are there from Multi IO's descriptor: `$DF38`–`$DF39` read
 `"TR"`, and bit 2 ($04) of `$DF3B` (the set's second byte, as EEPROM 4242) is set. USB Keyboard Out run alone answers the
 descriptor the same way. Until interface version 2 the registers were at `$DE00`–`$DE03`, with `"TRK"` at `$DE04`–`$DE06`.
 
 Nothing else of IO1 or IO2 is answered for it. Reads have no side effects, so an indexed
-store (`STA $DF16,X`, which reads before it writes) is safe.
+store (`STA $DF0B,X`, which reads before it writes) is safe.
 
 - **Usages** come from HID's keyboard page: `$04` is A, `$28` Return, `$E0`–`$E7` the
   modifiers (left Ctrl, Shift, Alt, GUI, then the right ones). `$04`–`$7F` and
   `$E0`–`$E7` are what the boot keyboard report carries; anything else is ignored.
 - **Presses are counted per usage.** A key goes up when its releases match its presses, so
   two keys of a program's own that both mean Shift need no counting on the C64. Writing
-  `$DF18` clears every count.
+  `$DF0D` clears every count.
 - **Six keys plus modifiers.** A seventh held key waits for a free slot, then appears.
 - **Heartbeat:** with keys down and no register written for 3 seconds, every key is
-  released. A program that holds keys writes something about every second: `$DF19` if
+  released. A program that holds keys writes something about every second: `$DF0E` if
   nothing else.
 - **Queue:** writes wait in a 64-entry queue that the main loop empties on every pass. A
-  program writing in a tight loop can wait while bit 1 of `$DF16` is set; a write to a full
+  program writing in a tight loop can wait while bit 1 of `$DF0B` is set; a write to a full
   queue is dropped, except a release-all, which still takes effect and drops what was
   queued before it.
 - **No USB host:** the writes still count, and the report goes out once a host sets up the
@@ -82,8 +82,8 @@ A minimal program that types "A":
    and #$04
    beq nokbd
    lda #$04           ; A
-   sta $df16          ; press
-   sta $df17          ; release
+   sta $df0b          ; press
+   sta $df0c          ; release
 ```
 
 ## What it is

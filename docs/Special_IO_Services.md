@@ -72,7 +72,7 @@ IO map, offsets in IO1 ($DE00) and IO2 ($DF00), following the Multi IO layout (a
 | REU | none | $00-$0A, and repeats of them where nothing else answers |
 | GeoRAM | $00-$FF window | $80-$FF page registers |
 | USB Mouse | none | $30-$37, ID `TRM` at $33-$35 |
-| USB Keyboard Out | none | $16-$19 ([USB_Keyboard.md](USB_Keyboard.md)), where the REU only repeats |
+| USB Keyboard Out | none | $0B-$0E ([USB_Keyboard.md](USB_Keyboard.md)), where the REU only repeats |
 | Multi IO descriptor | none | $38-$3D, whatever the set (below); $3E-$3F free |
 | TDrive KERNAL (reserved) | $0A-$11 mailbox | $80-$FF window |
 | TDrive Agent (reserved) | $0A-$FF, its code | $40-$47 mailbox, $80-$FF window |

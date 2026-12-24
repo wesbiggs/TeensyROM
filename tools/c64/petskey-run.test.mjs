@@ -19,7 +19,7 @@ const LOAD = prg[0] | (prg[1] << 8);
 const CALLER = 0x02a7;
 const KERNAL_NMI = 0xfe47;
 const IO = 0xde00;                            // IO1 and IO2
-const KBD = 0xdf16;                           // USB Keyboard Out's registers
+const KBD = 0xdf0b;                           // USB Keyboard Out's registers
 const DESC = 0xdf38;                          // Multi IO's descriptor
 // HID usages
 const ESCAPE = 0x29;
@@ -29,7 +29,7 @@ const TAB = 0x2b;                             // RESTORE in both built-in keymap
 const KEY_A = 1 * 8 + 2;
 const RUN_STOP = 7 * 8 + 7;
 
-// The registers at $DF16: status (a host has set up the keyboard), LEDs, version, 0; the descriptor at $DF38: "TR", Mask1, Mask2
+// The registers at $DF0B: status (a host has set up the keyboard), LEDs, version, 0; the descriptor at $DF38: "TR", Mask1, Mask2
 // (USB Keyboard Out is $04), Cfg1, Cfg2; nothing else answers
 const ioWith = (desc) => (a) => (a >= KBD && a < KBD + 4 ? [1, 0, 2, 0][a - KBD] : a >= DESC && a < DESC + 6 ? desc[a - DESC] : 0xff);
 const usbRegisters = ioWith([0x54, 0x52, 0, 0x04, 0, 0]);
@@ -47,7 +47,7 @@ class C64 {
     this.c128 = c128;
     this.keys = new Set();
     this.ticks = 0;
-    this.usb = [];                            // [register, value] written to IO: register = address - $DF16
+    this.usb = [];                            // [register, value] written to IO: register = address - $DF0B
     this.vicKbdWrites = 0;
     this.cpu = new Mos6502({
       read: (a) => {

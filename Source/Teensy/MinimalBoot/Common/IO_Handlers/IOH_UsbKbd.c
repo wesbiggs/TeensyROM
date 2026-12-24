@@ -6,11 +6,11 @@
 //  A C64 program writes HID keyboard-page usages; it knows nothing of the USB side
 //  (docs/USB_Keyboard.md). PETSKEY Remote (github.com/wesbiggs/petskey-remote) is one.
 //
-//    $DF16  W: press usage n      R: status, bit 0 a USB host has set up the keyboard,
+//    $DF0B  W: press usage n      R: status, bit 0 a USB host has set up the keyboard,
 //                                    bit 1 the event queue is full
-//    $DF17  W: release usage n    R: the host's LEDs (bit 0 Num, 1 Caps, 2 Scroll Lock)
-//    $DF18  W: release every key  R: interface version
-//    $DF19  W: heartbeat          R: 0
+//    $DF0C  W: release usage n    R: the host's LEDs (bit 0 Num, 1 Caps, 2 Scroll Lock)
+//    $DF0D  W: release every key  R: interface version
+//    $DF0E  W: heartbeat          R: 0
 //
 //  In IO2, where the Multi IO layout keeps them (IOServices.h), so the keyboard can run beside
 //  SwiftLink's $DE00. No ID bytes of their own: a program reads Multi IO's descriptor at $DF38
@@ -43,7 +43,7 @@ stcIOHandlers IOHndlr_UsbKbd =
 #define UsbKbd_RegAllUp     2
 #define UsbKbd_RegHeart     3
 #define UsbKbd_NumRegs      4
-#define UsbKbd_IO2Base      0x16   // $DF16 (IOS_KbdBase, IOServices.h)
+#define UsbKbd_IO2Base      0x0B   // $DF0B, just past the REU's registers (IOS_KbdBase, IOServices.h)
 #define UsbKbd_Version      2      // 2: the registers in IO2, no ID bytes
 #define UsbKbd_StatHost     0x01
 #define UsbKbd_StatFull     0x02

@@ -287,10 +287,10 @@ test('the IO map agrees with the registers the handlers answer, and keeps TDrive
   assert.deepEqual(agentSet.filter((r) => r.service === 'TDrive Agent'), [{ page: 'IO1', lo: agent, hi: 0xff, service: 'TDrive Agent' },
     { page: 'IO2', lo: agentRegs, hi: agentRegs + 7, service: 'TDrive Agent' },
     { page: 'IO2', lo: win, hi: 0xff, service: 'TDrive Agent' }]);
-  // USB Keyboard Out at IO2 $16-$19 (Travis, Dec 22 2026), inside the REU's repeats, clear of SwiftLink's IO1
+  // USB Keyboard Out at IO2 $0B-$0E (Wes, Dec 23 2026), just past the REU's registers, in its repeats, clear of SwiftLink's IO1
   const kbd = runs('tr-plus', KBDOUT | SWIFT | REU);
-  assert.deepEqual(kbd.filter((r) => r.service === 'USB Kbd Out'), [{ page: 'IO2', lo: 0x16, hi: 0x19, service: 'USB Kbd Out' }]);
-  assert.ok(kbd.filter((r) => r.service === 'REU').every((r) => r.hi < 0x16 || r.lo > 0x19), 'the REU repeats around it');
+  assert.deepEqual(kbd.filter((r) => r.service === 'USB Kbd Out'), [{ page: 'IO2', lo: 0x0b, hi: 0x0e, service: 'USB Kbd Out' }]);
+  assert.ok(kbd.filter((r) => r.service === 'REU').every((r) => r.hi < 0x0b || r.lo > 0x0e), 'the REU repeats around it');
   assert.deepEqual(run('tr-plus', [`direct ${KBDOUT} 0`]), ['none / USB Kbd Out'], 'alone it takes IO2 directly, after the descriptor');
   // the mouse alone, in its own page of the layout wherever it runs: its eight registers, ID at $DF33
   const mouseBase = sourceHex('IO_Handlers/IOServices.h', 'IOS_MouseBase');
