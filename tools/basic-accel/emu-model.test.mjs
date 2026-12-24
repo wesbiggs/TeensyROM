@@ -117,3 +117,27 @@ test("the firmware's copy of SinePlot is SinePlot.bas tokenized", () => {
     'regenerate it: node tools/basic-accel/basic-tokenize.mjs tools/basic-accel/SinePlot.bas SinePlot.prg, then ' +
     'node tools/bin2header.mjs -t PROGMEM -n SinePlotPrg -o Source/Teensy/BasicAccel/SinePlotPrg.h SinePlot.prg');
 });
+
+test("EmuBench expects the bitmap the model draws with the TR+ benchmark's options", { skip }, () => {
+  const source = fs.readFileSync(path.join(ROOT, 'Source/C64/EmuBench/source/EmuBench.asm'), 'utf8');
+  const expected = parseInt(/^Expected = \$([0-9a-f]{8})/m.exec(source)[1], 16);
+  const run = prepare(roms, fs.readFileSync(SINE_PLOT, 'utf8'));
+  for (const hooks of [0, ALL_HOOKS]) {
+    const r = run({ speed: 1, read: 0, write: 0, hook: 0, hooks });
+    assert.equal(r.bitmap, expected, `hooks ${hooks}`);
+  }
+});
+
+test('a live run shows the plot on a second C64: its bitmap and screen, in bitmap mode', { skip }, () => {
+  const source = fs.readFileSync(path.join(ROOT, 'Source/C64/EmuBench/source/EmuBench.asm'), 'utf8');
+  const expected = parseInt(/^Expected = \$([0-9a-f]{8})/m.exec(source)[1], 16);
+  const run = prepare(roms, fs.readFileSync(SINE_PLOT, 'utf8'));
+  const r = run({ speed: 1, read: 0, write: 0, hook: 0, hooks: ALL_HOOKS, live: true });
+  assert.equal(r.bitmap, expected);
+  assert.equal(r.live.bitmap, r.bitmap);
+  assert.equal(r.live.screen, r.screen);
+  assert.equal(r.live.unseen, 0, 'live writes outside the screen, the bitmap, the VIC and color RAM');
+  assert.ok(r.live.d011 & 0x20, `$D011 = ${r.live.d011}: not bitmap mode`);
+  assert.ok(r.live.d018 & 0x08, `$D018 = ${r.live.d018}: the bitmap is not at $2000`);
+  assert.equal(r.dirtyLeft > 0, true, 'what the VIC does not show stays on the Teensy');
+});
