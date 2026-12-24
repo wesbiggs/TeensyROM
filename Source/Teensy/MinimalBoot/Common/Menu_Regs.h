@@ -74,6 +74,7 @@ enum IO1_Registers  //offset from 0xDE00
    wRegIRQNMITest      = 50 , // logs receipt of IRQ/DMA, and used for IO2 test via IO2Scratch
    wRegGameExROMCtl    = 51 , // Allows Exp Port test app to control Game and ExROM signals
    rwRegPwrUpDefaults3 = 52 , // EEPROM stored: power up default reg#3, see RegPowerUpDefaultMasks3
+   rRegCharRomCopy     = 53 , // Nonzero: XferCopyRun copies the character ROM to $C000 before the launch (TeensyCPU reads it there)
   
    // These are used for the MIDI2SID app, keep in synch or make separate handler
    StartSIDRegs        = 64 , // start of SID Regs, matching SID Reg order ($D400)
@@ -465,6 +466,9 @@ enum enumIOHandlers //Synch order/qty with IOHandler[] (IOHandlers.h)
    #ifdef TDrive_Agent
       IOH_TDriveAgent,
    #endif  
+   #ifdef Fab04_TeensyCPU
+      IOH_TeensyCPU,
+   #endif
 
    //*not* manually selectable, see LastSelectableIOH
       
@@ -502,4 +506,8 @@ enum enumIOHandlers //Synch order/qty with IOHandler[] (IOHandlers.h)
 #ifdef TDrive_Agent
    #undef LastSelectableIOH
    #define LastSelectableIOH  IOH_TDriveAgent   //the TDrive entries follow upstream's; the agent is last on both boards
+#endif
+#ifdef Fab04_TeensyCPU
+   #undef LastSelectableIOH
+   #define LastSelectableIOH  IOH_TeensyCPU
 #endif

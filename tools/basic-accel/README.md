@@ -1,0 +1,326 @@
+# TeensyCPU
+
+TeensyCPU is an experimental Special IO for the TR+ (`IOH_TeensyCPU.c`). It runs the C64's CPU
+work on the Teensy: from boot, BASIC, the TDrive KERNAL and the programs they load run on an
+emulated 6502 in the Teensy, against a copy of the C64's RAM. The C64's own 6510 is parked, and
+its chips (the VIC, the SID, the CIAs, color RAM) are reached by DMA. It accelerates the C64 in
+two ways:
+
+- **Raw 6510 acceleration.** A fast 6502 core (`Cpu6502.h`), with a run cache that decodes code
+  once and runs it again without fetching or decoding, runs any machine code, BASIC's
+  interpreter and the KERNAL included, many times faster than the 6510.
+- **A BASIC accelerator.** BASIC's slowest routines are answered in C instead of emulated: the
+  float arithmetic and the math functions (`CbmFloat.h`), and the interpreter's own hot loops
+  (variable lookup, array indexing, CHRGET). Each answer leaves memory, registers, flags and the
+  cycle count as the ROM would, bit for bit.
+
+On the Rugg/Feldman BASIC benchmarks it runs 100 to 450 times as fast as the C64
+([Results](#results)).
+
+| File | What it is |
+|---|---|
+| `Source/Teensy/MinimalBoot/Common/IO_Handlers/IOH_TeensyCPU.c` | the Special IO: boot, the bus, the jiffy IRQ, the video flush, the run loop |
+| `Source/Teensy/BasicAccel/TeensyCPU.h` | TDrive's mailbox and window answered from C, and the traps at BASIC's main loop |
+| `Source/Teensy/BasicAccel/BasicEmu.h` | the C64 around the core: the RAM copy, banking, the bus, the hooks |
+| `Source/Teensy/BasicAccel/Cpu6502.h` | the 6502 core and its run cache |
+| `Source/Teensy/BasicAccel/CbmFloat.h` | BASIC's float routines in C, bit-exact with the ROM |
+| `tools/basic-accel/emu_teensycpu.c` | TeensyCPU on the host, against a model of the C64 |
+| `tools/basic-accel/emu-model.mjs`, `emu_model.c` | runs a listing on `BasicEmu.h` against a model of the C64, and times it |
+| `Source/Teensy/BasicAccel/EmuBench.h` | that model of the C64's chips, for the host and for the board benchmark |
+| `tools/basic-accel/basic-tokenize.mjs` | a listing to a `.prg`, as the C64 crunches it |
+
+## Using it
+
+Set the Special IO to **TeensyCPU** (TR+ only), then launch a program from the TR menu or exit to
+BASIC. The launch is TDrive's: the TDrive KERNAL is patched in and the drive set up, and the menu
+copies the character ROM to `$C000`, which DMA cannot read from the ROM itself. The Teensy then
+boots the BASIC ROM and the TDrive KERNAL on its 6502. At the first `READY.` a launched program
+is put back at `$0801` and `RUN` typed.
+
+LOAD and SAVE on TDrive's devices are answered in C (`TeensyCPU.h`), so a program loads from the
+BASIC prompt without leaving the emulator. The TR menu button, or a `SYS 64738`, goes back to the
+TR menu, as it does from TDrive.
+
+## How it runs the C64
+
+- **The 6510 is parked.** Once the emulator boots, an NMI sends the 6510 through the KERNAL's
+  `$FE43` to a `JMP` loop at `$1FF0`, which reads nothing but itself. Each DMA transfer takes the
+  bus for itself only, on the next cycle. (A C64 held by DMA for seconds runs RAM accesses on an
+  address bus nobody drives, and on a breadbin C64 and a C128 that rewrote one DRAM row's cells.
+  The VIC never sees `$1000-$1FFF`, so the video flush never writes the loop.)
+- **RAM is a copy.** The 6502 reads and writes it at the Teensy's speed. A dirty bitmap marks
+  what it writes, and every 20 ms the bytes the VIC displays go to the C64: the screen, the
+  character set or bitmap, and the enabled sprites, by the `$DD00`, `$D018`, `$D011` and `$D015`
+  values last written. RAM under I/O (`$D000-$DFFF`) is never flushed: the parked 6510's port maps
+  I/O there, so a DMA write would reach the chip instead.
+- **I/O goes to the bus** (`$D000-$DFFF` while the emulated port maps it in), one DMA access for
+  each the 6502 makes. A read-modify-write on I/O writes the old value first, as the NMOS part
+  does (`INC $D019` relies on it). TDrive's mailbox (`$DE10-$DE1A`) and window (`$DF80-$DFFF`)
+  are answered from C; nothing else answers IO1 or IO2.
+- **The 6510's port** (`$00/$01`) is inside the CPU, where DMA cannot reach, so the banking is
+  modeled.
+- **The jiffy IRQ** is timed on the Teensy from CIA1 timer A's latch, at the measured bus clock:
+  the real CIA counts too, but its IRQ line reaches only the parked 6510. A read of `$DC0D`
+  clears the real flag and the emulated one. The KERNAL's IRQ runs on the 6502, keyboard scan
+  included.
+- **It runs from `loop()`,** in 1 ms slices, so USB, TCP and the drive's write-back keep running.
+  While the 6502 has I set, a slice runs on up to 20 ms, so code timed against a CIA or the raster
+  is not split by the main loop's pass. `isrPHI2` is masked during a slice: it runs every bus
+  cycle, and with nothing to answer it took 41% of the Teensy's CPU. It is unmasked for each
+  transfer and between slices.
+
+While it runs, the remote protocol's WriteC64Mem, WriteC64Spans and ReadC64Mem
+([ControlComms.md](../../docs/ControlComms.md)) reach the emulator's RAM, not the C64's: DMA to
+the C64 would land under the emulator's copy, which the next flush writes back over it. So a host
+that types into the keyboard buffer (`$0277` and `$C6`) is read by the emulated KERNAL. Reads see
+ROM and RAM as the emulated `$01` maps them, as DMA sees the C64's; `$D000-$DFFF`, where that maps
+I/O in, still reaches the C64's chips. WriteC64Spans's LockToStore is refused: the store it waits
+for is the emulated 6502's, which no bus snoop sees.
+
+A command of 100 ms or more (from the line typed to the next `READY.`) prints a profile to USB
+serial: the speed against a C64, and how the time split between emulation, hooks, flushes and DMA,
+with the calls and time of each hook. Its last lines sample the 6502's PC every 2048 emulated
+cycles or so, leaving out the cycles the hooks answered, and list each PC with 0.1% of the samples
+or more: the ROMs by 4 bytes, RAM by page. `pc-profile.mjs` names them by the routines in VICE's
+symbol file and sums them by routine:
+
+```bash
+node tools/basic-accel/pc-profile.mjs serial.log
+```
+
+## Raw 6510 acceleration: the core and the run cache
+
+`Cpu6502.h` runs the 151 documented opcodes, and the undocumented ones whose NMOS behavior is
+known (as VICE models it), and counts the cycles each would take on the real part. It stops at a
+JAM, and at ANE (`$8B`) and LXA (`$AB`), whose result differs from one chip to the next; it makes
+none of the real part's dummy reads. It keeps N and Z as the last result and its state in
+registers, and its hot path is in ITCM.
+
+Code the 6502 runs again and again is decoded once into blocks (`CPU6502_RUN_CACHE`): a straight
+run of up to 39 instructions, through JMP and JSR and past the branches not taken, which
+`Cpu6502Run` then steps through without fetching, decoding or checking for an interrupt before
+each instruction. A write onto decoded code, a change of the banking, or a trap patched into the
+ROM copy drops what it affects. Each instruction still checks the run's budget, so a run stops
+where it would without the cache; an IRQ that rises inside a block is taken at its end. It pays
+off most on machine code, whose straight runs are longer than BASIC's. The cache, about 200 KB,
+is in RAM2 for as long as the emulator runs.
+
+`cpu6502.test.js` checks every documented opcode against `tools/lib/mos6502.mjs`: registers,
+flags, cycles and every write, from random states steered onto page crossings, wraps and
+interrupts. The undocumented ones are checked the same way against a reference built from
+`mos6502.mjs`'s documented halves (SLO is ASL then ORA) and VICE's ARR, SBX and SHA/SHX/SHY/TAS.
+`cpu6502-cache.test.js` runs random programs that rewrite themselves and switch banks, with and
+without the cache, and checks that every register, count and byte matches. `basic-emu.test.js`
+checks the banking, the bus, the hooks and the flush on made-up ROMs.
+
+## The BASIC accelerator
+
+`BasicEmuInit` puts a JAM in the copy of the ROM at each entry below. The 6502 stops there and
+calls the C routine with its real registers. If the routine declines (where the ROM would raise an
+error, or a case it does not cover), the instruction the JAM covered runs and the ROM carries on.
+A program that PEEKs a patched ROM byte reads the JAM.
+
+| Routine | Hooked at | What it does |
+|---|---|---|
+| FADDT, FSUBT, FMULTT, FDIVT | `$B86A`, `$B853`, `$BA2B`, `$BB12` | ARG + − × ÷ FAC: the operators, and the ROM's math on its way |
+| FADD, FSUB, FMULT, FDIV | `$B867`, `$B850`, `$BA28`, `$BB0F` | the same, with ARG first unpacked from the address in A/Y (CONUPK folded in) |
+| FIN | `$BCF3` | parses the number at TXTPTR: program text, INPUT, READ, VAL |
+| QINT, AYINT | `$BC9B`, `$B1BF` | FAC to an integer: INT, POKE and PEEK addresses, AND, OR, NOT, integer variables and indexes |
+| POLY1, POLY2, LOG, SIN, COS | `$E043`, `$E059`, `$B9EA`, `$E26B`, `$E264` | the series and functions, answered whole |
+| PTRGET | `$B08B` | reads a variable's name and finds it; a new variable or an array goes on in the ROM |
+| VarSearch | `$B0E7` | the search of the variables, for the names PTRGET leaves to the ROM |
+| AryScan, UMULT | `$B218`, `$B355` | the search of the arrays, and the index multiply |
+| MOVFM, MOVMF | `$BBA2`, `$BBD4` | copy a float between FAC and memory |
+| CHRGET | at each JSR or JMP to it from the BASIC ROM | reads the next character of program text, while `$0073-$008A` hold the KERNAL's copy of it |
+
+PTRGET and the search it leaves to the ROM remember each variable they find, so the next search
+for it skips the walk through the variables before it. What they remember holds while VARTAB and
+ARYTAB stay where they were and no name the walk read is written: those bytes are marked in the
+run cache's bitmap of decoded code, whose check on every write flushes the run cache, and the
+remembered variables with it. `hook_equiv.c` runs searches in one session, with writes to values,
+names and the tables between them, against the same search with nothing remembered.
+
+The float ports hand back to the ROM only where the ROM would raise an error: `?OVERFLOW ERROR`,
+`?DIVISION BY ZERO ERROR` or (AYINT) `?ILLEGAL QUANTITY ERROR`.
+
+### Bit-exact includes the ROM's quirks
+
+The ports follow the ROM instruction by instruction, flags included. The one exception is
+FMULTT's shift-and-add loop, which is computed as five multiplies. Two of the ROM's quirks
+matter:
+
+- **MULSHF's extra signed shift.** If MULSHF (`$B983`) is entered with carry clear, it shifts
+  the partial product an extra bit right, as a signed value. In FMULTT that happens for a
+  second zero multiplier byte in a row. Leaving it out changes 17% of random products.
+- **Fills from `$68`.** An add that shifts an operand by whole bytes fills them from `$68`,
+  not with zeros.
+
+The operand entries can be handed an operand in zero page, in BASIC's temporaries or in FAC or ARG
+themselves, and CONUPK then reads some bytes it has just written; the port does the same. AYINT's
+range check is an FCOMP against its constant at `$B1A5`, so FCOMP is ported too.
+
+`cbm-float.test.js` runs 10,000 cases per routine against the ROM and compares every zero-page
+byte, register and flag; `cbm-float-vectors.txt` holds the ROM's results for 20,000 more per
+routine, so CI checks them without the ROM. FIN's cases are number-like text: signs, spaces,
+points, exponents signed by characters or by the `+`/`-` tokens, over-long exponents, and
+assorted terminators. `float-cases.mjs` makes the cases and runs the ROM routines in
+`mos6502.mjs`; `gen-float-vectors.mjs` rewrites the vectors file. `hook_equiv.c` runs the
+interpreter hooks (PTRGET, the searches, UMULT, MOVFM, MOVMF, CHRGET) against the ROM on random
+variable tables and text, and `emu-model.test.mjs` checks that the sine plot draws the same bitmap
+with every hook as with none.
+
+## Results
+
+The Rugg/Feldman benchmarks (`benchmarks/`) on an NTSC breadbin C64, loaded with TDrive at the
+BASIC prompt, in TI jiffies; each listing's last line is `PRINT TI:END`. Native is the same
+listing on the same C64 at the stock BASIC prompt.
+
+| | Native | TeensyCPU | Speedup |
+|---|---|---|---|
+| BM1 | 79 | 1 | 40× or more |
+| BM2 | 555 | 5 | 111× |
+| BM3 | 1048 | 9 | 116× |
+| BM4 | 1157 | 9 | 129× |
+| BM5 | 1249 | 10 | 125× |
+| BM6 | 1861 | 17 | 109× |
+| BM7 | 2941 | 29 | 101× |
+| BM8 | 6773 | 15 | 452× |
+
+A one-jiffy timer makes the short runs coarse: BM1 is 1 jiffy give or take one, and BM2's 5 could
+be 4 or 6. BM8 is nearly all float work, which the BASIC accelerator answers; the others are
+mostly the interpreter, which the core and the interpreter hooks speed up. The first version took
+2, 10, 20, 19, 22, 36, 60 and 43 jiffies, at about 81 ARM cycles a 6502 instruction.
+
+`benchmarks/rugg-feldman-1.bas` to `-8.bas` are the eight benchmarks Tom Rugg and Phil Feldman
+published in Kilobaud in 1977. Each adds to the one before: an empty FOR loop, then an IF loop,
+arithmetic, constants, a GOSUB, an inner FOR loop, an array store, and last `^`, LOG and SIN. The
+listings here were written from the published ones without a copy at hand, and are not yet checked
+against the article. For the host model, line 90 zeroes TI through `TI$` and the last line stores
+TI at 830-831 and 1 at 828 in place of `END`.
+
+`benchmarks/rugg-feldman-all.bas` runs the eight in one program, for one figure over the whole
+mix. Each starts after a `CLR`, so its variables are created in the same order as in its own
+listing, and its jiffies go to 832 + 2 × (n − 1); at the end it prints each and their total. A
+`GOTO` or `GOSUB` back to an earlier line searches from the start of the program, so each
+benchmark after the first also steps over the lines before it, and runs slower than its own
+listing. Its own baseline, from VICE's x64sc, is therefore:
+
+| | BM1 | BM2 | BM3 | BM4 | BM5 | BM6 | BM7 | BM8 | Total |
+|---|---|---|---|---|---|---|---|---|---|
+| NTSC | 79 | 581 | 1097 | 1239 | 1333 | 2007 | 3141 | 7010 | 16507 |
+| PAL | 81 | 598 | 1128 | 1275 | 1393 | 2067 | 3233 | 7216 | 16991 |
+
+On the same NTSC breadbin under TeensyCPU it took 107 jiffies in all: 154× VICE's NTSC run.
+
+Machine code, which none of the BASIC hooks help, runs at about a third of that. The demo mode of
+[c64-bitcoin-miner](https://github.com/ytmytm/c64-bitcoin-miner), a cc65 program hashing SHA-256
+with 32-bit arithmetic, built to print the jiffies it takes to reach its winning nonce, hashed its
+412 nonces in 2734 jiffies on that C64 under TeensyCPU, against 167952 on VICE's NTSC C64: 61×.
+
+## Limitations
+
+- **No C64 timing.** The jiffy IRQ is timed from the real clock, but raster effects, SID playback,
+  delay loops and anything else timed by counting cycles run at the 6502's speed, not the C64's.
+- **Only the jiffy IRQ.** The emulated 6502 gets CIA1 timer A's interrupt, timed on the Teensy.
+  The real chips' IRQ line reaches only the parked 6510, so raster interrupts (`$D01A`), CIA1's
+  timer B and the TOD alarm never reach the program.
+- **RAM under I/O never shows.** The flush skips `$D000-$DFFF`, where the parked 6510's port maps
+  I/O and a DMA write would reach the chips. A character set, bitmap or sprite the VIC reads there,
+  in bank 3, never appears on the screen. The program itself sees that RAM as the C64 would.
+- **Video by frames.** The flush writes what the VIC shows by the register values last written,
+  every 20 ms, so a split screen shows one mode.
+- **The ROMs are patched.** A PEEK of a hooked ROM address reads `$02`, the JAM in the copy.
+- **No cartridge, no ANE or LXA.** No cartridge is mapped, and ANE, LXA or a JAM in the program
+  stops the run and goes back to the TR menu.
+- **Nothing else gets DMA.** TeensyCPU is the Special IO, so the REU is not there, and the remote
+  protocol's memory commands reach the emulator's RAM rather than the C64's
+  ([How it runs the C64](#how-it-runs-the-c64)).
+- **Probably no serial-bus drive.** Not tested: a real drive on the serial bus, a device TDrive
+  does not answer, likely fails. The KERNAL drives the bus by toggling CIA2's lines in software,
+  which on the Teensy's 6502 runs far faster than the drive's protocol allows.
+
+RESTORE reaches the program: the NMI it sends the parked 6510 brings it back through the park
+loop, which counts it, and each count is passed to the emulated 6502 as an NMI within 20 ms, so the
+emulated KERNAL's NMI handler sees RUN/STOP-RESTORE.
+
+## Development tools
+
+### The host model
+
+`emu-model.mjs` boots the real ROMs in `emu_model.c`, which stands in for the C64 on the other
+side of the bus (`EmuBench.h`). It models CIA1's timer A and its IRQ, the VIC's raster and its
+latch (the KERNAL's PAL/NTSC check reads both), and every other register as plain storage. At
+BASIC's first prompt the model puts the listing in memory and types `RUN`.
+
+Time is the C64's clock. From `RUN`, the 6502 runs `--speed` native cycles per C64 cycle; the boot
+runs at the C64's own speed, since faster the KERNAL's PAL check finds NTSC. A bus read stalls it
+`--read` cycles, a bus write or flushed byte costs `--write`, and an answered hook costs `--hook`.
+`--native` is the C64's own CPU: speed 1, the bus free, and the VIC's badline cycles taken. On
+`SinePlot.bas`, a type-in style hi-res sine plot, the native run takes 2301 jiffies (38.4 s),
+against VICE's 38.5 s. `benchmarks.test.mjs` runs each Rugg/Feldman listing natively and at 20×
+with the hooks. `CACHE_STATS=1` prints the run cache's hits and misses.
+
+`emu_teensycpu.c` runs TeensyCPU itself on the host: `TeensyCPU.h` boots the TDrive KERNAL on
+`BasicEmu.h`, and TDrive's drive answers the mailbox from C, with a D64 held in memory.
+`emu-teensycpu.test.mjs` loads and runs the sine plot from device 8 that way.
+
+### On the board: the emulator benchmark
+
+`Source/C64/EmuBench` measures the core on a TR+, through the Debug Special IO (`IOH_Debug.c`).
+For each of four runs (the emulator's code in flash or ITCM, the float routines emulated or in C)
+the TR+ holds the C64, reads its BASIC and KERNAL ROMs by DMA, boots them in `EmuBench.h`, runs
+`SinePlot.bas` to the end against the model's chips, and writes what it took to `$C000`. Build it
+with `npm run build:c64 -- --project EmuBench`, set the Special IO to Debug, and launch
+`EmuBench.prg`. It prints a column per run: the time, emulated cycles and instructions per µs, the
+hook calls and their time, the interrupts' share, and the plot's checksum. `emubench-run.test.mjs`
+runs the program against a model of the handler.
+
+The ITCM, floats-emulated run is followed by `EmuMicro.h`, which splits the emulator's time per
+instruction between dispatch, operand fetch and data access, and prints it to USB serial.
+`emu_micro.c` runs the same cases on the host; the host's split is a guide to the Teensy's, not
+its speed.
+
+`EmuPlot.prg`, built with EmuBench, runs the ITCM run with the floats in C live: the writes the VIC
+shows go to the C64 by DMA as they happen, and the plot is on the screen when the 6510 gets the
+bus back. `emu-model.mjs`'s `live` option runs the same writes into a second C64's memory, and
+`emuplot-run.test.mjs` runs EmuPlot against a model of the handler.
+
+`Source/C64/DMAHoldTest` and the Debug handler's cycled hold measure what a long DMA hold does to
+the C64's RAM, the reason the 6510 is parked.
+
+### The float ports in VICE
+
+The float ports were first measured as cartridge hooks on the real 6510, before the whole ROM ran
+on the Teensy. Those tools still work on the ports:
+
+- `vice-float.mjs` runs `Source/C64/FMultBench` (4,500 FMULTs, timed with CIA2) or the sine plot
+  in VICE, natively or with the ports answering through VICE's binary monitor, optionally
+  profiling the C64 at every KERNAL IRQ.
+- `Source/C64/FloatHandoff` times, through the Debug Special IO, a TR+ answering one float routine
+  for the 6510: hold the C64, read zero page by DMA, run the port, write back.
+  `floathandoff-run.test.mjs` runs it against a model of the Debug handler.
+
+## Running the tools
+
+```bash
+node tools/basic-accel/emu-model.mjs --speed 10,20,40 --read 3,75
+```
+
+```bash
+node tools/basic-accel/basic-tokenize.mjs tools/basic-accel/SinePlot.bas SinePlot.prg
+```
+
+```bash
+npm run build:c64 -- --project EmuBench
+```
+
+```bash
+node tools/basic-accel/vice-float.mjs --program sine --model tr-plus --profile
+```
+
+`emu-model.mjs` and `emu_teensycpu.c` need only a C compiler and the BASIC, KERNAL and character
+ROMs, found as VICE ships them or through `C64_BASIC_ROM`, `C64_KERNAL_ROM` and
+`C64_CHARGEN_ROM`. The VICE script needs `x64sc` with the C64 ROMs and symbol file that VICE
+ships (looked for in `/usr/share/vice/C64`), a C compiler, and `petcat` for the sine plot; on a
+machine without a display it also needs `xvfb-run`. Some Linux packages of VICE leave the ROMs
+out; `C64_BASIC_ROM` points the tests at a copy of `basic-901226-01.bin`.
