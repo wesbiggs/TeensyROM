@@ -51,9 +51,9 @@ ShowTRSettings:
    lda TblEscC+EscNameColor
    sta $0286  ;set text color
 
-   ;rows 5-9, 14 and 15: Special IO and the Multi IO set. rsstMultiIO holds ten fields, each ending in a 0: Special IO On or Off (a),
-   ;then the setting of each row h-p but m, which is reserved for TDrive, then u (Off, On, a MIDI type, or -- where it can't fit
-   ;beside the rest; p: whether sets no one has tested are offered).
+   ;rows 5-9, 14 and 15: Special IO and the Multi IO set. rsstMultiIO holds eleven fields, each ending in a 0: Special IO On or Off
+   ;(a), then the setting of each row h-p, then u (Off, On, a MIDI type, a TDrive, or -- where it can't fit beside the rest; p:
+   ;whether sets no one has tested are offered).
    ;Print each field next to its key in turn; while Special IO is Off the settings are kept, and shown in dark grey.
    lda #rsstMultiIO
    sta rwRegSerialString+IO1Port   ;selects message and resets to start of string
@@ -67,6 +67,7 @@ ShowTRSettings:
    +MultiIOField 8, 14  ;j REU
    +MultiIOField 9, 14  ;k GeoRAM
    +MultiIOField 7, 34  ;l Kernal Replace
+   +MultiIOField 8, 34  ;m TDrive
    +MultiIOField 9, 34  ;n Debug
    +MultiIOField 5, 34  ;o USB Mouse In
    +MultiIOField 15, 29 ;p untested sets: Hide / Allow
@@ -113,8 +114,6 @@ WaitTRSettingsKey:
    bcc +
    cmp #'p'+1
    bcs +
-   cmp #'m'  ;reserved for TDrive: no row yet
-   beq +
    sec
    sbc #'h'
    sta wRegMultiIOToggle+IO1Port ;TR code skips settings that can't fit, and changes nothing while Special IO is Off
@@ -193,7 +192,7 @@ MsgTRSettings:
    !tx EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "a", ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, "Special IO:", EscC,EscArgSpaces+4, EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "o", ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, "USB Mouse In:", ChrReturn
    !tx EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "h", ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, "      MIDI:", ChrReturn
    !tx EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "i", ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, " SwiftLink:", EscC,EscArgSpaces+4, EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "l", ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, " Kernal Repl:", ChrReturn
-   !tx EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "j", ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, "       REU:", ChrReturn
+   !tx EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "j", ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, "       REU:", EscC,EscArgSpaces+4, EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "m", ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, "      TDrive:", ChrReturn
    !tx EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "k", ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, "    GeoRAM:", EscC,EscArgSpaces+4, EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "n", ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, "       Debug:", ChrReturn
 
    !tx EscC,EscSourcesColor,  "  Kernal replace file: ('K' to sel)", ChrReturn, ChrReturn

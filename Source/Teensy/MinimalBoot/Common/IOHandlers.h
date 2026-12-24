@@ -121,7 +121,7 @@ struct stcIOHandlers
    #ifdef Fab04_KernalReplace
       #include "IO_Handlers/IOH_KernalReplace.c"
    #endif    
-      #include "IO_Handlers/IOServices.h"     //Multi IO: the IO map of its services and the running set (MultiIOMask)
+      #include "IO_Handlers/IOServices.h"     //Multi IO: the IO map of its services and the running set (MultiIOMask); before IOH_TDrive.c
    #ifdef TDrive_Any
       #include "IO_Handlers/IOH_TDrive.c"
    #endif    
@@ -138,14 +138,7 @@ struct stcIOHandlers
       #include "IO_Handlers/IOH_TR_BASIC.c" 
       #include "IO_Handlers/IOH_Swiftlink.c"
    #ifdef Fab04_REU
-      #include "IO_Handlers/REUSnoopShare.c"        //the REU sharing the bus snoop with Kernal Replace in Multi IO; needs IOH_REU.c above
-   #endif
-   #ifdef Fab04_TDrive
-      #include "IO_Handlers/IOH_TDriveSwift.c"   //needs IOH_TDrive.c and IOH_Swiftlink.c above
-   #ifdef Fab04_REU
-      #include "IO_Handlers/IOH_TDriveREU.c"        //needs IOH_TDrive.c and IOH_REU.c above
-      #include "IO_Handlers/IOH_TDriveSwiftREU.c"   //needs IOH_TDriveSwift.c and IOH_TDriveREU.c above
-   #endif
+      #include "IO_Handlers/REUSnoopShare.c"        //the REU sharing the bus snoop with TDrive KERNAL or Kernal Replace in Multi IO; needs IOH_REU.c above
    #endif
    #ifdef USB_MIDI_SERIAL_KEYBOARD
       #include "IO_Handlers/IOH_UsbKbd.c"    //after IOServices.h (the descriptor), before IOH_MultiIO.c
@@ -199,11 +192,6 @@ stcIOHandlers* IOHandler[] =  //Synch order/qty with enum enumIOHandlers
       &IOHndlr_MultiIO,            //IOH_MultiIO,
    #ifdef Fab04_TDrive
       &IOHndlr_TDrive,             //IOH_TDrive,
-      &IOHndlr_TDriveSwift,        //IOH_TDriveSwift,
-   #ifdef Fab04_REU
-      &IOHndlr_TDriveSwiftREU,     //IOH_TDriveSwiftREU,
-      &IOHndlr_TDriveREU,          //IOH_TDriveREU,
-   #endif
    #endif  
    #ifdef TDrive_Agent
       &IOHndlr_TDriveAgent,        //IOH_TDriveAgent,

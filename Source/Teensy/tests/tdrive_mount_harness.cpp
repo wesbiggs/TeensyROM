@@ -130,13 +130,19 @@ static bool USBFileSystemWait() { return false; }
 #define rwRegColorRefStart 42
 #define rWRegCurrMenuWAIT 9
 #define eepAdTDriveSD 4245
-#define eepAdTDriveUSB 4246
 enum { rmtSD = 1, rmtUSBDrive = 0 };
 enum { IOH_TDriveAgent = 200 };
 static volatile uint8_t IO1Bytes[256];
 volatile uint8_t *IO1 = IO1Bytes;
 char DriveDirPath[300] = "/";
 volatile uint8_t BtnPressed;
+
+// Multi IO's descriptor (IOServices.h): not asked here
+#define iosTDriveKernal 0x0020
+#define IOS_DescRegs 6
+[[maybe_unused]] static uint8_t IOSDesc[IOS_DescRegs];
+[[maybe_unused]] static void IOS_DescFill(uint8_t *, uint16_t, uint16_t) {}
+static bool IOS_DescIO2(uint8_t, bool) { return false; }
 
 #include "../MinimalBoot/Common/IO_Handlers/IOH_TDrive.c"
 

@@ -7,9 +7,9 @@
 ; channels (docs/DESIGN.md 23), "$/folder/" listings for the browser and "CD:" on the command channel (logical file 15 for the SD unit, 14 for
 ; the USB unit, open for the whole run: closing a command channel closes every channel of its unit). Mailbox accesses of its own: the
 ; browser's block listings (FLOAD_OPEN / FLOAD_BLK), the return to the TR menu (VIO_MENU, on Q) and, under the agent, the bus scan.
-; Two register layouts (findmb): the TR+ KERNAL build's at IO1 $DE10, the TDrive agent's (plain TR; "TDrive Agent" on the TR+) at IO2
-; $DF00, where IO1 holds the agent's code. Each is told by its ID bytes; the code is assembled for $DE10 and every register operand
-; is pointed at the one found (+mr, the MRTAB table) before the first access. Nothing is written to either without the IDs.
+; Two register layouts (findmb): the TR+ KERNAL build's at IO1 $DE0A, the TDrive agent's (plain TR; "TDrive Agent" on the TR+) at IO2
+; $DF40, where IO1 holds the agent's code. Multi IO's descriptor (IO2 $DF38) says which runs; the code is assembled for $DE0A and every
+; register operand is pointed at the one found (+mr, the MRTAB table) before the first access. Nothing is written to either without it.
 ; The file is kept as text in TXT (each line ends in CR) with an index of its lines; every change rebuilds the text in NEWB (one line replaced,
 ; removed, swapped or added), copies it back, re-indexes and re-parses the entries, then writes the whole file. Lines that are not entries
 ; (comments, blank lines) stay where they are.
@@ -41,8 +41,8 @@ INSRT   = $D8                   ; insert count, likewise
 BORDER  = $D020
 BGCOL   = $D021
 TXTCOL  = $0286
-MBXK    = $DE10                 ; tdrive mailbox (tdrive/tdrive_io.h) of the KERNAL build; the agent's is MBXA. Operands assembled for MBXK
-MBXA    = $DF00                 ;   carry +mr, which records them for findmb
+MBXK    = $DE0A                 ; tdrive mailbox (tdrive/tdrive_io.h) of the KERNAL build; the agent's is MBXA. Operands assembled for MBXK
+MBXA    = $DF40                 ;   carry +mr, which records them for findmb
 MBXCMD  = MBXK+0                ; command register ...
 MBXARG  = MBXK+1                ; argument (the device for the fast open, a free number for VIO_FREE)
 MBXDATA = MBXK+2                ; result byte (the fast open's error, a block's byte count)
@@ -50,8 +50,8 @@ MBXSTAT = MBXK+3                ; ... and its answer token
 MBXST   = MBXK+4                ; IEC status bits of the answer ($40 EOI: the last block)
 MBXLEN  = MBXK+5                ; name length for the fast open
 DEV0REG = MBXK+6                ; current device number of the SD unit, +7 the USB unit (0 = none)
-MBXID0  = 9                     ; ID registers (offsets): $D6 $64 while a TDrive handler answers
-MBXID1  = 10
+MIODESC = $DF38                 ; Multi IO's descriptor (IOServices.h): "TR", Mask1, Mask2, Cfg1, Cfg2 of the running set; the standalone
+                                ;   TDrive handlers answer it too. Mask1 $20: TDrive runs; Cfg1 $20 with it: the agent, else its KERNAL
 WIN     = $DF80                 ; the 128-byte IO2 window: the name out, the blocks in
 WINSZ   = 128
 C_FLOPEN = 9                    ; FLOAD_OPEN / FLOAD_BLK: the fast LOAD's block transfer (tdrive/tdrive_io.h), used for the browser's listings
@@ -461,28 +461,28 @@ perr    jsr msgbeg
 ; The KERNAL's fast LOAD reads files 128 bytes per round trip through the IO2 window (FLOAD_OPEN, then FLOAD_BLK until EOI); the
 ; browser asks for its listings the same way (fopen / fget) and falls back to OPEN + CHRIN when that is not answered.
 
-; Which registers: the KERNAL build's ($DE10) when $DE19/$DE1A read $D6 $64, else the agent's ($DF00) when $DF09/$DF0A do. Reads only
-; until then: under the agent IO1 is its code (the handler keeps writes there), under the TR menu's own handler $DE11 / $DE15 are
-; EEPROM-backed settings. A few tries, as the KERNAL's td_here does (a late answer reads a mixed byte).
+; Which registers: when the descriptor reads "TR" with TDrive in its set, the agent's ($DF40) if Cfg1 says the agent, else the KERNAL
+; build's ($DE0A). Reads only until then: under the agent IO1 is its code (the handler keeps writes there), under the TR menu's own
+; handler IO1 holds EEPROM-backed settings. A few tries, as the KERNAL's td_here does (a late answer reads a mixed byte).
 ; C=0 found: every +mr operand points at it, AGENT = $80 for the agent's, else 0. C=1: no TDrive handler.
 findmb  ldx #4
-@try    lda MBXK+MBXID0
-        cmp #$D6
-        bne @a
-        lda MBXK+MBXID1
-        cmp #$64
+@try    lda MIODESC
+        cmp #$54                ; "T"
+        bne @n
+        lda MIODESC+1
+        cmp #$52                ; "R"
+        bne @n
+        lda MIODESC+2           ; Mask1: TDrive
+        and #$20
+        beq @n
+        lda MIODESC+4           ; Cfg1: the agent
+        and #$20
         bne @a
         lda #<MBXK
         ldx #>MBXK
         ldy #0
         beq @set
-@a      lda MBXA+MBXID0
-        cmp #$D6
-        bne @n
-        lda MBXA+MBXID1
-        cmp #$64
-        bne @n
-        lda #<MBXA
+@a      lda #<MBXA
         ldx #>MBXA
         ldy #$80
         bne @set

@@ -1,6 +1,6 @@
-// The REU (IOH_REU.c) in a Multi IO set (IOH_MultiIO.c) with a service that owns the bus snoop: Kernal Replace,
-// which serves its KERNAL through KernalCheck (IOH_KernalReplace.c). TeensyROM+ only. Multi IO calls IO2Hndlr_SnoopREU
-// for the REU's registers when it is in the set; the IO map (IOServices.h) gives every other IO2 register to its own service.
+// The REU (IOH_REU.c) in a Multi IO set (IOH_MultiIO.c) with a service that owns the bus snoop: TDrive KERNAL or Kernal Replace,
+// both of which serve their KERNAL through KernalCheck (IOH_KernalReplace.c). TeensyROM+ only. Multi IO calls IO2Hndlr_SnoopREU
+// for the REU's registers when either is in the set; the IO map (IOServices.h) gives every other IO2 register to its own service.
 // Included from IOHandlers.h after IOH_REU.c (unity build, compiled as C++).
 
 void IO2Hndlr_SnoopREU(uint8_t Address, bool R_Wn);

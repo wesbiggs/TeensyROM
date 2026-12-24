@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// reu_snoop_share_harness: the REU registers with Kernal Replace in a Multi IO set (IO2Hndlr_SnoopREU), where the bus
+// reu_snoop_share_harness: the REU registers with TDrive KERNAL or Kernal Replace in a Multi IO set (IO2Hndlr_SnoopREU), where the bus
 // snoop is shared with the replacement KERNAL's check, driven from stdin one command a line:
 //   kernal 0       the KERNAL check holds the bus snoop, as a PRG launch with a KERNAL and the REU leaves it
 //   d VALUE        the byte the C64 drives on the next IO2 write

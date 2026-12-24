@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: MIT
 // "Multi IO" Special IO: runs the services in a set together. With None, it is all the Special IO list holds, so the settings page
 // shows it as Special IO On / Off (key a). The set is two bytes in EEPROM (eepAdMultiIOMask1, eepAdMultiIOMask2: MIDI, SwiftLink,
-// REU, GeoRAM, USB Mouse, Debug, Kernal Replace, USB Keyboard Out, see RegMultiIOBits; TDrive's bit is reserved), its settings two
-// more (eepAdMultiIOCfg1, eepAdMultiIOCfg2: the MIDI type, SwiftLink's browser, the REU / GeoRAM size, untested sets allowed). The
-// settings page steps each service (keys h-p, RegMultiIORows). MultiIOMask holds the running set (IOS_Run).
+// REU, GeoRAM, USB Mouse, TDrive, Debug, Kernal Replace, USB Keyboard Out, see RegMultiIOBits), its settings two more
+// (eepAdMultiIOCfg1, eepAdMultiIOCfg2: the MIDI type, SwiftLink's browser, how TDrive runs, the REU / GeoRAM size, untested sets
+// allowed). The settings page steps each service (keys h-p, RegMultiIORows). MultiIOMask holds the running set (IOS_Run), with
+// TDrive as its KERNAL or the agent.
 //
 // At start the handler builds a table of which service answers each IO1 and IO2 register from the IO map in IOServices.h (the
 // same map that decides on the settings page which sets fit), then the IO handlers below pass each access on to that service's
@@ -11,11 +12,12 @@
 // straight to that service's handler instead (IOS_Direct). The per-cycle callback is SwiftLink's when it is in the
 // set. Init and polling run every service in the set. With Debug in the set, the IO handlers log each access as well.
 //
-// Init order: SwiftLink before the REU, whose banks take what RAM2 is left; the REU before Kernal Replace, which re-stages its bus
-// snoop (InitHndlr_REU clears it). Kernal Replace shares the bus snoop with the REU through REUSnoopShare.c.
+// Init order: SwiftLink before the REU, whose banks take what RAM2 is left; the REU before Kernal Replace and TDrive KERNAL, which
+// re-stage their bus snoop (InitHndlr_REU clears it) and may take the special button. Either KERNAL shares the bus snoop with the
+// REU through REUSnoopShare.c.
 //
 // Also here: MultiIO_Remap, which turns a menu program's Multi IO set (IOH_MIOSet up, enumMenuMIOSets) into the set it runs,
-// with the default set's Kernal Replace and Debug.
+// with the default set's TDrive, Kernal Replace and Debug.
 // Included from IOHandlers.h after every service's handler (unity build, compiled as C++).
 
 void InitHndlr_MultiIO();
@@ -96,9 +98,9 @@ FASTRUN void IO2Hndlr_MultiIODesc(uint8_t Address, bool R_Wn)
 
 #ifdef Fab04_REU
 // With the REU in the set, its eleven registers go straight to its handler, called by name, before anything else is looked at;
-// only the rest of IO2 (its repeats, the mouse, the keyboard, the descriptor) goes through the table. So the REU's own reads cost
-// the same with other services in IO2 as alone, as on main, where REU+USB Mouse/Disk answers the mouse from the REU's unused
-// registers (Travis, Dec 22 2026: the table step cost SwiftLink about 28 ns on his #14). Fn: IO2Hndlr_REU, or
+// only the rest of IO2 (its repeats, the mouse, the keyboard, the descriptor, TDrive's window) goes through the table. So the
+// REU's own reads cost the same with other services in IO2 as alone, as on main, where REU+USB Mouse/Disk answers the mouse from
+// the REU's unused registers (Travis, Dec 22 2026: the table step cost SwiftLink about 28 ns on his #14). Fn: IO2Hndlr_REU, or
 // IO2Hndlr_SnoopREU beside a KERNAL that owns the bus snoop (REUSnoopShare.c).
 template <MIOAccessFn Fn>
 FASTRUN void IO2Hndlr_MultiIOREUFirst(uint8_t Address, bool R_Wn)
@@ -170,7 +172,7 @@ FLASHMEM void InitHndlr_MultiIO()
    if (Mask & mioREU)
    {
       // with a KERNAL that owns the bus snoop: the hand-back (REUSnoopShare.c)
-      MIO_IO2Fn[2] = (Mask & mioKernalReplace) ? &IO2Hndlr_SnoopREU : &IO2Hndlr_REU;
+      MIO_IO2Fn[2] = (Mask & (iosTDriveKernal | mioKernalReplace)) ? &IO2Hndlr_SnoopREU : &IO2Hndlr_REU;
       REUMaxBanks = IOS_RAMBanks(Cfg, MAX_REU_BANKS);   // the saved size, or as much as the RAM after SwiftLink's queues allows, up to
       //                                                   512 KB (AllocRAMBanks)
       InitHndlr_REU();
@@ -189,7 +191,23 @@ FLASHMEM void InitHndlr_MultiIO()
 #ifdef Fab04_KernalReplace
    if (Mask & mioKernalReplace) InitHndlr_KernalReplace();   // after the REU: re-stages KernalCheck when PreStart loaded an image
 #endif
-   IOS_DescFill(IOSDesc, Mask, Cfg);
+#ifdef Fab04_TDrive
+   if (Mask & iosTDriveKernal)
+   {
+      MIO_IO1Fn[5] = &IO1Hndlr_TDrive;
+      MIO_IO2Fn[5] = &IO2Hndlr_TDrive;
+      InitHndlr_TDrive();   // after the REU: re-stages KernalCheck, may take the special button
+   }
+#endif
+#ifdef TDrive_Agent
+   if (Mask & iosTDriveAgent)
+   {
+      MIO_IO1Fn[6] = &IO1Hndlr_TDriveAgent;
+      MIO_IO2Fn[6] = &IO2Hndlr_TDriveAgent;
+      InitHndlr_TDriveAgent();
+   }
+#endif
+   IOS_DescFill(IOSDesc, Mask, Cfg);   // after the TDrives' inits, which fill it for their standalone handlers
 #ifdef USB_MIDI_SERIAL_KEYBOARD
    if (Mask & mioUSBKbdOut)
    {
@@ -212,8 +230,8 @@ FLASHMEM void InitHndlr_MultiIO()
 #ifdef Fab04_REU
       if (Mask & mioREU)
       {  // alone in IO2 or not: its registers first (IO2Hndlr_MultiIOREUFirst)
-         IOHndlr_MultiIO.IO2Hndlr = (Mask & mioKernalReplace) ? &IO2Hndlr_MultiIOREUFirst<&IO2Hndlr_SnoopREU>
-                                                              : &IO2Hndlr_MultiIOREUFirst<&IO2Hndlr_REU>;
+         IOHndlr_MultiIO.IO2Hndlr = (Mask & (iosTDriveKernal | mioKernalReplace)) ? &IO2Hndlr_MultiIOREUFirst<&IO2Hndlr_SnoopREU>
+                                                                                  : &IO2Hndlr_MultiIOREUFirst<&IO2Hndlr_REU>;
          IO2How = "the REU's registers first, the rest by table";
       }
       else
@@ -241,6 +259,12 @@ FLASHMEM void PollingHndlr_MultiIO()
 #ifdef Fab04_REU
    if (Mask & mioREU) PollingHndlr_REU();
 #endif
+#ifdef Fab04_TDrive
+   if (Mask & iosTDriveKernal) PollingHndlr_TDrive();
+#endif
+#ifdef TDrive_Agent
+   if (Mask & iosTDriveAgent) PollingHndlr_TDriveAgent();
+#endif
 #ifdef USB_MIDI_SERIAL_KEYBOARD
    if (Mask & mioUSBKbdOut) PollingHndlr_UsbKbd();
 #endif
@@ -248,7 +272,7 @@ FLASHMEM void PollingHndlr_MultiIO()
 
 // ---- The saved set and the settings page -------------------------------------------------------------------------------------
 
-// The page shows the picked set, not the running one
+// The page shows the picked set (with one TDrive bit), not the running one
 FLASHMEM static void MultiIOShowSet(IOSMask Picked, IOSCfg Cfg)
 {
    IOS_Describe(MultiIODescr, IO1[rwRegNextIOHndlr] == IOH_MultiIO, Picked, Cfg);   // rsstMultiIO
@@ -294,9 +318,9 @@ FLASHMEM void MultiIOChange()
 // ---- Menu programs and the set they run --------------------------------------------------------------------------------------
 // A program the menu pairs with a Multi IO set (StructMenuItem.IOHndlrAssoc from IOH_MIOSet) runs as Multi IO, with the set its
 // row of IOSMenuSets gives under the default (IOS_LaunchSet, IOServices.h). Multi IO itself runs the saved set, without
-// MultiIOLaunchDrop. Any other handler runs as it asks (a cartridge, ASID, GEOS's).
+// MultiIOLaunchDrop. Any other handler runs as it asks (a cartridge, ASID, GEOS's, the C128's agent).
 // Sets MultiIOMask (the running set) / MultiIOCfg for the launch; the menu sets them back to the saved set (MultiIOLoadSaved). Called by
-// IOHandlerSelectInit() and KERNALPreStart(), so it reads only EEPROM and gives the same
+// IOHandlerSelectInit(), KERNALPreStart() and the agent's PreStart / C128 checks, so it reads only EEPROM and gives the same
 // answer every time.
 FLASHMEM uint8_t MultiIO_Remap(uint8_t ioh)
 {

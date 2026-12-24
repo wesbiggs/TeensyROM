@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// The REU beside Kernal Replace in a Multi IO set: its $FF00 trigger shares the bus snoop with the KERNAL check.
+// The REU beside TDrive KERNAL or Kernal Replace in a Multi IO set: its $FF00 trigger shares the bus snoop with the KERNAL check.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
