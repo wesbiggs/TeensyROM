@@ -528,9 +528,15 @@ namespace FTBenchItcm
 #define CPU6502_UNDOC_FN FLASHMEM
 #define BASIC_EMU_FN     FASTRUN
 #define BASIC_EMU_CONST
-#define EMU_BENCH_FN     FASTRUN
 #ifdef Fab04_TeensyCPU
+// With TeensyCPU in the image RAM1 is short, so the benches' own code (EmuBench.h's run and model of
+// the C64, EmuMicro.h, FTBenchRun) runs from flash: about 12 KB of ITCM. The core, the BasicEmu bus
+// and the float routines stay in ITCM, which is all TeensyCPU runs; the bench's figures then include
+// some flash fetches for the model's side of the bus.
+#define EMU_BENCH_FN     FLASHMEM
 #define EMU_BENCH_OWN_BUS
+#else
+#define EMU_BENCH_FN     FASTRUN
 #endif
 #include "../../../BasicAccel/EmuBench.h"
 #ifdef Fab04_TeensyCPU
