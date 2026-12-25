@@ -11,6 +11,13 @@
 //
 //   light_pen_harness ntsc|pal X LINE FRAMES [den] [yscroll N] [sprite LINE0 LINES FROM TO]
 //                     [ddrb V] [seed N] [move] [dither] [quickstart] [irq LINE]
+//                     [button] [release F]
+//
+// button asks every job to press the pen's button (port 1 left, PB2) as it strikes, release F to let
+//  go from frame F; the summary's ddrb then shows what the jobs left.
+//
+//   light_pen_harness setbutton DDRB PRB WANT OURS [balow N]: the pen-up button job alone, on a port
+//  that reads DDRB and PRB, with BA low for the first N cycles.  Prints "left V ddrb V prb V".
 //
 // The DMA start is the light pen handler's safe one: it asserts only at a read where BA is low, or
 // at the read after a CPU write (an interrupt's pushes, on line LINE with irq).  It never asserts
@@ -204,15 +211,46 @@ static int TouchMain(int argc, char **argv)
    return 0;
 }
 
+// The pen-up button job on a bare port: no VIC, BA low for the first BALow cycles
+struct PortBus
+{
+   uint8_t DDRB, PRB;
+   int BALow = 0;
+   bool Cycle(uint16_t Addr, bool Read, uint8_t &Data)
+   {
+      if (BALow > 0) { BALow--; return false; }
+      if (Read) Data = Addr == 0xDC03 ? DDRB : 0xFF;
+      else if (Addr == 0xDC03) DDRB = Data;
+      else if (Addr == 0xDC01) PRB = Data;
+      else { fprintf(stderr, "unexpected write $%04x\n", Addr); exit(2); }
+      return true;
+   }
+};
+
+static int SetButtonMain(int argc, char **argv)
+{
+   PortBus P;
+   P.DDRB = (uint8_t)strtol(argv[2], NULL, 0);
+   P.PRB = (uint8_t)strtol(argv[3], NULL, 0);
+   const uint8_t Want = (uint8_t)strtol(argv[4], NULL, 0), Ours = (uint8_t)strtol(argv[5], NULL, 0);
+   if (argc >= 8 && !strcmp(argv[6], "balow")) P.BALow = atoi(argv[7]);
+   uint8_t Seen;
+   const uint8_t Left = LightPen_SetButton(P, Want, Ours, Seen);
+   printf("left %02x ddrb %02x prb %02x\n", Left, P.DDRB, P.PRB);
+   return 0;
+}
+
 int main(int argc, char **argv)
 {
    if (argc >= 7 && !strcmp(argv[1], "touch")) return TouchMain(argc, argv);
+   if (argc >= 6 && !strcmp(argv[1], "setbutton")) return SetButtonMain(argc, argv);
    if (argc < 5) { fprintf(stderr, "usage\n"); return 2; }
    Sim S;
    S.G = !strcmp(argv[1], "ntsc") ? LightPen_NTSC : LightPen_PAL;
    const int X = atoi(argv[2]), Y = atoi(argv[3]), Frames = atoi(argv[4]);
    bool Move = false, Dither = false, QuickStart = false;
-   int IrqLine = -1;
+   int IrqLine = -1, ReleaseFrame = -1;
+   uint8_t Button = 0, Ours = 0;
    for (int i = 5; i < argc; i++)
    {
       if (!strcmp(argv[i], "den")) S.DEN = true;
@@ -228,6 +266,8 @@ int main(int argc, char **argv)
       else if (!strcmp(argv[i], "dither")) Dither = true;
       else if (!strcmp(argv[i], "quickstart")) QuickStart = true;
       else if (!strcmp(argv[i], "irq")) IrqLine = atoi(argv[++i]);
+      else if (!strcmp(argv[i], "button")) Button = LightPen_PB2;
+      else if (!strcmp(argv[i], "release")) ReleaseFrame = atoi(argv[++i]);
    }
 
    // the aim, as LightPen_SetPen makes it
@@ -270,7 +310,10 @@ int main(int argc, char **argv)
       LightPenLead &Lead = LightPen_LeadFor(Leads, LightPen_AimLine(Aim));
       const uint8_t RanD = LightPen_AimD(Aim);
       const uint16_t RanLead = Lead.Lines;
-      const LightPenJobResult R = LightPen_RunJob(B, S.G, Aim, Down, LightPen_DitherUp(Carry, Frac), Lead.Lines);
+      if (ReleaseFrame >= 0 && S.FrameNo >= ReleaseFrame) Button = 0;
+      const LightPenJobResult R = LightPen_RunJob(B, S.G, Aim, Down, LightPen_DitherUp(Carry, Frac), Lead.Lines,
+                                                  Button, Ours);
+      Ours = R.Button;
       if (Counted)
          LightPen_AdaptLead(Lead, (R.Status & LightPen_StatNoSync) || R.SyncLate ||
                                   LightPen_StartLate(S.G, StartWaited, RanLead, RanD),

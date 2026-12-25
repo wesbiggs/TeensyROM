@@ -5,7 +5,7 @@ The TR+ can make the VIC-II latch a light pen position, so that light pen softwa
 TR+ only (Fab 0.4): it needs full DMA. The handler is [`IOH_LightPen.c`](../Source/Teensy/MinimalBoot/Common/IO_Handlers/IOH_LightPen.c); the job that runs the bus is [`LightPenJob.h`](../Source/Teensy/MinimalBoot/Common/IO_Handlers/LightPenJob.h), and the timing table is [`LightPenMath.h`](../Source/Teensy/MinimalBoot/Common/IO_Handlers/LightPenMath.h).
 
 ## Trying it
-**USB Light Pen** is a Special IO setting, so any program launched with it set can read the pen. With Special IO On it is also a Multi IO service (key **s** on the TeensyROM General settings page), beside a MIDI interface, the REU, TDrive and the rest of a set that fits, but not SwiftLink, the USB mouse or GeoRAM ([Special_IO_Services.md](Special_IO_Services.md)). A USB touch screen, a USB mouse, or both steer it: a touch holds the pen to the screen where the finger lands, and the mouse moves it from there (or from the middle of the screen), its left button holding it down. **Utilities → Light Pen Setup** sets it for its own launch and starts [`LightPenTest`](../Source/C64/LightPenTest/source/LightPenTest.asm) with the handler running. The program reads the light pen the plain way (once a frame: the `$D019` flag, then `$D013`/`$D014`) and puts a white cross on the latch. The yellow cross is where the TR is aiming; move the mouse to steer it, hold the left button, and the white cross should sit on it. `DIFF` is the latch minus the aim, and `AVG8` the mean of the last 8 latched X values, in eighths. **D** turns dithering on and off.
+**USB Light Pen** is a Special IO setting, so any program launched with it set can read the pen. With Special IO On it is also a Multi IO service (key **s** on the TeensyROM General settings page), beside a MIDI interface, the REU, TDrive and the rest of a set that fits, but not SwiftLink, the USB mouse or GeoRAM ([Special_IO_Services.md](Special_IO_Services.md)). A USB touch screen, a USB mouse, or both steer it: a touch holds the pen to the screen where the finger lands, and the mouse moves it from there (or from the middle of the screen), its left button holding it down. **Utilities → Light Pen Setup** sets it for its own launch and starts [`LightPenTest`](../Source/C64/LightPenTest/source/LightPenTest.asm) with the handler running. The program reads the light pen the plain way (once a frame: the `$D019` flag, then `$D013`/`$D014`) and puts a white cross on the latch. The yellow cross is where the TR is aiming; move the mouse to steer it, hold the left button, and the white cross should sit on it. `DIFF` is the latch minus the aim, and `AVG8` the mean of the last 8 latched X values, in eighths. `BUTTON` is the pen's button as any program reads it (control port 1's left line), so it shows a real pen's button too. **D** turns dithering on and off.
 
 ### Settings
 Saved in EEPROM 4251, and set with Light Pen Setup's keys (row 19 shows them, row 20 what is plugged in):
@@ -15,8 +15,18 @@ Saved in EEPROM 4251, and set with Light Pen Setup's keys (row 19 shows them, ro
 | **T** | 1 | the touch screen, on by default (the bit set turns it off) |
 | **M** | 2 | the mouse, on by default (the bit set turns it off) |
 | **P** | 3 | the pointer, off by default |
+| **B** | 4 | the button, off by default |
 
-Calibration applies to the touch screen only; dithering applies to either, as it sets where strikes land.
+Calibration applies to the touch screen only; dithering and the button apply to either.
+
+### Button
+A real pen's button, a tip switch or a side button, is on control port 1's left line (pin 3, CIA1 PB2), and light pen software reads it at `$DC01`. With **B** on, the TR presses it the way it strikes, by DMA: it sets DDRB bit 2 with PRB's bit 2 at 0, so PB2 drives low, and later puts DDRB back to `$00`. The press starts two strikes after the pen goes down (a touch, or the mouse's left button), so the program has a latch to see where the pen is, and lasts 100 ms, about 6 frames, then lets go until the pen goes down again. A tap shorter than two frames still gets the whole press, once it has had one strike. `+2` bit 4 reads 1 while the TR is pressing.
+
+* It presses only while DDRB is `$00` (or holds its own press), so a program that drives port B, or sets DDRB itself, is left alone.
+* A program that sets DDRB back to `$00` just before it reads the button undoes the press and doesn't see it. GEOS's light pen driver does that; GEOS gets its clicks from the TR's own mouse driver instead (see [TR_USB_Mouse.md](TR_USB_Mouse.md)).
+* While the button is held the keyboard sees row 2 held in every column (CRSR right, A, D, G, J, L, ; and CTRL), as it does for a real pen's button or a joystick in port 1. A program that reads the keyboard during a press may see a key; set `$DC00` to `$FF` before reading `$DC01` to read the button alone.
+* Switching away from the handler while a press is on leaves PB2 low until the C64 resets or a program sets DDRB; going back to the TR menu resets it.
+* The logic is `LightPen_Button` in [`IOH_LightPen.c`](../Source/Teensy/MinimalBoot/Common/IO_Handlers/IOH_LightPen.c), and the bus side `LightPen_SetButton` and the strike job in [`LightPenJob.h`](../Source/Teensy/MinimalBoot/Common/IO_Handlers/LightPenJob.h).
 
 ### Pointer
 With **P** on and a USB mouse plugged in, the TR draws an arrow by DMA where the pen is, so it can be steered before it is pressed. It takes a sprite the program has off in `$D015`, the last one free (sprite 7 first); with all eight on it draws none. The shape goes in the tape buffer at `$0340` (sprite block 13), so it shows only while the VIC uses bank 0, as BASIC and most text programs leave it; in another bank it stays off, and a program that uses the tape buffer will find the arrow there. Each update (every frame or so) reads back the sprite's position and shape pointer: if the program has changed them, it has taken the sprite, and the arrow moves to another free one. A program that switches the sprite off without taking it gets it back on. A program that reads `$D015`, sets a bit of its own and writes it back keeps the arrow's sprite on too, and the TR goes on drawing the arrow there, which is right unless the program meant to take that sprite without moving it. The logic is in [`LightPenPointer.h`](../Source/Teensy/MinimalBoot/Common/IO_Handlers/LightPenPointer.h).
@@ -46,11 +56,11 @@ A DMA write lands on a whole cycle, so a strike's X moves in steps of 4 in `$D01
 * X in steps of 4 in `$D013` (8 pixels) per read; see Dithering for 2-pixel averages.
 * The aim reaches the left border's edge, before X wraps to 0 (`$D013` `$F6`-`$FA` PAL, `$F9`-`$FD` NTSC). An average across the wrap means nothing, as it does for a real pen.
 * On a bad line the VIC holds the bus across the visible part of the line, so the strike moves to the next line: Y is one line low there (1 line in 8 of the text area).
-* It strikes only while CIA1's DDRB is `$00`. It leaves PRB's latch at `$00`, as the KERNAL leaves it.
+* It strikes only while CIA1's DDRB is `$00`, or holds the TR's own button press. It leaves PRB's latch at `$00`, as the KERNAL leaves it.
 * The CPU is halted from the start to the strike while the pen is down. Where a bad line comes every 8 lines, that is about 10 lines a frame (around 600 cycles). For an aim in the top or bottom border, a program that only reads gives no start after the frame's last bad line, so the lead grows to reach back to it, and the CPU can be halted for up to about 120 lines on PAL (about 7500 cycles, 40% of the frame). An interrupt or a sprite a few lines before the aim cuts that short.
 * A program that only reads, with the screen off and no interrupts, gets no strikes.
 * While the TR holds the bus the CPU sees none of the lines that pass, so a program that waits for `$D012` to equal one line can miss it and stall for as long as the pen is down. A Dec 20 test showed this with the pen in the top rows, where the hold reached back across the test program's line `$FB`. The test program now waits on the VIC's raster flag in `$D019` instead, which latches even while the bus is held; a raster interrupt does the same.
-* No button. A real pen's button, a tip switch or a side button, is on a joystick direction line of control port 1 (usually left, pin 3), which the TR can't reach; it reaches only the pen line (pin 6, CIA1 PB4). So the TR is a pen without a button: a touch or a held mouse button makes it strike, and lifting stops it. A program can read the TR's pen-down bit at `+2`; GEOS's own driver, which reads the button from port 1, sees moves but no clicks.
+* The button is a fixed press after each pen-down (see Button), not a separate control: the TR can't tell a touch meant to point from one meant to click. With **B** off the TR is a pen without a button: a touch or a held mouse button makes it strike, and lifting stops it. A program can read the TR's pen-down bit at `+2` either way.
 * Hardware tests (Dec 19, one C64 with a TR+): the first gave no strikes, as the old job asked for the bus only 24 cycles ahead; the second struck every frame, 8 pixels right of the aim, and now and then crashed to READY. `LightPen_StrikeLate` and the start above answer those two; not yet tested on hardware.
 
 ## Programs that also work with a real pen
@@ -66,7 +76,7 @@ Read-only, at `$DE00` while the handler runs:
 |:--|:--|
 | `+0` | the `$D013` value aimed at |
 | `+1` | the line aimed at, low 8 bits |
-| `+2` | bit 0 pen down, bit 1 last strike skipped (DDRB not `$00`), bit 2 last job lost sync, bit 3 dithering on; writing bit 3 turns dithering on or off |
+| `+2` | bit 0 pen down, bit 1 last strike skipped (DDRB not `$00`), bit 2 last job lost sync, bit 3 dithering on, bit 4 the TR is pressing the button; writing bit 3 turns dithering on or off |
 | `+3` | strikes, counting up |
 | `+4`-`+6` | `TRL` |
 | `+7` | jobs run (each takes the bus once), counting up |
@@ -81,7 +91,7 @@ Read-only, at `$DE00` while the handler runs:
 | `+16` | the lead, in lines |
 | `+17` | touch panel calibration (see Touch screen); bit 6 set while the touch screen is on |
 | `+18`-`+25` | the calibration's two points in panel units, 16 bits each, low byte first: first touch X, Y, second touch X, Y |
-| `+26` | the settings (bits 0-3 as in Settings; writing them changes them), and bit 6 a USB mouse plugged in, bit 7 a touch panel plugged in |
+| `+26` | the settings (bits 0-4 as in Settings; writing them changes them), and bit 6 a USB mouse plugged in, bit 7 a touch panel plugged in |
 | `+27` | the pointer's sprite, 0-7, or `$FF` for none |
 
 The test program shows `+7` to `+16` and the status byte on rows 11 to 13. While the pen is down, the TR also prints the same counters to its USB serial port once a second, as a line starting `LightPen:`.

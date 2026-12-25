@@ -119,6 +119,39 @@ test('a program driving port B (DDRB not $00) is left alone: no strike and no wr
   assert.deepEqual(summary.ddrb, ['ff', 'prb', '5a']);
 });
 
+test('the button: the jobs press port 1 left (DDRB bit 2, PRB 0) and strikes still latch every frame', { skip }, () => {
+  for (const standard of ['pal', 'ntsc']) {
+    const { frames, summary } = run([standard, 100, 150, 60, 'seed', 3, 'den', 'button']);
+    for (const f of afterFirst(frames)) {
+      assert.ok(!f.none, `${standard} frame ${f.frame} latched nothing`);
+      assert.deepEqual([f.x, f.y], [f.aimX, f.aimY], `${standard} frame ${f.frame}`);
+    }
+    assert.deepEqual(summary.ddrb, ['04', 'prb', '00']);
+    assert.deepEqual(summary.skipped, ['0']);
+  }
+  // let go: DDRB goes back to $00, and the strikes go on
+  const { frames, summary } = run(['pal', 100, 150, 60, 'seed', 3, 'den', 'button', 'release', 30]);
+  assert.deepEqual(summary.ddrb, ['00', 'prb', '00']);
+  for (const f of frames.slice(32)) assert.deepEqual([f.x, f.y], [f.aimX, f.aimY], `frame ${f.frame}`);
+});
+
+test('the button: a program that set DDRB bit 2 itself is left alone', { skip }, () => {
+  const { frames, summary } = run(['pal', 30, 100, 10, 'ddrb', 0x04, 'button']);
+  assert.ok(frames.every((f) => f.none));
+  assert.deepEqual(summary.struck, ['0']);
+  assert.deepEqual(summary.ddrb, ['04', 'prb', '5a']);
+});
+
+test('the button with the pen up: pressed and let go on a free port, a program\'s port left alone', { skip }, () => {
+  const sb = (...a) => spawnSync(harness(), ['setbutton', ...a.map(String)], { encoding: 'utf8' }).stdout.trim();
+  assert.equal(sb('0x00', '0xff', '0x04', '0x00'), 'left 04 ddrb 04 prb 00');   // press: PRB cleared first
+  assert.equal(sb('0x04', '0x00', '0x00', '0x04'), 'left 00 ddrb 00 prb 00');   // let go of its own press
+  assert.equal(sb('0x04', '0x5a', '0x00', '0x00'), 'left 00 ddrb 04 prb 5a');   // the program's $04: untouched
+  assert.equal(sb('0xff', '0x5a', '0x04', '0x04'), 'left 00 ddrb ff prb 5a');   // a program took port B: not ours any more
+  assert.equal(sb('0x00', '0x5a', '0x00', '0x04'), 'left 00 ddrb 00 prb 5a');   // the program put DDRB back: nothing to do
+  assert.equal(sb('0x00', '0xff', '0x04', '0x00', 'balow', 500), 'left 00 ddrb 00 prb ff');  // no bus: try later
+});
+
 test('a pen that moves every frame still latches where it aimed whenever it latches', { skip }, () => {
   for (const standard of ['pal', 'ntsc']) {
     const { frames } = run([standard, 0, 0, 300, 'move', 'den', 'seed', 7, 'quickstart']);
