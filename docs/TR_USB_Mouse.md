@@ -12,13 +12,14 @@ Three Special IO settings carry them. Each answers at `$DF30`, and also at an ol
 | USB Mouse In | `$DE00` |
 | GeoRAM | `$DF00`, beside the [block device](TR_Block_Device.md) |
 | REU+USB Mouse/Disk **(TR+ only)** | `$DE00`, beside the block device |
+| Multi IO with USB Mouse on | `$DF30`, its own page in the Multi IO layout, without the block device |
 
 The TR menu's Minesweeper starts USB Mouse In, and its GEOS launches start GeoRAM or REU+USB Mouse/Disk. No other Special IO or cartridge type carries the registers.
 
 ## Finding them
 If `TRM` (`$54 $52 $4D`) is at `$DF33`-`$DF35`, all eight registers start at `$DF30`. Otherwise there is no TeensyROM mouse, or the firmware is older than `$DF30`.
 
-`$DF30`-`$DF37` hold no other device's registers under any of the three: beside the REU they repeat its unused registers `$DF10`-`$DF17`, and beside GeoRAM the block device does not answer there. So the probe reads nothing that has a side effect, and nothing else can put `TRM` there.
+`$DF30`-`$DF37` hold no other device's registers under any of the three, nor in Multi IO, where the mouse has `$DF30`-`$DF37` to itself: beside the REU they repeat its unused registers `$DF10`-`$DF17`, and beside GeoRAM the block device does not answer there. So the probe reads nothing that has a side effect, and nothing else can put `TRM` there.
 
 A driver that also supports older firmware looks at the older base when `$DF33` has no `TRM`:
 1. If `TRB` (`$54 $52 $42`) is at `$DF10`-`$DF12`, `B` is `$DF00`. Otherwise `B` is `$DE00`.
@@ -42,7 +43,7 @@ Writes to them do nothing. At the older base beside GeoRAM and the REU, the bloc
 
 ## Movement
 * X and Y are two's-complement bytes, at most 127 either way. Movement adds up between reads, so a larger one comes over several reads.
-* One step is a number of the mouse's USB counts, the USB mouse divider: 1 to 31, set on the Settings menu's TeensyROM General page (`h/H`), 4 unless changed. A higher number makes the pointer slower. The speed also depends on the mouse's resolution: its counts per inch divided by 250 gives the divider that matches 4 on a 1000 counts-per-inch mouse.
+* One step is a number of the mouse's USB counts, the USB mouse divider: 1 to 31, set on the Settings menu's User Interface/other page (`g/G`), 4 unless changed. A higher number makes the pointer slower. The speed also depends on the mouse's resolution: its counts per inch divided by 250 gives the divider that matches 4 on a 1000 counts-per-inch mouse.
 * A changed divider takes effect when the Special IO next starts, at a program's launch.
 * Movement and button presses made before the Special IO started, at the TR menu for instance, are dropped.
 
