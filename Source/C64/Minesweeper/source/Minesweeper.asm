@@ -1627,9 +1627,11 @@ UpdateTimer
 .out    rts
 
 PlacePointer
-        lda ptrShown
+        lda $d015               ; only sprites 0 and 1: the TR's light pen arrow can be on another
+        and #$fc
+        ldx ptrShown
         beq +
-        lda #3
+        ora #3
 +       sta $d015
         lda posLo
         clc
