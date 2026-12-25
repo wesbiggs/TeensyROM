@@ -332,7 +332,7 @@ FLASHMEM void MultiIOChange()
 // ---- Menu programs and the set they run --------------------------------------------------------------------------------------
 // A program the menu pairs with a Multi IO set (StructMenuItem.IOHndlrAssoc from IOH_MIOSet) runs as Multi IO, with the set its
 // row of IOSMenuSets gives under the default (IOS_LaunchSet, IOServices.h). Multi IO itself runs the saved set, without
-// MultiIOLaunchDrop. Any other handler runs as it asks (a cartridge, ASID, GEOS's).
+// MultiIOLaunchDrop, or hands it to TeensyCPU's own handler when TeensyCPU is in it. Any other handler runs as it asks (a cartridge, ASID, GEOS's).
 // Sets MultiIOMask (the running set) / MultiIOCfg for the launch; the menu sets them back to the saved set (MultiIOLoadSaved). Called by
 // IOHandlerSelectInit(), KERNALPreStart() and the agent's PreStart / C128 checks, so it reads only EEPROM and gives the same
 // answer every time.
@@ -344,6 +344,9 @@ FLASHMEM uint8_t MultiIO_Remap(uint8_t ioh)
    {
       MultiIOCfg = SavedCfg | MultiIOLaunchCfg;   // a C128 launch runs TDrive as the agent
       MultiIOMask = IOS_Run(Saved, MultiIOCfg);
+#ifdef Fab04_TeensyCPU
+      if (MultiIOMask & mioTeensyCPU) return IOH_TeensyCPU;   // it runs the set's TDrive KERNAL itself (IOS_Possible)
+#endif
       return ioh;
    }
    if (ioh < IOH_MIOSet) return ioh;

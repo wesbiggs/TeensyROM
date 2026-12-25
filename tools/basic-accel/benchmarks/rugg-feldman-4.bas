@@ -1,0 +1,8 @@
+90 ti$="000000"
+100 print"s"
+200 k=0
+300 k=k+1
+400 a=k/2*3+4-5
+500 if k<1000 then 300
+600 print"e"
+700 t=ti:poke 830,t and 255:poke 831,int(t/256):poke 828,1:end

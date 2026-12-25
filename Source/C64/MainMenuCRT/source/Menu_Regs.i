@@ -77,6 +77,7 @@
    rwRegPwrUpDefaults3 = 52 ; EEPROM stored: power up default reg#3, see RegPowerUpDefaultMasks3
    rwRegMultiIOCfg2 = 53 ; EEPROM stored: Special IO config reg#2, see RegMultiIOCfg2Masks
    wRegMultiIOToggle = 54 ; write a RegMultiIORows row (keys h-p, u, d): step that row of the Multi IO set to its next setting that fits (IOServices.h), and save it; nothing while Special IO is Off
+   rRegCharRomCopy = 55 ; Nonzero: XferCopyRun copies the character ROM to $C000 before the launch (TeensyCPU reads it there)
 
 ; These are used for the MIDI2SID app, keep in synch or make separate handler
    StartSIDRegs = 64 ; start of SID Regs, matching SID Reg order ($D400)
@@ -181,7 +182,7 @@
    rsstBannerSettings = 11 ; row 0 of Settings: version + " Settings", centered; the word is left off if it won't fit
    rsstBannerHelp = 12 ; row 0 of Help: version + " Help", the same way
    rsstBannerTest = 13 ; row 0 of the port tests: version + " Test", the same way
-   rsstMultiIO = 14 ; Special IO On/Off, then the setting of each RegMultiIORows row (On/Off/a type or size, or -- where none fits): thirteen 0-ended fields (IOServices.h)
+   rsstMultiIO = 14 ; Special IO On/Off, then the setting of each RegMultiIORows row (On/Off/a type or size, or -- where none fits): fourteen 0-ended fields (IOServices.h)
 
 
 ;enum RegMultiIOBits  // eepAdMultiIOMask1 (bits 0-7) and eepAdMultiIOMask2 (bits 8-15): the services the "Multi IO" Special IO runs together (IOServices.h, IOH_MultiIO.c)
@@ -197,7 +198,7 @@
    mioUSBKbdOut = 0x0400 ; USB Keyboard Out (IOH_UsbKbd.c; needs the USB_MIDI_SERIAL_KEYBOARD USB type)
 ;                    0x0800  held for Task Switching, on its own branch
    mioLightPen = 0x1000 ; USB Light Pen (TR+ only): the job that latches the VIC's light pen by DMA, from a touch screen or a mouse (IOH_LightPen.c)
-;                    0x2000  held for TeensyCPU, on its own branch
+   mioTeensyCPU = 0x2000 ; TeensyCPU (TR+ only, experimental): the C64 runs on the Teensy's 6502, beside TDrive KERNAL alone (IOH_TeensyCPU.c)
 ;                    0xC000  reserved for future handlers
 
 
@@ -218,7 +219,7 @@
 ;                                   leaves this no bit yet, so it sits in the top bit of eepAdMultiIOCfg2 for now
 
 
-;enum RegMultiIORows  // wRegMultiIOToggle: the rows of the settings page, keys h-p, u, d, then s (IOServices.h IOSRows)
+;enum RegMultiIORows  // wRegMultiIOToggle: the rows of the settings page, keys h-p, u, d, s, then t (IOServices.h IOSRows)
    mrowMIDI = 0 ; h  Off, Datel/Siel, Sequential, Passport/Sent, Namesoft IRQ
    mrowSwiftLink = 1 ; i  Off, On (no browser), Web (with the browser)
    mrowREU = 2 ; j  Off, On
@@ -231,7 +232,8 @@
    mrowUSBKbdOut = 9 ; u  USB Keyboard Out: Off, On
    mrowTDriveDMA = 10 ; d  TDrive KERNAL DMA: Off, On (miocTDriveDMA; the TR: none)
    mrowLightPen = 11 ; s  USB Light Pen: Off, On (TR+; -- on a TR)
-   mrowNum = 12
+   mrowTeensyCPU = 12 ; t  Off, On (TR+, beside TDrive KERNAL alone; -- on a TR)
+   mrowNum = 13
 
 
 ;enum RegVidTODClksMasks

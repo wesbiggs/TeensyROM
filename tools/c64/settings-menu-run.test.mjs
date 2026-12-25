@@ -77,18 +77,36 @@ test('the TR page offers GeoRAM and the TDrive agent, not the REU, TDrive KERNAL
 
 test('s turns the USB Light Pen on beside sets it fits on the TR+, and the TR shows it as --', { skip }, () => {
   const sim = page('tr-plus');
-  assert.match(sim.screen()[17], /^ {4}.s. {7}USB Light Pen: Off$/);
+  assert.match(sim.screen()[18], /^ {4}.s. {7}USB Light Pen: Off$/);
   assert.equal(sim.press('a'), 'idle');
-  assert.equal(field(sim, 17, 29), 'Off');
+  assert.equal(field(sim, 18, 29), 'Off');
   assert.equal(sim.press('s'), 'idle');
-  assert.deepEqual([sim.mask, field(sim, 17, 29)], [4096, 'On '], 'alone');
+  assert.deepEqual([sim.mask, field(sim, 18, 29)], [4096, 'On '], 'alone');
   assert.equal(field(sim, 5, 34), '-- ', 'the mouse reads the same USB devices');
   assert.equal(sim.press('s'), 'idle');
-  assert.deepEqual([sim.mask, field(sim, 17, 29)], [0, 'Off']);
+  assert.deepEqual([sim.mask, field(sim, 18, 29)], [0, 'Off']);
   const tr = page('tr');
   assert.equal(tr.press('a'), 'idle');
   assert.equal(tr.press('s'), 'idle');
-  assert.deepEqual([tr.mask, field(tr, 17, 29)], [0, '-- ']);
+  assert.deepEqual([tr.mask, field(tr, 18, 29)], [0, '-- ']);
+});
+
+test('t turns TeensyCPU on beside TDrive KERNAL alone on the TR+, and the TR shows it as --', { skip }, () => {
+  const sim = page('tr-plus');
+  assert.match(sim.screen()[19], /^ {4}.t. {11}TeensyCPU: --$/);
+  assert.equal(sim.press('a'), 'idle');
+  assert.equal(sim.press('m'), 'idle');
+  assert.equal(field(sim, 19, 29), 'Off');
+  assert.equal(sim.press('t'), 'idle');
+  assert.deepEqual([sim.mask, field(sim, 19, 29)], [32 | 8192, 'On '], 'TDrive KERNAL and TeensyCPU');
+  assert.deepEqual([field(sim, 7, 14), field(sim, 8, 14)], ['-- ', '-- '], 'nothing else fits beside it');
+  assert.equal(sim.press('t'), 'idle');
+  assert.deepEqual([sim.mask, field(sim, 19, 29)], [32, 'Off']);
+  const tr = page('tr');
+  assert.equal(tr.press('a'), 'idle');
+  assert.equal(tr.press('m'), 'idle');
+  assert.equal(tr.press('t'), 'idle');
+  assert.deepEqual([tr.mask, field(tr, 19, 29)], [32, '-- ']);
 });
 
 // The User Interface/other settings have a page of their own, next after TeensyROM General.
