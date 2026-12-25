@@ -34,6 +34,7 @@
    #define Fab04_REU
    #define Fab04_KernalReplace
    #define Fab04_Freezers
+   #define Fab04_FullDMACapable
 #endif
 #define IOS_HOST   // IOServices.h without its firmware part (IOSDesc, IOS_DescIO2)
 #define USB_MIDI_SERIAL_KEYBOARD   // the USB type of every tools/build-firmware.mjs image, which offers USB Keyboard Out
