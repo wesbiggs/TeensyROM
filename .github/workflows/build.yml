@@ -104,8 +104,27 @@ jobs:
           # instead of growing with every past revision.
           evict-old-files: job
 
+      # personal/all-in: reSID 0.16 (GPL-2.0-or-later) is fetched at a pinned commit, never committed;
+      # WriteSnoop.ino builds the SID emulator in when Source/Teensy/src/reSID/ is there, which makes
+      # the images GPL-2.0-or-later as a whole.
+      - name: Fetch reSID
+        run: python3 tools/snoop/fetch_resid.py --tree .
+
       - name: Build ${{ matrix.target }}
-        run: npm run build:${{ matrix.target }} -- ${{ env.USE_CCACHE == 'true' && '--ccache' || '' }}
+        run: npm run build:${{ matrix.target }} -- --tag all ${{ env.USE_CCACHE == 'true' && '--ccache' || '' }}
+
+      # personal/all-in: what fills RAM1 in the main image, built or not (teensy_size refuses an image
+      # that overflows only after it is linked, so the ELF is there either way)
+      - name: RAM1's largest symbols (${{ matrix.target }})
+        if: always()
+        run: |
+          nm=$(find build/firmware -path '*arm/bin/arm-none-eabi-nm' | head -1)
+          elf=$(find build/firmware -path '*/main/Teensy.ino.elf' | head -1)
+          [ -n "$nm" ] && [ -n "$elf" ] || { echo "no ELF or nm"; exit 0; }
+          "$nm" -S -C --size-sort "$elf" | awk '{ a = strtonum("0x" $1); n = strtonum("0x" $2); if (a < 0x20000000 && a >= 0) print "ITCM", n, $0; else if (a >= 0x20000000 && a < 0x20080000) print "DTCM", n, $0 }' > ram1.txt
+          echo "ITCM total by symbols: $(awk '$1=="ITCM"{s+=$2} END{print s}' ram1.txt)"
+          echo "--- ITCM, largest 80"; awk '$1=="ITCM"' ram1.txt | sort -k2 -n -r | head -80 | cut -c1-160
+          echo "--- DTCM, largest 40"; awk '$1=="DTCM"' ram1.txt | sort -k2 -n -r | head -40 | cut -c1-160
 
       # No firmware hex carries an extension host: a host is installed onto a board, never
       # shipped inside its firmware. The hex is decoded and every byte in it must sit below
