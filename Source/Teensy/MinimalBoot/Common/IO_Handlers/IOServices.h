@@ -65,7 +65,7 @@ static const IOSMask IOS_BoardBits = (IOS_RunBoardBits & ~IOS_TDriveRunBits) | (
 
 // The set that runs for a picked one: TDrive is its KERNAL on a TR+ unless the cfg asks for the agent or Kernal Replace is in the
 // set (both serve the KERNAL ROM through the bus snoop, so beside it TDrive runs as the agent); the TR has only the agent. A
-// C128 launch runs the agent whatever this says (TDrive_C128Launch).
+// C128 launch sets the agent's cfg bit for that launch (MultiIOLaunchCfg, TDrive_C128Launch).
 static inline IOSMask IOS_Run(IOSMask Mask, IOSCfg Cfg)
 {
    if (!(Mask & mioTDrive)) return Mask;
@@ -84,11 +84,13 @@ static inline uint8_t IOS_RAMBanks(IOSCfg Cfg, uint8_t Max)
 }
 
 // The running set (IOS_Run): what "Multi IO" runs, or will run when the menu starts a program (MultiIO_Remap, IOH_MultiIO.c),
-// and its cfg. In the menu it is the saved set's (InitHndlr_TeensyROM, MultiIOChange). MultiIOLaunchDrop: services the next launch leaves out of the
-// saved set (Kernal Replace for a C128 launch, C128Prg.ino); MultiIOLoadSaved clears it.
+// and its cfg. In the menu it is the saved set's (InitHndlr_TeensyROM, MultiIOChange). MultiIOLaunchDrop: services the next launch
+// leaves out of the saved set (Kernal Replace for a C128 launch, C128Prg.ino); MultiIOLaunchCfg: cfg bits it sets. MultiIOLoadSaved
+// clears both.
 volatile IOSMask MultiIOMask = 0;
 volatile IOSCfg  MultiIOCfg  = 0;
 volatile IOSMask MultiIOLaunchDrop = 0;
+volatile IOSCfg  MultiIOLaunchCfg  = 0;   // cfg bits the next launch sets: miocTDriveAgent for a C128 launch (TDrive_C128Launch)
 
 // ---- What only one service can hold ----------------------------------------------------------------------------------------
 // The bus snoop (fBusSnoop) is one pointer: TDrive KERNAL and Kernal Replace each own it on every cycle (both are KernalCheck,

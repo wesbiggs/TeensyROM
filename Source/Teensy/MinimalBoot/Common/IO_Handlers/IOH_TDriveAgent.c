@@ -24,21 +24,6 @@ void PollingHndlr_TDriveAgent();
 void IO1Hndlr_TDriveAgent(uint8_t Address, bool R_Wn);
 void IO2Hndlr_TDriveAgent(uint8_t Address, bool R_Wn);
 
-stcIOHandlers IOHndlr_TDriveAgent =
-{
-#ifdef Fab04_TDrive
-  "TDrive Agent",           //Name of handler (IOHNameLength max): the TR+ has the KERNAL one as "TDrive KERNAL"
-#else
-  "TDrive",                 //Name of handler (IOHNameLength max)
-#endif
-  &InitHndlr_TDriveAgent,   //Called once at handler startup
-  &IO1Hndlr_TDriveAgent,    //IO1 R/W handler: the agent
-  &IO2Hndlr_TDriveAgent,    //IO2 R/W handler: mailbox registers and the 128-byte window
-  NULL,                     //ROML Read handler, in addition to any ROM data sent
-  NULL,                     //ROMH Read handler, in addition to any ROM data sent
-  &PollingHndlr_TDriveAgent,//Polled in main routine: the vector engine and all file system work
-  NULL,                     //called at the end of EVERY c64 cycle
-};
 
 
 // Called first in KERNALPreStart() (StatusFunctions.c), while the C64 waits: true when the next handler runs the agent, after the
@@ -50,17 +35,17 @@ FLASHMEM bool TDrive_AgentPreStart(uint8_t NextIOHndlr)
    return true;
 }
 
-// Called from LaunchC128BasicPrg() (C128Prg.ino) once the launch into C128 mode is certain, while the menu still runs: with a
-// TDrive Special IO as the default, this launch runs the agent (the KERNAL handlers serve a C64 KERNAL, which the MMU never maps
+// Called from LaunchC128BasicPrg() (C128Prg.ino) once the launch into C128 mode is certain, while the menu still runs: with TDrive
+// in the Multi IO set, this launch runs it as the agent (the KERNAL handlers serve a C64 KERNAL, which the MMU never maps
 // in 128 mode; that also keeps their bus hook off the C128's own ROM), after the drive's PreStart, as KERNALPreStart() does for a
-// C64 launch. Overrides the Special IO for this launch only, as upstream's own line above the call does for Kernal Replace:
-// InitHndlr_TeensyROM() reads the default back from EEPROM on the next return to the menu.
+// C64 launch. The rest of the set runs beside it, less Kernal Replace (C128Prg.ino). For this launch only (MultiIOLaunchCfg):
+// MultiIOLoadSaved() clears it on the next return to the menu.
 // true: the agent runs this launch. Then an empty program (Exit to C128 BASIC) goes through the boot ROM too, not a plain reset,
 // so its loader installs the agent; the loader leaves out the RUN for an empty program (C128Prg.ino, C128PrgBoot.asm).
 FLASHMEM bool TDrive_C128Launch()
 {
    if (!TD_IsHandler(MultiIO_Remap(IO1[rwRegNextIOHndlr]))) return false;
-   IO1[rwRegNextIOHndlr] = IOH_TDriveAgent;
+   MultiIOLaunchCfg = miocTDriveAgent;   // MultiIO_Remap: TDrive as the agent (IOS_Run)
    TDrive_PreStart(true);
    Serial.println("TDrive: C128 mode, the agent");
    return true;
@@ -75,7 +60,6 @@ static vvec_t *vvec = NULL;
 
 FLASHMEM void InitHndlr_TDriveAgent()
 {
-   IOS_DescFill(IOSDesc, iosTDriveAgent, 0);    // the standalone handler's descriptor (a C128 launch); Multi IO fills its own after this
    memset(tdAgentPage, 0, sizeof tdAgentPage);
    memcpy(tdAgentPage + TD_AgentOfs, TD_Agent, sizeof TD_Agent);   // a fresh copy: the last run patched its operands
    if (vio == NULL) return;         // PreStart did not run (out of memory): nothing answers, the agent's vectors are never set

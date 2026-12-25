@@ -207,7 +207,7 @@ FLASHMEM void InitHndlr_MultiIO()
       InitHndlr_TDriveAgent();
    }
 #endif
-   IOS_DescFill(IOSDesc, Mask, Cfg);   // after the TDrives' inits, which fill it for their standalone handlers
+   IOS_DescFill(IOSDesc, Mask, Cfg);
 #ifdef USB_MIDI_SERIAL_KEYBOARD
    if (Mask & mioUSBKbdOut)
    {
@@ -288,6 +288,7 @@ static IOSMask MultiIOSavedMask(IOSCfg Cfg)
 FLASHMEM void MultiIOLoadSaved()
 {
    MultiIOLaunchDrop = 0;
+   MultiIOLaunchCfg = 0;
    MultiIOCfg  = MultiIOSavedCfg();
    const IOSMask Picked = MultiIOSavedMask(MultiIOCfg);
    MultiIOMask = IOS_Run(Picked, MultiIOCfg);
@@ -318,22 +319,27 @@ FLASHMEM void MultiIOChange()
 // ---- Menu programs and the set they run --------------------------------------------------------------------------------------
 // A program the menu pairs with a Multi IO set (StructMenuItem.IOHndlrAssoc from IOH_MIOSet) runs as Multi IO, with the set its
 // row of IOSMenuSets gives under the default (IOS_LaunchSet, IOServices.h). Multi IO itself runs the saved set, without
-// MultiIOLaunchDrop. Any other handler runs as it asks (a cartridge, ASID, GEOS's, the C128's agent).
+// MultiIOLaunchDrop. Any other handler runs as it asks (a cartridge, ASID, GEOS's).
 // Sets MultiIOMask (the running set) / MultiIOCfg for the launch; the menu sets them back to the saved set (MultiIOLoadSaved). Called by
 // IOHandlerSelectInit(), KERNALPreStart() and the agent's PreStart / C128 checks, so it reads only EEPROM and gives the same
 // answer every time.
 FLASHMEM uint8_t MultiIO_Remap(uint8_t ioh)
 {
-   const IOSCfg  Cfg = MultiIOSavedCfg();
-   const IOSMask Saved = MultiIOSavedMask(Cfg) & ~MultiIOLaunchDrop;   // less a service is a set that still fits
-   if (ioh == IOH_MultiIO) { MultiIOMask = IOS_Run(Saved, Cfg); MultiIOCfg = Cfg; return ioh; }
+   const IOSCfg  SavedCfg = MultiIOSavedCfg();
+   const IOSMask Saved = MultiIOSavedMask(SavedCfg) & ~MultiIOLaunchDrop;   // less a service is a set that still fits
+   if (ioh == IOH_MultiIO)
+   {
+      MultiIOCfg = SavedCfg | MultiIOLaunchCfg;   // a C128 launch runs TDrive as the agent
+      MultiIOMask = IOS_Run(Saved, MultiIOCfg);
+      return ioh;
+   }
    if (ioh < IOH_MIOSet) return ioh;
 
    const IOSMask Default = (EEPROM.read(eepAdNextIOHndlr) == IOH_MultiIO) ? Saved : 0;
    IOSMask Mask;
    IOSCfg  ProgCfg;
-   if (!IOS_LaunchSet(ioh, Default, Cfg, &Mask, &ProgCfg)) return IOH_None;   // not a set this board runs
-   MultiIOMask = IOS_Run(Mask, ProgCfg);
-   MultiIOCfg = ProgCfg;
+   if (!IOS_LaunchSet(ioh, Default, SavedCfg, &Mask, &ProgCfg)) return IOH_None;   // not a set this board runs
+   MultiIOCfg = ProgCfg | MultiIOLaunchCfg;
+   MultiIOMask = IOS_Run(Mask, MultiIOCfg);
    return IOH_MultiIO;
 }

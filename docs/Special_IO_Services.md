@@ -31,9 +31,9 @@ The firmware sends the twelve fields (`rsstMultiIO`); the page holds the keys an
 
 ## The Special IO list
 
-The a/A list is just None (Off) and Multi IO (On). The other handlers stay in the firmware for programs and launches that ask for them by name (GEOS, the C128 launch). The Multi IO bytes carry no layout version of their own: upstream PR 137's `eepSettingsVer` does that once this branch has it, and a release with Multi IO bumps it. Until then, bytes an older layout left are read as nothing picked wherever they hold a bit or value this layout reserves (see below), so they run nothing rather than something else.
+The a/A list is just None (Off) and Multi IO (On). The other handlers stay in the firmware for programs and launches that ask for them by name (GEOS). TDrive has no Special IO of its own: it runs only as a Multi IO service. The Multi IO bytes carry no layout version of their own: upstream PR 137's `eepSettingsVer` does that once this branch has it, and a release with Multi IO bumps it. Until then, bytes an older layout left are read as nothing picked wherever they hold a bit or value this layout reserves (see below), so they run nothing rather than something else.
 
-A Special IO is saved by its number, so new entries only go at the end of the selectable list. Right after USB Mouse this build holds `IOH_UsbKbd`, the number upstream PR 124 gives USB Keyboard, in every build; it runs as None until that handler comes. Multi IO follows it, then TDrive and TDrive Agent (Multi IO came first), so their numbers stay put when USB Keyboard lands.
+A Special IO is saved by its number, so new entries only go at the end of the selectable list. Right after USB Mouse this build holds `IOH_UsbKbd`, the number upstream PR 124 gives USB Keyboard, in every build; it runs as None until that handler comes. Multi IO follows it, so its number stays put when USB Keyboard lands.
 
 ## The saved set
 
@@ -48,7 +48,7 @@ Wes's layout (Dec 22 2026). EEPROM 4235-4240 belong to MPE.TRH.
 | 4245 | `eepAdTDriveSD` | $1F device number of the SD unit, 0 automatic or 8-30; $E0 reserved |
 | 4246 | `eepAdTDriveUSB` | the same for the USB unit |
 
-In the firmware the two mask bytes are one 16-bit `IOSMask` (`RegMultiIOBits` in Menu_Regs.h) and the two cfg bytes one `IOSCfg` (`RegMultiIOCfgMasks`). The one TDrive bit runs as TDrive KERNAL on a TR+ C64, or as the agent when $20 is set, when Kernal Replace is in the set, on a TR, and in a C128 launch (`IOS_Run`). The running set keeps the agent in bit 6, which the stored layout reserves.
+In the firmware the two mask bytes are one 16-bit `IOSMask` (`RegMultiIOBits` in Menu_Regs.h) and the two cfg bytes one `IOSCfg` (`RegMultiIOCfgMasks`). The one TDrive bit runs as TDrive KERNAL on a TR+ C64, or as the agent when $20 is set, when Kernal Replace is in the set, on a TR, and in a C128 launch, which sets $20 for that launch (`IOS_Run`, `MultiIOLaunchCfg`). The running set keeps the agent in bit 6, which the stored layout reserves.
 
 SwiftLink without the browser takes a 64 KB queue and refuses ATBROWSE, which leaves the RAM to the REU; with it (and for the SwiftLink Special IO and menu programs) it takes its 320 KB queue and the browser's buffers, as today. 64 KB is a guess, not yet measured. In both cases SwiftLink now reads from the network only what its queue has room for, so a full queue holds the host back instead of dropping bytes. The REU and GeoRAM take the saved size where one is set, never more than the board allows (512 KB here); autosize takes what RAM the rest of the set leaves.
 
@@ -98,7 +98,7 @@ Multi IO answers six bytes at IO2 `$DF38-$DF3D` with any set, so a program can t
 | `$DF3C` | Cfg1, as EEPROM 4243 |
 | `$DF3D` | Cfg2, as EEPROM 4244 |
 
-The four bytes mirror the set that runs, in the EEPROM's layout, so they match EEPROM 4241-4244 in the usual case. They differ where what runs differs from what is saved: a menu program's own set, a C128 launch without Kernal Replace, and TDrive, where Cfg1 $20 is set when the agent runs and clear when TDrive KERNAL does (so Auto shows which it picked). Writes do nothing. The standalone TDrive handlers answer it too, as the set they are: Mask1 $20, with Cfg1 $20 for the agent (a C128 launch).
+The four bytes mirror the set that runs, in the EEPROM's layout, so they match EEPROM 4241-4244 in the usual case. They differ where what runs differs from what is saved: a menu program's own set, a C128 launch without Kernal Replace, and TDrive, where Cfg1 $20 is set when the agent runs and clear when TDrive KERNAL does (so Auto shows which it picked). Writes do nothing.
 
 The descriptor is how C64 code finds TDrive now, in place of its old ID bytes ($D6 $64 at mailbox +9/+10): the KERNAL's mailbox gate and reset hook look for `TR`; the menu's PRG loader and the C128 boot ROM call the agent's INSTALL entry at `$DE16` (`SYS 56854` after a reset) when Mask1 and Cfg1 both have $20; TDrive Config and TDCOPY take the agent's mailbox (`$DF40`) or the KERNAL build's (`$DE0A`) the same way. The agent image (`td_agent.h`) and the KERNAL patch (`td_kpatch.h`) are assembled by teensyrom-tdrive (`tools/build_agent.py`, `tools/build.py --table`).
 
@@ -118,7 +118,7 @@ GEOS 64 and GEOS 128 start with the REU on a TR+, as "REU+USB Mouse/Disk", and w
 
 ## Programs launched from the menu
 
-Menu entries that need a Special IO name a set (`MIO_SwiftLink`, `MIO_MIDIDatel`, `MIO_REU`, `MIO_TDrive`, `MIO_SwiftLinkTDrive` and so on in Menu_Regs.h) and run as Multi IO with it. Each set is one row of `IOSMenuSets` in IOServices.h: its own services and cfg, whether it also has TDrive (CCGMS, TDrive Config; run as the saved cfg says), and what it takes from the default set while Special IO is On. Sets that play well with others keep the default's TDrive, Kernal Replace and Debug, and a terminal the default's REU too, if that still fits; the REU tests take nothing and run exactly their set. A program's own TDrive replaces the default's, and TDrive Config runs the default set as it is when that holds TDrive. When the merge isn't allowed (it doesn't fit, or it is untested while those are hidden), the program's own set runs alone, or without its TDrive if that pair isn't tested either (CCGMS on the TR) (`IOS_LaunchSet`, called from `MultiIO_Remap`). A C128 launch leaves Kernal Replace out.
+Menu entries that need a Special IO name a set (`MIO_SwiftLink`, `MIO_MIDIDatel`, `MIO_REU`, `MIO_TDrive`, `MIO_SwiftLinkTDrive` and so on in Menu_Regs.h) and run as Multi IO with it. Each set is one row of `IOSMenuSets` in IOServices.h: its own services and cfg, whether it also has TDrive (CCGMS, TDrive Config; run as the saved cfg says), and what it takes from the default set while Special IO is On. Sets that play well with others keep the default's TDrive, Kernal Replace and Debug, and a terminal the default's REU too, if that still fits; the REU tests take nothing and run exactly their set. A program's own TDrive replaces the default's, and TDrive Config runs the default set as it is when that holds TDrive. When the merge isn't allowed (it doesn't fit, or it is untested while those are hidden), the program's own set runs alone, or without its TDrive if that pair isn't tested either (CCGMS on the TR) (`IOS_LaunchSet`, called from `MultiIO_Remap`). A C128 launch leaves Kernal Replace out and runs TDrive as the agent, beside the rest of the set (`MultiIOLaunchCfg`).
 
 ## Not covered yet
 

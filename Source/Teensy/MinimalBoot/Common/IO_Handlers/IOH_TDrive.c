@@ -24,7 +24,7 @@
 #include "../tdrive/tdrive.c"
 #include "../tdrive/tdrive_io.c"
 
-void TDrive_PreStart(bool agent = false);   // called from KERNALPreStart(), see StatusFunctions.c; agent: for IOH_TDriveAgent
+void TDrive_PreStart(bool agent = false);   // called from KERNALPreStart(), see StatusFunctions.c; agent: for the agent
 void IO2Hndlr_TDrive(uint8_t Address, bool R_Wn);
 void TDrive_NoteLaunch();   // KERNALPreStart(), before anything there can free the menu's listing (below)
 
@@ -36,28 +36,18 @@ void InitHndlr_TDrive();
 void PollingHndlr_TDrive();
 void IO1Hndlr_TDrive(uint8_t Address, bool R_Wn);
 
-stcIOHandlers IOHndlr_TDrive =
-{
-  "TDrive KERNAL",          //Name of handler (IOHNameLength max)
-  &InitHndlr_TDrive,        //Called once at handler startup
-  &IO1Hndlr_TDrive,         //IO1 R/W handler: mailbox registers
-  &IO2Hndlr_TDrive,         //IO2 R/W handler: 128-byte data window at $DF80
-  NULL,                     //ROML Read handler, in addition to any ROM data sent
-  NULL,                     //ROMH Read handler, in addition to any ROM data sent
-  &PollingHndlr_TDrive,     //Polled in main routine: does all file system work
-  NULL,                     //called at the end of EVERY c64 cycle
-};
 #endif
 
-// The TDrive Special IOs: the remote control and the listings while a program runs treat them all alike. TD_IsKernalHandler: the
-// ones that serve a KERNAL (PreStart loads it). Multi IO counts when its running set (MultiIOMask, IOServices.h) holds that TDrive.
+// TDrive runs only as a Multi IO service, as its KERNAL or the agent: h is a TDrive handler when it is Multi IO and the running set
+// (MultiIOMask, IOServices.h) holds that TDrive. The remote control and the listings while a program runs treat both alike.
+// TD_IsKernalHandler: the one that serves a KERNAL (PreStart loads it).
 #define TD_MultiIOHas(h, Bit) ((h) == IOH_MultiIO && (MultiIOMask & (Bit)))
 #if defined(Fab04_TDrive)
-   #define TD_IsKernalHandler(h) ((h) == IOH_TDrive || TD_MultiIOHas(h, iosTDriveKernal))
+   #define TD_IsKernalHandler(h) TD_MultiIOHas(h, iosTDriveKernal)
 #else
    #define TD_IsKernalHandler(h) false
 #endif
-#define TD_IsAgentHandler(h) ((h) == IOH_TDriveAgent || TD_MultiIOHas(h, iosTDriveAgent))
+#define TD_IsAgentHandler(h) TD_MultiIOHas(h, iosTDriveAgent)
 #define TD_IsHandler(h) (TD_IsKernalHandler(h) || TD_IsAgentHandler(h))
 
 #define TD_MboxBase    0x0A  // mailbox at $DE0A-$DE11, the Multi IO layout's spot: $DE00-$DE09 stays free for the SwiftLink ACIA and
@@ -1095,7 +1085,6 @@ void TD_AltPoll();
 
 FLASHMEM void InitHndlr_TDrive()
 {
-   IOS_DescFill(IOSDesc, iosTDriveKernal, 0);   // the standalone handler's descriptor; Multi IO fills its own after this
    if (tdProbing)                   // the menu did not finish the probe (not with this menu): numbers back, the KERNAL's own scan
    {                                // settles them; InitHndlr_KernalReplace() below hooks the replacement KERNAL in
       tdProbing = false;
