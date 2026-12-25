@@ -51,9 +51,9 @@ ShowTRSettings:
    lda TblEscC+EscNameColor
    sta $0286  ;set text color
 
-   ;rows 5-9 and 14: Special IO and the Multi IO set. rsstMultiIO holds nine fields, each ending in a 0: Special IO On or Off (a),
-   ;then the setting of each row h-p but m, which is reserved for TDrive (Off, On, a MIDI type, or -- where it can't fit beside
-   ;the rest; p: whether sets no one has tested are offered).
+   ;rows 5-9, 14 and 15: Special IO and the Multi IO set. rsstMultiIO holds ten fields, each ending in a 0: Special IO On or Off (a),
+   ;then the setting of each row h-p but m, which is reserved for TDrive, then u (Off, On, a MIDI type, or -- where it can't fit
+   ;beside the rest; p: whether sets no one has tested are offered).
    ;Print each field next to its key in turn; while Special IO is Off the settings are kept, and shown in dark grey.
    lda #rsstMultiIO
    sta rwRegSerialString+IO1Port   ;selects message and resets to start of string
@@ -68,12 +68,13 @@ ShowTRSettings:
    +MultiIOField 9, 14  ;k GeoRAM
    +MultiIOField 7, 34  ;l Kernal Replace
    +MultiIOField 9, 34  ;n Debug
-   +MultiIOField 5, 34  ;o USB Mouse
-   +MultiIOField 14, 29 ;p untested sets: Hide / Allow
+   +MultiIOField 5, 34  ;o USB Mouse In
+   +MultiIOField 15, 29 ;p untested sets: Hide / Allow
+   +MultiIOField 14, 29 ;u USB Keyboard Out
    lda TblEscC+EscNameColor
    sta $0286  ;set text color back
 
-   ldx #15 ;row REU Size
+   ldx #16 ;row REU Size
    ldy #SetValColumn ;col
    clc
    jsr SetCursor
@@ -108,7 +109,7 @@ WaitTRSettingsKey:
    jsr WaitForTRWaitMsg
    jmp ShowTRSettings  
 
-+  cmp #'h'  ;h-p: step a row of the Multi IO set (RegMultiIORows: MIDI ... USB Mouse, untested sets) to its next setting that fits
++  cmp #'h'  ;h-p: step a row of the Multi IO set (RegMultiIORows: MIDI ... USB Mouse In, untested sets; u is below) to its next setting that fits
    bcc +
    cmp #'p'+1
    bcs +
@@ -117,6 +118,13 @@ WaitTRSettingsKey:
    sec
    sbc #'h'
    sta wRegMultiIOToggle+IO1Port ;TR code skips settings that can't fit, and changes nothing while Special IO is Off
+   jsr WaitForTRWaitMsg
+   jmp ShowTRSettings  
+
++  cmp #'u'  ;u: step the USB Keyboard Out row of the Multi IO set, as h-p do theirs
+   bne +
+   lda #mrowUSBKbdOut
+   sta wRegMultiIOToggle+IO1Port
    jsr WaitForTRWaitMsg
    jmp ShowTRSettings  
 
@@ -182,16 +190,17 @@ MsgTRSettings:
    
    !tx EscC,EscTimeColor,  " Emulation Selections:", ChrReturn
    ;rows 5-9: Special IO and the Multi IO set; settings printed at cols 14 and 34 from rsstMultiIO
-   !tx EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "a", ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, "Special IO:", EscC,EscArgSpaces+5, EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "o", ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, "  USB Mouse:", ChrReturn
+   !tx EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "a", ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, "Special IO:", EscC,EscArgSpaces+4, EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "o", ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, "USB Mouse In:", ChrReturn
    !tx EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "h", ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, "      MIDI:", ChrReturn
-   !tx EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "i", ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, " SwiftLink:", EscC,EscArgSpaces+5, EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "l", ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, "Kernal Repl:", ChrReturn
+   !tx EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "i", ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, " SwiftLink:", EscC,EscArgSpaces+4, EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "l", ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, " Kernal Repl:", ChrReturn
    !tx EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "j", ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, "       REU:", ChrReturn
-   !tx EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "k", ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, "    GeoRAM:", EscC,EscArgSpaces+5, EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "n", ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, "      Debug:", ChrReturn
+   !tx EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "k", ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, "    GeoRAM:", EscC,EscArgSpaces+4, EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "n", ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, "       Debug:", ChrReturn
 
    !tx EscC,EscSourcesColor,  "  Kernal replace file: ('K' to sel)", ChrReturn, ChrReturn
    !tx EscC,EscSourcesColor,  "  REU Pre-load/save file: ('R' to sel)", ChrReturn, ChrReturn
    ;                           1234567890123456789012345678901234567890
 
+   !tx EscC,EscArgSpaces+4, EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "u",   ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, "    USB Keyboard Out:", ChrReturn
    !tx EscC,EscArgSpaces+4, EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "p",   ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, "  Untested IO combos:", ChrReturn
    !tx EscC,EscArgSpaces+2, EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "q/Q", ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, "        TR+ REU Size:", ChrReturn
    ;User Interface/other settings: their own page (Pg_UserInterface.asm)

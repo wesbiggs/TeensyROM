@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Runs the Settings menu from its committed header on the host 6502 with a mocked TeensyROM (settings-sim.mjs) and checks the
 // Special IO rows on the TeensyROM General page: each setting prints next to its key, a switches Special IO On and Off and Off
-// greys the rows but keeps them, h-p (but m, reserved for TDrive) step a row, and the menu stays on its page, on the TR and the TR+.
+// greys the rows but keeps them, h-p (but m, reserved for TDrive) and u step a row, and the menu stays on its page, on the TR and the TR+.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { commandExists } from '../lib/toolchain.mjs';
@@ -20,17 +20,19 @@ function page(board) {
   return sim;
 }
 
-// rows 5-9, the settings at columns 14 and 34; m (TDrive) is reserved and has no row yet
+// rows 5-9, the settings at columns 14 and 34, then u and p at column 29; m (TDrive) is reserved and has no row yet
 const rows = (sim) => ({
   special: field(sim, 5, 14), midi: field(sim, 6, 14, 13), swift: field(sim, 7, 14), reu: field(sim, 8, 14),
   georam: field(sim, 9, 14), krepl: field(sim, 7, 34), debug: field(sim, 9, 34), mouse: field(sim, 5, 34),
-  untested: field(sim, 14, 29, 5),
+  kbdout: field(sim, 14, 29), untested: field(sim, 15, 29, 5),
 });
 
 test('the TR+ page: Special IO Off greys the rows and keeps them, and h-p step them while it is On', { skip }, () => {
   const sim = page('tr-plus');
-  assert.match(sim.screen()[5], /^.a.Special IO:Off {2}.o.  USB Mouse:Off$/);
-  assert.match(sim.screen()[7], /^.i. SwiftLink:Off {2}.l.Kernal Repl:Off$/);
+  assert.match(sim.screen()[5], /^.a.Special IO:Off .o.USB Mouse In:Off$/);
+  assert.match(sim.screen()[7], /^.i. SwiftLink:Off .l. Kernal Repl:Off$/);
+  assert.match(sim.screen()[14], /^ {4}.u. {4}USB Keyboard Out: Off$/);
+  assert.match(sim.screen()[15], /^ {4}.p.  Untested IO combos: Hide$/);
   assert.match(sim.screen()[8], /^.j.       REU:Off$/, 'no TDrive row');
   assert.equal(sim.color(6, 14), DRKGREY);
   assert.equal(sim.press('j'), 'idle');
@@ -38,12 +40,17 @@ test('the TR+ page: Special IO Off greys the rows and keeps them, and h-p step t
   assert.equal(sim.press('a'), 'idle');
   assert.ok(sim.on);
   assert.notEqual(sim.color(6, 14), DRKGREY);
-  for (const k of ['j', 'm', 'o']) assert.equal(sim.press(k), 'idle');
-  assert.deepEqual([sim.mask, sim.cfg, field(sim, 5, 34)], [4, 0, '-- '], 'm does nothing; the REU and the mouse are untested');
+  for (const k of ['j', 'm', 'o', 'u']) assert.equal(sim.press(k), 'idle');
+  assert.deepEqual([sim.mask, sim.cfg, field(sim, 5, 34), field(sim, 14, 29)], [4, 0, '-- ', '-- '],
+    'm does nothing; the REU beside the mouse or USB Keyboard Out is untested');
   for (const k of ['p', 'l', 'o', 'h']) assert.equal(sim.press(k), 'idle');
   assert.deepEqual([sim.mask, sim.cfg], [4 | 16 | 512, 0x8000], 'untested sets allowed (the top bit of the second cfg byte): Kernal Replace and the mouse join');
   assert.deepEqual(rows(sim), { special: 'On ', midi: '--           ', swift: 'Off', reu: 'On ', georam: '-- ', krepl: 'On ',
-    debug: 'Off', mouse: 'On ', untested: 'Allow' });
+    debug: 'Off', mouse: 'On ', kbdout: 'Off', untested: 'Allow' });
+  assert.equal(sim.press('u'), 'idle');
+  assert.deepEqual([sim.mask, field(sim, 14, 29)], [4 | 16 | 512 | 1024, 'On '], 'u: USB Keyboard Out joins the set');
+  assert.equal(sim.press('u'), 'idle');
+  assert.deepEqual([sim.mask, field(sim, 14, 29)], [4 | 16 | 512, 'Off'], 'and leaves it');
   assert.match(sim.screen()[8], /^.j.       REU:On$/);
   assert.equal(sim.press('A'), 'idle');
   assert.ok(!sim.on);
@@ -60,6 +67,8 @@ test('the TR page offers GeoRAM, not the REU or Kernal Replace', { skip }, () =>
   assert.equal(field(sim, 9, 14), 'On ');
   for (const k of ['k', 'm']) assert.equal(sim.press(k), 'idle');
   assert.deepEqual([sim.mask, sim.cfg], [0, 0], 'GeoRAM Off again; m does nothing');
+  assert.equal(sim.press('u'), 'idle');
+  assert.deepEqual([sim.mask, field(sim, 14, 29)], [1024, 'On '], 'USB Keyboard Out runs on the TR too');
 });
 
 // The User Interface/other settings have a page of their own, next after TeensyROM General.

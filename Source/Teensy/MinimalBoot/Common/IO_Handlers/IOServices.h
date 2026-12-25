@@ -341,7 +341,7 @@ static inline bool IOS_Allowed(IOSMask Mask, IOSCfg Cfg)
 }
 
 // ---- The settings page's rows ------------------------------------------------------------------------------------------------
-// Keys h-p, one row each (RegMultiIORows); p is a row of a cfg bit only (untested sets: Hide or Allow). A row steps through its settings: Off, then each way of running its service. A
+// Keys h-p and u, one row each (RegMultiIORows); p is a row of a cfg bit only (untested sets: Hide or Allow). A row steps through its settings: Off, then each way of running its service. A
 // setting is the row's bits in the set and its bits in the cfg byte (the MIDI type). A key steps to the next setting
 // that fits with the rest of the set (Off always does); the page shows "--" for a row that is Off with no other setting that fits.
 struct stcIOSSetting
@@ -372,8 +372,9 @@ static const stcIOSSetting IOSSettings[] =
    { 0, 0, "Off" }, { mioKernalReplace, 0, "On" },                                                        // 12 l Kernal Replace
    { 0, 0, "Off" },                                                                                       // 14 m TDrive: reserved
    { 0, 0, "Off" }, { mioDebug, 0, "On" },                                                                // 15 n Debug
-   { 0, 0, "Off" }, { mioUSBMouse, 0, "On" },                                                             // 17 o USB Mouse
+   { 0, 0, "Off" }, { mioUSBMouse, 0, "On" },                                                             // 17 o USB Mouse In
    { 0, 0, "Hide" }, { 0, miocAllowUntested, "Allow" },                                                   // 19 p untested sets
+   { 0, 0, "Off" }, { mioUSBKbdOut, 0, "On" },                                                            // 21 u USB Keyboard Out
 };
 
 static const stcIOSRow IOSRows[mrowNum] =   // in RegMultiIORows order
@@ -387,6 +388,7 @@ static const stcIOSRow IOSRows[mrowNum] =   // in RegMultiIORows order
    { mioDebug,         0,                15, 2,  3 },
    { mioUSBMouse,      0,                17, 2,  3 },
    { 0,                miocAllowUntested, 19, 2,  5 },
+   { mioUSBKbdOut,     0,                21, 2,  3 },
 };
 
 // The setting a row is at, as an index into IOSSettings
@@ -542,14 +544,14 @@ static inline uint8_t IOS_Step(uint8_t Old, uint8_t Written, uint8_t LastSelecta
 }
 
 // ---- The page's fields -------------------------------------------------------------------------------------------------------
-// rsstMultiIO: nine fields, each ending in a 0, that the settings page prints one at a time at its own place next to its key
+// rsstMultiIO: ten fields, each ending in a 0, that the settings page prints one at a time at its own place next to its key
 // (PrintSerialStringLoaded stops at each 0 and carries on from there): Special IO On / Off (a), then each row's setting in key
-// order (h-p, but no field for a reserved row of width 0: TDrive's m), "--" for a row that is Off and can't be switched on. Fields
+// order (h-p then u, but no field for a reserved row of width 0: TDrive's m), "--" for a row that is Off and can't be switched on. Fields
 // are padded to the row's width so they overwrite the last ones on the C64 screen. The key letters and labels live in the settings page, since the TR's PETSCII conversion drops
 // reverse-video codes. a/A changes the first field without changing the set, so it is rewritten with each read (IOS_PutOnOff).
 // Buf takes IOS_DescribeSize bytes.
 #define IOS_OnOffWidth   3
-#define IOS_DescribeSize ((IOS_OnOffWidth + 1) + (13 + 1) + (3 + 1) + (3 + 1) + (3 + 1) + (3 + 1) + (3 + 1) + (3 + 1) + (5 + 1))
+#define IOS_DescribeSize ((IOS_OnOffWidth + 1) + (13 + 1) + (3 + 1) + (3 + 1) + (3 + 1) + (3 + 1) + (3 + 1) + (3 + 1) + (5 + 1) + (3 + 1))
 static inline char *IOS_PutField(char *p, const char *Text, uint8_t Width)
 {
    uint8_t n = 0;

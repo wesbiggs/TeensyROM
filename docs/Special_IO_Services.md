@@ -7,21 +7,25 @@ TDrive isn't on this branch. Its bit, its cfg bits, its EEPROM bytes and its IO 
 ## On the settings page
 
 ```
-▐a▌Special IO:On   ▐o▌  USB Mouse:Off
+▐a▌Special IO:On  ▐o▌USB Mouse In:Off
 ▐h▌      MIDI:Passport/Sent
-▐i▌ SwiftLink:On   ▐l▌Kernal Repl:Off
+▐i▌ SwiftLink:On  ▐l▌ Kernal Repl:Off
 ▐j▌       REU:--
-▐k▌    GeoRAM:--   ▐n▌      Debug:Off
+▐k▌    GeoRAM:--  ▐n▌       Debug:Off
+
+    ▐u▌    USB Keyboard Out: Off
+    ▐p▌  Untested IO combos: Hide
 ```
 
 - **a** (or **A**) switches Special IO On or Off. Off runs no Special IO; the rows below turn dark grey but keep their settings, so On brings them back.
-- **h-p** step one row to its next setting (m is kept for TDrive and does nothing yet): MIDI Off, Datel/Siel, Sequential, Passport/Sent, Namesoft IRQ; SwiftLink Off, On (a terminal), Web (with the browser); the REU Off and On (its size is the saved one, autosize unless set otherwise, so the page names none); the rest Off and On. A setting that can't run beside the rest, or that would leave a set no one has tested while untested sets are hidden, is skipped, and `--` marks a row with no setting but Off that is offered. Each step is saved. While Special IO is Off, h-p change nothing.
+- **h-p** and **u** step one row to its next setting (m is kept for TDrive and does nothing yet): MIDI Off, Datel/Siel, Sequential, Passport/Sent, Namesoft IRQ; SwiftLink Off, On (a terminal), Web (with the browser); the REU Off and On (its size is the saved one, autosize unless set otherwise, so the page names none); the rest Off and On. A setting that can't run beside the rest, or that would leave a set no one has tested while untested sets are hidden, is skipped, and `--` marks a row with no setting but Off that is offered. Each step is saved. While Special IO is Off, h-p and u change nothing.
 - **p** (Untested IO combos) is Hide or Allow: whether sets that fit but haven't been run on hardware are offered (see Tested sets below). Hide while the set is an untested one clears it.
 - On a TR the REU and Kernal Replace always show `--`.
 - Kernal Replace still loads the file picked with Shift-K below.
 - Debug logs the IO accesses as before and answers none, so it runs beside anything. Its USB MIDI monitor stays off while MIDI is on, since both use the USB MIDI ports.
+- **u** (USB Keyboard Out) is Off or On: the C64 types on whatever the TeensyROM's micro-USB port is plugged into ([USB_Keyboard.md](USB_Keyboard.md)). Its registers sit in the REU's repeats, so it goes beside any set, but beside another service it is an untested set until one has been run on hardware. An Arduino IDE build has no keyboard USB type, so there the row shows `--`.
 
-The firmware sends the nine fields (`rsstMultiIO`); the page holds the keys and labels.
+The firmware sends the ten fields (`rsstMultiIO`); the page holds the keys and labels.
 
 ## The Special IO list
 
@@ -36,7 +40,7 @@ Wes's layout (Dec 22 2026). EEPROM 4235-4240 belong to MPE.TRH.
 | Address | Name | Bits |
 |---|---|---|
 | 4241 | `eepAdMultiIOMask1` | $01 MIDI, $02 SwiftLink, $04 REU (TR+), $08 GeoRAM, $10 USB Mouse In; $20 TDrive (reserved for it); $C0 reserved |
-| 4242 | `eepAdMultiIOMask2` | $01 Debug, $02 Kernal Replace (TR+), $04 USB Keyboard Out (no Settings row yet); $F8 reserved |
+| 4242 | `eepAdMultiIOMask2` | $01 Debug, $02 Kernal Replace (TR+), $04 USB Keyboard Out; $F8 reserved |
 | 4243 | `eepAdMultiIOCfg1` | $07 MIDI: 0 Datel/Siel, 1 Sequential, 2 Passport/Sent, 3 Namesoft IRQ, 4-7 reserved. $18 SwiftLink: 0 Turbo/Modem with the browser, $08 no browser, $10/$18 reserved. $E0 reserved for TDrive: $20 always use the agent on a C64, $40 DMA, $80 reserved |
 | 4244 | `eepAdMultiIOCfg2` | $0F REU / GeoRAM size: 0 autosize, 7-14 = 128 KB-16 MB (2^(10+value) bytes), 1-6 and 15 unused. $80 untested sets allowed (key p) for now, since the layout gives it no bit yet. $70 reserved |
 | 4245 | `eepAdTDriveSD` | reserved for TDrive: $1F device number of the SD unit, 0 automatic or 8-30; $E0 reserved |

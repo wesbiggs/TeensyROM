@@ -46,7 +46,7 @@ const TAGENT = 0x20;    // cfg: always run the TDrive agent
 const ALLOW = 0x8000;   // cfg: untested sets allowed
 const SIZE = (v) => v << 8;   // cfg: REU / GeoRAM size
 const TYPES = [DATEL, SEQUENTIAL, PASSPORT, NAMESOFT];
-const ROW = { midi: 0, swift: 1, reu: 2, georam: 3, krepl: 4, tdrive: 5, debug: 6, mouse: 7, untested: 8 };
+const ROW = { midi: 0, swift: 1, reu: 2, georam: 3, krepl: 4, tdrive: 5, debug: 6, mouse: 7, untested: 8, kbdout: 9 };
 
 const fits = (board, runMask, cfg = DATEL) => run(board, [`fits ${runMask} ${cfg}`])[0] === 'fits';
 const possible = (board, mask, cfg = DATEL) => run(board, [`possible ${mask} ${cfg}`])[0] === 'yes';
@@ -73,12 +73,11 @@ const possibleFirstByte = (board, cfg) => {
 
 test('the REU and Kernal Replace are TR+ only; GeoRAM, Debug and the rest run on both; TDrive is reserved', { skip }, () => {
   assert.deepEqual(run('tr-plus', ['board', 'runboard']),
-    [String(MIDI | SWIFT | REU | GEORAM | MOUSE | DEBUG | KREPL), String(MIDI | SWIFT | REU | GEORAM | MOUSE | DEBUG | KREPL)]);
+    [String(MIDI | SWIFT | REU | GEORAM | MOUSE | DEBUG | KREPL | KBDOUT), String(MIDI | SWIFT | REU | GEORAM | MOUSE | DEBUG | KREPL | KBDOUT)]);
   assert.deepEqual(run('tr', ['board', 'runboard']),
-    [String(MIDI | SWIFT | GEORAM | MOUSE | DEBUG), String(MIDI | SWIFT | GEORAM | MOUSE | DEBUG)]);
+    [String(MIDI | SWIFT | GEORAM | MOUSE | DEBUG | KBDOUT), String(MIDI | SWIFT | GEORAM | MOUSE | DEBUG | KBDOUT)]);
   for (const bit of [REU, KREPL]) assert.ok(!possible('tr', bit), `bit ${bit} on the TR`);
   for (const board of ['tr', 'tr-plus']) {
-    assert.ok(!possible(board, KBDOUT), 'USB Keyboard Out has a bit but no handler yet');
     for (const bit of [TDRIVE, 0x40, 0x80, 0x800]) assert.ok(!possible(board, bit), `reserved bit ${bit}`);
     assert.ok(!possible(board, TDRIVE, TAGENT), 'TDrive as the agent is reserved too');
   }
@@ -86,8 +85,8 @@ test('the REU and Kernal Replace are TR+ only; GeoRAM, Debug and the rest run on
 
 
 test('every service runs on its own, MIDI as each type', { skip }, () => {
-  for (const bit of [SWIFT, REU, GEORAM, MOUSE, KREPL, DEBUG]) assert.ok(possible('tr-plus', bit), `bit ${bit}`);
-  for (const bit of [SWIFT, GEORAM, MOUSE, DEBUG]) assert.ok(possible('tr', bit), `bit ${bit}`);
+  for (const bit of [SWIFT, REU, GEORAM, MOUSE, KREPL, DEBUG, KBDOUT]) assert.ok(possible('tr-plus', bit), `bit ${bit}`);
+  for (const bit of [SWIFT, GEORAM, MOUSE, DEBUG, KBDOUT]) assert.ok(possible('tr', bit), `bit ${bit}`);
   for (const type of TYPES) {
     assert.ok(possible('tr-plus', MIDI, type));
     assert.ok(possible('tr', MIDI, type));
@@ -139,7 +138,12 @@ test('with untested sets allowed, each row steps through its settings, skipping 
   assert.deepEqual(stepsAny('tr-plus', 0, 0, ROW.georam, 2), [`${GEORAM} 0`, '0 0'], 'GeoRAM on the TR+');
   assert.deepEqual(stepsAny('tr', 0, 0, ROW.reu, 1), ['0 0'], 'the TR: no REU');
   assert.deepEqual(stepsAny('tr-plus', MIDI | MOUSE, DATEL, ROW.debug, 2), [`${MIDI | MOUSE | DEBUG} ${DATEL}`, `${MIDI | MOUSE} ${DATEL}`]);
-  assert.deepEqual(stepsAny('tr-plus', 0, 0, 9, 1), ['0 0'], 'no row past p');
+  for (const board of ['tr', 'tr-plus']) {
+    assert.deepEqual(stepsAny(board, 0, 0, ROW.kbdout, 2), [`${KBDOUT} 0`, '0 0'], 'USB Keyboard Out (u) is On or Off');
+    assert.deepEqual(stepsAny(board, SWIFT | MOUSE, NOWEB, ROW.kbdout, 1), [`${SWIFT | MOUSE | KBDOUT} ${NOWEB}`],
+      'and runs beside a set: it takes IO2 $0B-$0E, in the REU\'s repeats');
+  }
+  assert.deepEqual(stepsAny('tr-plus', 0, 0, 10, 1), ['0 0'], 'no row past u');
 });
 
 test('only sets run on hardware are offered, unless untested ones are allowed', { skip }, () => {
@@ -159,32 +163,32 @@ test('only sets run on hardware are offered, unless untested ones are allowed', 
 
 test('the settings fields: Special IO On / Off, then each row in key order but TDrive\'s, each a fixed width', { skip }, () => {
   const size = Number(run('tr-plus', ['describesize'])[0]);
-  const widths = [3, 13, 3, 3, 3, 3, 3, 3, 5];
+  const widths = [3, 13, 3, 3, 3, 3, 3, 3, 5, 3];
   const parse = (line) => {
     const fields = [...line.matchAll(/"([^"]*)"/g)].map((m) => m[1]);
     assert.equal(Number(line.split(' ').at(-1)), size, 'the fields fill IOS_DescribeSize');
     assert.deepEqual(fields.map((f) => f.length), widths);
     return fields.map((f) => f.trimEnd());
   };
-  //                                                          a      h MIDI          i SwiftLink  j REU  k GeoRAM  l KRepl  n Debug  o Mouse  p untested
+  //                                                          a      h MIDI          i SwiftLink  j REU  k GeoRAM  l KRepl  n Debug  o Mouse  p untested  u KbdOut
   assert.deepEqual(parse(run('tr-plus', [`describe 1 ${SWIFT} ${PASSPORT}`])[0]),
-    ['On', '--', 'Web', '--', '--', '--', 'Off', '--', 'Hide'], 'beside one service, only Debug keeps the set tested');
+    ['On', '--', 'Web', '--', '--', '--', 'Off', '--', 'Hide', '--'], 'beside one service, only Debug keeps the set tested');
   assert.deepEqual(parse(run('tr-plus', [`describe 1 ${SWIFT} ${PASSPORT | ALLOW}`])[0]),
-    ['On', '--', 'Web', 'Off', '--', 'Off', 'Off', 'Off', 'Allow']);
+    ['On', '--', 'Web', 'Off', '--', 'Off', 'Off', 'Off', 'Allow', 'Off']);
   assert.deepEqual(parse(run('tr-plus', [`describe 1 ${MIDI | MOUSE} ${PASSPORT | ALLOW}`])[0]),
-    ['On', 'Passport/Sent', '--', '--', '--', 'Off', 'Off', 'On', 'Allow']);
+    ['On', 'Passport/Sent', '--', '--', '--', 'Off', 'Off', 'On', 'Allow', 'Off']);
   assert.deepEqual(parse(run('tr-plus', [`describe 1 ${REU | KREPL | DEBUG} ${DATEL | ALLOW}`])[0]),
-    ['On', '--', 'Off', 'On', '--', 'On', 'On', 'Off', 'Allow'], 'the REU and Kernal Replace share the bus snoop');
+    ['On', '--', 'Off', 'On', '--', 'On', 'On', 'Off', 'Allow', 'Off'], 'the REU and Kernal Replace share the bus snoop');
   assert.deepEqual(parse(run('tr-plus', [`describe 1 ${SWIFT} ${NOWEB}`])[0])[2], 'On');
   assert.deepEqual(parse(run('tr', [`describe 0 0 ${NAMESOFT}`])[0]),
-    ['Off', 'Off', 'Off', '--', 'Off', '--', 'Off', 'Off', 'Hide']);
+    ['Off', 'Off', 'Off', '--', 'Off', '--', 'Off', 'Off', 'Hide', 'Off']);
 });
 
-test('the settings page prints the nine fields where they fit on the line', { skip }, () => {
+test('the settings page prints the ten fields where they fit on the line', { skip }, () => {
   const asm = fs.readFileSync(path.join(import.meta.dirname, '..', '..', 'C64', 'SettingsMenu', 'source', 'Pg_TRSettings.asm'),
     'utf8');
   const calls = [...asm.matchAll(/^(?:\+)?\s*\+MultiIOField\s+(\d+),\s*(\d+)/gm)].map((m) => [Number(m[1]), Number(m[2])]);
-  const widths = [3, 13, 3, 3, 3, 3, 3, 3, 5];
+  const widths = [3, 13, 3, 3, 3, 3, 3, 3, 5, 3];
   assert.equal(calls.length, widths.length);
   calls.forEach(([, col], i) => assert.ok(col + widths[i] <= 40, `field ${i} at column ${col}`));
   const seen = new Set();
