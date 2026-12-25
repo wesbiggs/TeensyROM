@@ -1,0 +1,233 @@
+{
+  "projects": [
+    {
+      "name": "MainMenuCRT",
+      "description": "Main TeensyROM menu, built as a headerless cartridge ROM image at $8000. Its header has no PROGMEM: it must sit in RAM for ROM emulation.",
+      "dir": "Source/C64/MainMenuCRT",
+      "steps": [
+        { "assembler": "acme", "source": "source/MainMenu.asm", "output": "MainMenu.bin", "format": "plain", "report": "MainBuildReport", "labels": "MainSymbols" },
+        { "assembler": "acme", "source": "source/TeensyROMC64.asm", "output": "TeensyROMC64.bin", "format": "plain", "report": "CartBuildReport", "labels": "CartSymbols" }
+      ],
+      "headers": [
+        { "input": "build/TeensyROMC64.bin", "dest": "TeensyROMC64.h", "progmem": false }
+      ]
+    },
+    {
+      "name": "SettingsMenu",
+      "description": "TeensyROM settings/configuration menu",
+      "dir": "Source/C64/SettingsMenu",
+      "steps": [
+        { "assembler": "acme", "source": "source/SettingsMenu.asm", "output": "SettingsMenu.prg", "format": "cbm" }
+      ],
+      "headers": [
+        { "input": "build/SettingsMenu.prg", "dest": "SettingsMenu.prg.h", "progmem": true }
+      ]
+    },
+    {
+      "name": "TRHelpScreens",
+      "description": "Help screens shown from the TeensyROM menu",
+      "dir": "Source/C64/TRHelpScreens",
+      "steps": [
+        { "assembler": "acme", "source": "source/TRHelpScreens.asm", "output": "TRHelpScreens.prg", "format": "cbm" }
+      ],
+      "headers": [
+        { "input": "build/TRHelpScreens.prg", "dest": "TRHelpScreens.prg.h", "progmem": true }
+      ]
+    },
+    {
+      "name": "TRExtPortCheck",
+      "description": "External port check utility",
+      "dir": "Source/C64/TRExtPortCheck",
+      "steps": [
+        { "assembler": "acme", "source": "source/TRExtPortCheck.asm", "output": "TRExtPortCheck.prg", "format": "cbm" }
+      ],
+      "headers": [
+        { "input": "build/TRExtPortCheck.prg", "dest": "TRExtPortCheck.prg.h", "progmem": true }
+      ]
+    },
+    {
+      "name": "ExpansionPortTest",
+      "description": "Expansion (cartridge) port test utility (TR+ only)",
+      "dir": "Source/C64/ExpansionPortTest",
+      "steps": [
+        { "assembler": "acme", "source": "source/ExpansionPortTest.asm", "output": "ExpansionPortTest.prg", "format": "cbm" }
+      ],
+      "headers": [
+        { "input": "build/ExpansionPortTest.prg", "dest": "ExpansionPortTest.prg.h", "progmem": true }
+      ]
+    },
+    {
+      "name": "ASIDPlayer",
+      "description": "ASID (MIDI SID) player",
+      "dir": "Source/C64/ASIDPlayer",
+      "steps": [
+        { "assembler": "acme", "source": "source/ASIDPlayer.asm", "output": "ASIDPlayer.prg", "format": "cbm" }
+      ],
+      "headers": [
+        { "input": "build/ASIDPlayer.prg", "dest": "ASIDPlayer.prg.h", "progmem": true }
+      ]
+    },
+    {
+      "name": "MIDI2SID",
+      "description": "MIDI-to-SID synthesizer",
+      "dir": "Source/C64/MIDI2SID",
+      "steps": [
+        { "assembler": "acme", "source": "source/MIDI2SID.asm", "output": "MIDI2SID.prg", "format": "cbm" }
+      ],
+      "headers": [
+        { "input": "build/MIDI2SID.prg", "dest": "MIDI2SID.prg.h", "progmem": true }
+      ]
+    },
+    {
+      "name": "SimpSwiftTerm",
+      "description": "Simple SwiftLink terminal program",
+      "dir": "Source/C64/SimpSwiftTerm",
+      "steps": [
+        { "assembler": "acme", "source": "source/SST.asm", "output": "SST.prg", "format": "cbm" }
+      ],
+      "headers": [
+        { "input": "build/SST.prg", "dest": "SST.prg.h", "progmem": true }
+      ]
+    },
+    {
+      "name": "TODCheck",
+      "description": "CIA time-of-day clock check utility",
+      "dir": "Source/C64/TODCheck",
+      "steps": [
+        { "assembler": "acme", "source": "source/TODCheck.asm", "output": "TODCheck.prg", "format": "cbm" }
+      ],
+      "headers": [
+        { "input": "build/TODCheck.prg", "dest": "TODCheck.prg.h", "progmem": true }
+      ]
+    },
+    {
+      "name": "LightPenTest",
+      "description": "Light pen test: reads the VIC-II's light pen latch, and on a TR+ shows where its light pen handler aimed (USB mouse as the pen)",
+      "dir": "Source/C64/LightPenTest",
+      "steps": [
+        { "assembler": "acme", "source": "source/LightPenTest.asm", "output": "LightPenTest.prg", "format": "cbm" }
+      ],
+      "headers": [
+        { "input": "build/LightPenTest.prg", "dest": "LightPenTest.prg.h", "progmem": true }
+      ]
+    },
+    {
+      "name": "LightPenGames",
+      "description": "Two light pen demo games, C=jeweled (gem matching) and Angry Breads (catapult), in the Games menu on the TR+ with the USB Light Pen Special IO; they also run with a real light pen",
+      "dir": "Source/C64/LightPenGames",
+      "steps": [
+        { "assembler": "acme", "source": "source/CJeweled.asm", "output": "CJeweled.prg", "format": "cbm", "report": "CJeweledReport", "labels": "CJeweledLabels" },
+        { "assembler": "acme", "source": "source/AngryBreads.asm", "output": "AngryBreads.prg", "format": "cbm", "report": "AngryBreadsReport", "labels": "AngryBreadsLabels" }
+      ],
+      "headers": [
+        { "input": "build/CJeweled.prg", "dest": "CJeweled.prg.h", "progmem": true },
+        { "input": "build/AngryBreads.prg", "dest": "AngryBreads.prg.h", "progmem": true }
+      ]
+    },
+    {
+      "name": "C128FastTest",
+      "description": "C128 2MHz bus/memory soak test, in the Test+Diags menu; runs on a C128 in C64 mode",
+      "dir": "Source/C64/C128FastTest",
+      "steps": [
+        { "assembler": "acme", "source": "source/C128FastTest.asm", "output": "C128FastTest.prg", "format": "cbm" }
+      ],
+      "headers": [
+        { "input": "build/C128FastTest.prg", "dest": "C128FastTest.prg.h", "progmem": true }
+      ]
+    },
+    {
+      "name": "Minesweeper",
+<<<<<<<
+      "description": "Minesweeper, played with a 1351 mouse in port 1, a joystick in port 2, a USB mouse (from the TR menu, or with Special IO USB Mouse, GeoRAM or REU+USB Mouse/Disk), or a light pen (a TR+'s USB Light Pen among them)",
+=======
+      "description": "Minesweeper, played with a 1351 mouse in port 1, a joystick in port 2, or a USB mouse (from the TR menu, or with Special IO USB Mouse In, GeoRAM or REU+USB Mouse/Disk)",
+>>>>>>>
+      "dir": "Source/C64/Minesweeper",
+      "steps": [
+        { "assembler": "acme", "source": "source/Minesweeper.asm", "output": "Minesweeper.prg", "format": "cbm" }
+      ],
+      "headers": [
+        { "input": "build/Minesweeper.prg", "dest": "Minesweeper.prg.h", "progmem": true }
+      ]
+    },
+    {
+      "name": "MouseTest",
+      "description": "USB Mouse Test, in the Test+Diags menu: a pointer, button and wheel indicators, and step totals for checking the USB mouse divider (from the TR menu, or with Special IO USB Mouse In, GeoRAM or REU+USB Mouse/Disk)",
+      "dir": "Source/C64/MouseTest",
+      "steps": [
+        { "assembler": "acme", "source": "source/MouseTest.asm", "output": "MouseTest.prg", "format": "cbm" }
+      ],
+      "headers": [
+        { "input": "build/MouseTest.prg", "dest": "MouseTest.prg.h", "progmem": true }
+      ]
+    },
+    {
+      "name": "PETSKEY",
+      "description": "PETSKEY: the C64 or C128 keyboard as a USB keyboard for whatever the micro-USB port is plugged into, through the USB Keyboard Out Special IO (the USB-only build of PETSKEY Remote's C64 program)",
+      "dir": "Source/C64/PETSKEY",
+      "steps": [
+        { "assembler": "acme", "source": "source/PETSKEY.asm", "output": "PETSKEY.prg", "format": "cbm" }
+      ],
+      "headers": [
+        { "input": "build/PETSKEY.prg", "dest": "PETSKEY.prg.h", "progmem": true }
+      ]
+    },
+    {
+      "name": "C128PrgBoot",
+      "description": "C128 function ROM that streams a $1C01 BASIC program in and runs it in C128 mode; the firmware copies it to RAM to serve it",
+      "dir": "Source/C64/C128PrgBoot",
+      "steps": [
+        { "assembler": "acme", "source": "C128PrgBoot.asm", "output": "C128PrgBoot.bin", "format": "plain" }
+      ],
+      "headers": [
+        { "input": "build/C128PrgBoot.bin", "dest": "C128PrgBoot.bin.h", "progmem": true }
+      ]
+    },
+    {
+      "name": "TRCustomBasicCommands",
+      "description": "Custom TeensyROM BASIC commands. Built with KickAssembler, which needs Java; the framework code is vendored from barryw/CustomBasicCommands (MIT).",
+      "dir": "Source/C64/TRCustomBasicCommands",
+      "steps": [
+        { "assembler": "kickass", "source": "source/main.asm", "output": "TRCBC.prg" }
+      ],
+      "headers": [
+        { "input": "build/TRCBC.prg", "dest": "TRCBC.prg.h", "progmem": true }
+      ]
+    },
+    {
+      "name": "v1541Wrapper",
+      "description": "Virtual 1541 wrapper. Not used by the firmware today; its header is still kept up to date.",
+      "dir": "Source/C64/v1541Wrapper",
+      "steps": [
+        { "assembler": "acme", "source": "source/v1541wrap.asm", "output": "v1541wrap.prg", "format": "cbm" }
+      ],
+      "headers": [
+        { "input": "build/v1541wrap.prg", "dest": "v1541wrap.prg.h", "progmem": true }
+      ]
+    },
+    {
+      "name": "BASIC",
+      "description": "Standalone BASIC .prg utilities: nothing to assemble, each is only converted to a header.",
+      "dir": "Source/C64/BASIC",
+      "steps": [],
+      "headers": [
+        { "input": "c128basic.prg", "dest": "c128basic.prg.h", "progmem": true },
+        { "input": "cia tod.prg", "dest": "cia_tod.prg.h", "progmem": true },
+        { "input": "DMACheck.prg", "dest": "DMACheck.prg.h", "progmem": true },
+        { "input": "empty.prg", "dest": "empty.prg.h", "progmem": true },
+        { "input": "Load8Run.prg", "dest": "Load8Run.prg.h", "progmem": true },
+        { "input": "shclock_tr.prg", "dest": "shclock_tr.prg.h", "progmem": true },
+        { "input": "SID check.prg", "dest": "SID_check.prg.h", "progmem": true }
+      ]
+    },
+    {
+      "name": "VMHello",
+      "description": "Reference extension client, the C64 half of vm/hello: a headerless 16 KiB EasyFlash image that tools/build-extension.mjs packages. Not embedded in the firmware, so it has no header.",
+      "dir": "Source/C64/VMHello",
+      "steps": [
+        { "assembler": "acme", "source": "vmhello.a", "output": "vmhello.bin", "format": "plain" }
+      ],
+      "headers": []
+    }
+  ]
+}
