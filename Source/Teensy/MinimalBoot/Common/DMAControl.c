@@ -237,6 +237,10 @@ FLASHMEM void SetUpDMA(DMA_Trans_RnW RnW, uint16_t StartAddr, uint8_t *Buffer, u
    DMA_FixC64Addr = FixC64Addr;
 }
 
+#ifdef FeatWriteSnoop
+void WriteSnoopDmaWrote(uint16_t Address, const uint8_t *Data, uint32_t Length, bool Fixed); //teensyrom-snoop: WriteSnoop.ino
+#endif
+
 FLASHMEM bool FinishDMA()
 {
    if (!WaitForDMAState(DMA_S_TransferReady, DMA_HANDSHAKE_CEILING_mS)) return false;
@@ -246,6 +250,9 @@ FLASHMEM bool FinishDMA()
    delayMicroseconds(2); //wait a couple cycles in case of restart, moved to transfer start
 
    Printf_dbg("DMA %s addr $%04x:$%04x (len: $%04x) StCyc: %lu\n", (DMA_RnW ? "Read":"Write"), DMA_StartAddr, DMA_StartAddr+DMA_Length-1, DMA_Length, DMACycleCount);
+#ifdef FeatWriteSnoop
+   if (!DMA_RnW) WriteSnoopDmaWrote(DMA_StartAddr, DMA_Buffer, DMA_Length, DMA_FixC64Addr); //teensyrom-snoop: the capture sees it
+#endif
    return true;
 }
 
@@ -590,6 +597,10 @@ FLASHMEM bool WriteC64Spans(const C64Span *Spans, uint32_t Count, uint8_t *Paylo
             *Landed += Slice;
          }
       }
+#ifdef FeatWriteSnoop
+      for (uint32_t Num = 0, At = 0; Num < Count; At += Spans[Num++].Len) //teensyrom-snoop: the capture sees them
+         WriteSnoopDmaWrote(Spans[Num].Addr, Payload + At, Spans[Num].Len, false);
+#endif
       return true;
    }
 #endif

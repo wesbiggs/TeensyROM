@@ -33,6 +33,7 @@
 
 //Feature enables
    #define FeatTCPListen //Enable TCP Listen capability for remote commands
+   #define FeatWriteSnoop //Stream C64 writes to chosen addresses (teensyrom-snoop, token 0x6453)
 
 //Debug messaging: enable at your own risk, can cause emulation interference/fails
   // #define DbgMsgs_IO    //All other Serial out messages (Printf_dbg)

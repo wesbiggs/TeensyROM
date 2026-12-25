@@ -174,6 +174,11 @@ void update_firmware( Stream *in, Stream *out,
   detachInterrupt(digitalPinToInterrupt(PHI2_PIN));
   NVIC_DISABLE_IRQ(IRQ_ENET);
   NVIC_DISABLE_IRQ(IRQ_PIT);
+#ifdef FeatWriteSnoop
+  //teensyrom-snoop: with a USB audio dongle in, the USB host interrupt runs code in flash every 1 ms
+  //  (the sample fill), which faults once flash_move erases it.  The new image is in the buffer by now.
+  NVIC_DISABLE_IRQ(IRQ_USBHS);
+#endif
 
   flash_move( FLASH_BASE_ADDR, buffer_addr, hex.max-hex.min );
 
