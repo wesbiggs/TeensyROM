@@ -43,10 +43,11 @@ const KERNAL = 32, AGENT = 64;
 const DATEL = 0, SEQUENTIAL = 1, PASSPORT = 2, NAMESOFT = 3;
 const NOWEB = 8;        // cfg: SwiftLink without the browser
 const TAGENT = 0x20;    // cfg: always run the TDrive agent
+const TDMA = 0x40;      // cfg: TDrive KERNAL by DMA
 const ALLOW = 0x8000;   // cfg: untested sets allowed
 const SIZE = (v) => v << 8;   // cfg: REU / GeoRAM size
 const TYPES = [DATEL, SEQUENTIAL, PASSPORT, NAMESOFT];
-const ROW = { midi: 0, swift: 1, reu: 2, georam: 3, krepl: 4, tdrive: 5, debug: 6, mouse: 7, untested: 8, kbdout: 9 };
+const ROW = { midi: 0, swift: 1, reu: 2, georam: 3, krepl: 4, tdrive: 5, debug: 6, mouse: 7, untested: 8, kbdout: 9, dma: 10 };
 
 const fits = (board, runMask, cfg = DATEL) => run(board, [`fits ${runMask} ${cfg}`])[0] === 'fits';
 const possible = (board, mask, cfg = DATEL) => run(board, [`possible ${mask} ${cfg}`])[0] === 'yes';
@@ -155,7 +156,11 @@ test('with untested sets allowed, each row steps through its settings, skipping 
     assert.deepEqual(stepsAny(board, SWIFT | MOUSE, NOWEB, ROW.kbdout, 1), [`${SWIFT | MOUSE | KBDOUT} ${NOWEB}`],
       'and runs beside a set: it takes IO2 $0B-$0E, in the REU\'s repeats');
   }
-  assert.deepEqual(stepsAny('tr-plus', 0, 0, 10, 1), ['0 0'], 'no row past u');
+  assert.deepEqual(stepsAny('tr-plus', 0, 0, ROW.dma, 2), [`0 ${TDMA}`, '0 0'], 'TDrive KERNAL DMA (d): a cfg bit, Off or On');
+  assert.deepEqual(stepsAny('tr-plus', TDRIVE | SWIFT, NOWEB, ROW.dma, 1), [`${TDRIVE | SWIFT} ${NOWEB | TDMA}`], 'and leaves the set alone');
+  assert.deepEqual(stepsAny('tr', 0, 0, ROW.dma, 1), ['0 0'], 'the TR has no TDrive KERNAL');
+  assert.deepEqual(run('tr-plus', [`saved ${TDRIVE} 0 ${TDMA} 0`]), [`${TDRIVE} ${TDMA}`], 'the DMA bit is saved in Cfg1');
+  assert.deepEqual(stepsAny('tr-plus', 0, 0, 11, 1), ['0 0'], 'no row past d');
 });
 
 test('only sets run on hardware are offered, unless untested ones are allowed', { skip }, () => {
@@ -179,33 +184,33 @@ test('only sets run on hardware are offered, unless untested ones are allowed', 
 
 test('the settings fields: Special IO On / Off, then each row in key order, each a fixed width', { skip }, () => {
   const size = Number(run('tr-plus', ['describesize'])[0]);
-  const widths = [3, 13, 3, 3, 3, 3, 6, 3, 3, 5, 3];
+  const widths = [3, 13, 3, 3, 3, 3, 6, 3, 3, 5, 3, 3];
   const parse = (line) => {
     const fields = [...line.matchAll(/"([^"]*)"/g)].map((m) => m[1]);
     assert.equal(Number(line.split(' ').at(-1)), size, 'the fields fill IOS_DescribeSize');
     assert.deepEqual(fields.map((f) => f.length), widths);
     return fields.map((f) => f.trimEnd());
   };
-  //                                                          a      h MIDI          i SwiftLink  j REU  k GeoRAM  l KRepl  m TDrive  n Debug  o Mouse  p untested  u KbdOut
+  //                                                          a      h MIDI          i SwiftLink  j REU  k GeoRAM  l KRepl  m TDrive  n Debug  o Mouse  p untested  u KbdOut  d DMA
   assert.deepEqual(parse(run('tr-plus', [`describe 1 ${TDRIVE | SWIFT} ${PASSPORT}`])[0]),
-    ['On', '--', 'Web', 'Off', '--', '--', 'Auto', 'Off', '--', 'Hide', '--'], 'beside a tested pair, only the REU and Debug keep it tested');
+    ['On', '--', 'Web', 'Off', '--', '--', 'Auto', 'Off', '--', 'Hide', '--', 'Off'], 'beside a tested pair, only the REU and Debug keep it tested');
   assert.deepEqual(parse(run('tr-plus', [`describe 1 ${TDRIVE | SWIFT} ${PASSPORT | ALLOW}`])[0]),
-    ['On', '--', 'Web', 'Off', '--', 'Off', 'Auto', 'Off', 'Off', 'Allow', 'Off']);
+    ['On', '--', 'Web', 'Off', '--', 'Off', 'Auto', 'Off', 'Off', 'Allow', 'Off', 'Off']);
   assert.deepEqual(parse(run('tr-plus', [`describe 1 ${MIDI | MOUSE | TDRIVE} ${PASSPORT | ALLOW}`])[0]),
-    ['On', 'Passport/Sent', '--', '--', '--', 'Off', 'Auto', 'Off', 'On', 'Allow', 'Off'], 'beside Kernal Replace the agent leaves Passport\'s registers alone');
+    ['On', 'Passport/Sent', '--', '--', '--', 'Off', 'Auto', 'Off', 'On', 'Allow', 'Off', 'Off'], 'beside Kernal Replace the agent leaves Passport\'s registers alone');
   assert.deepEqual(parse(run('tr-plus', [`describe 1 ${REU | KREPL | DEBUG} ${DATEL | ALLOW}`])[0]),
-    ['On', '--', 'Off', 'On', '--', 'On', 'Off', 'On', 'Off', 'Allow', 'Off'], 'beside the REU and Kernal Replace, TDrive as the agent');
+    ['On', '--', 'Off', 'On', '--', 'On', 'Off', 'On', 'Off', 'Allow', 'Off', 'Off'], 'beside the REU and Kernal Replace, TDrive as the agent');
   assert.deepEqual(parse(run('tr-plus', [`describe 1 ${SWIFT} ${NOWEB}`])[0])[2], 'On');
   assert.deepEqual(parse(run('tr-plus', [`describe 1 ${TDRIVE} ${TAGENT}`])[0])[6], 'Agent');
   assert.deepEqual(parse(run('tr', [`describe 0 ${TDRIVE} ${NAMESOFT}`])[0]),
-    ['Off', '--', '--', '--', '--', '--', 'Agent', 'Off', '--', 'Hide', '--']);
+    ['Off', '--', '--', '--', '--', '--', 'Agent', 'Off', '--', 'Hide', '--', '--']);
 });
 
 test('the settings page prints the ten fields where they fit on the line', { skip }, () => {
   const asm = fs.readFileSync(path.join(import.meta.dirname, '..', '..', 'C64', 'SettingsMenu', 'source', 'Pg_TRSettings.asm'),
     'utf8');
   const calls = [...asm.matchAll(/^(?:\+)?\s*\+MultiIOField\s+(\d+),\s*(\d+)/gm)].map((m) => [Number(m[1]), Number(m[2])]);
-  const widths = [3, 13, 3, 3, 3, 3, 6, 3, 3, 5, 3];
+  const widths = [3, 13, 3, 3, 3, 3, 6, 3, 3, 5, 3, 3];
   assert.equal(calls.length, widths.length);
   calls.forEach(([, col], i) => assert.ok(col + widths[i] <= 40, `field ${i} at column ${col}`));
   const seen = new Set();
