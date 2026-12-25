@@ -589,13 +589,14 @@ CPU6502_INLINE const uint8_t *Cpu6502Page(unsigned Page);
 CPU6502_INLINE bool Cpu6502PageIsRam(unsigned Page);
 #ifdef CPU6502_HOOKS
 // With CPU6502_HOOKS the includer also answers routines in C. A block decoded with a JSR or JMP
-// to a Target that Cpu6502HookAt names (1 to 127; 0 for none) runs Cpu6502HookRun there instead
-// of the routine: after the JSR's push (none for a JMP), with P whole, it runs the routine
-// through its RTS and returns the cycles that took on a real 6502, from the routine's first
-// instruction through the RTS; or 0, having changed nothing, and the 6502 then runs the routine
-// itself. Cpu6502HookAt runs only as a block is decoded.
+// to a Target that Cpu6502HookAt names (1 to 127; 0 for none) runs Cpu6502HookRun there instead:
+// with P whole, it does the JSR's push (none for a JMP, Id | $80), then runs the routine through
+// its RTS and returns the cycles that took on a real 6502, from the routine's first instruction
+// through the RTS; or returns 0 with PC at Target, the push done and nothing else changed, and
+// the 6502 then runs the routine itself. Pc is the JSR's or JMP's own. Cpu6502HookAt runs only
+// as a block is decoded.
 CPU6502_INLINE unsigned Cpu6502HookAt(uint16_t Target);
-static uint32_t Cpu6502HookRun(Cpu6502 *R, uint16_t Target, unsigned Id);
+static uint32_t Cpu6502HookRun(Cpu6502 *R, uint16_t Target, unsigned Id, uint16_t Pc);
 #endif
 
 static CPU6502_EXEC_FN __attribute__((unused, noinline)) void Cpu6502CacheFlush(Cpu6502Cache *C)
@@ -1037,25 +1038,13 @@ static CPU6502_FN __attribute__((unused, noinline)) Cpu6502Stop Cpu6502Run(Cpu65
 #ifdef CPU6502_HOOKS
                      case Cpu6502U_Hook:
                      {
-                        // the JSR's push, then the routine through its RTS, in C; on a decline the
-                        // JSR or JMP goes to the routine as it would
-                        if (!(U->Val & 0x80))
-                        {
-                           Cpu6502Push(&R, (uint8_t)((U->Pc + 2) >> 8));
-                           Cpu6502Push(&R, (uint8_t)(U->Pc + 2));
-                        }
                         Cpu6502 H = R;  // a copy, so no address of R escapes and it stays in registers
                         H.P = Cpu6502PWithNz(R.P, Nz);
-                        const uint32_t HookCy = Cpu6502HookRun(&H, U->Ea, U->Val & 0x7f);
-                        if (!HookCy)
-                        {
-                           R.PC = U->Ea;
-                           goto CacheOut;
-                        }
+                        const uint32_t HookCy = Cpu6502HookRun(&H, U->Ea, U->Val, U->Pc);
                         R = H;
                         Nz = Cpu6502NzFromP(R.P);
                         Cy += HookCy;
-                        if ((U->Val & 0x80) || C->Dirtied || R.PC != (uint16_t)(U->Pc + 3)) goto CacheOut;
+                        if (!HookCy || (U->Val & 0x80) || C->Dirtied || R.PC != (uint16_t)(U->Pc + 3)) goto CacheOut;
                         continue;
                      }
 #endif
