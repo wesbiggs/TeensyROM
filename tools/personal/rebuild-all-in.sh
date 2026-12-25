@@ -1,0 +1,83 @@
+#!/bin/bash
+# Rebuilds personal/all-in, Wes's own firmware with everything he is working on: tdrive (Multi IO and
+# TDrive), with the branches in BRANCHES merged in, then personal/tools (this script, the CI step
+# that fetches reSID, the rerere cache).
+#
+#   tools/personal/rebuild-all-in.sh              rebuild from origin's branches, test, leave it local
+#   tools/personal/rebuild-all-in.sh --push       the same, then force-push personal/all-in
+#   tools/personal/rebuild-all-in.sh --save-cache copy this clone's rerere resolutions into personal/tools
+#
+# Merges, never rebases, so a feature branch can move and the next rebuild picks it up. Conflicts
+# that rerere has seen resolve themselves (the cache in tools/personal/rr-cache seeds .git/rr-cache).
+# The generated C64 headers (TRMenuFiles/ROMs/*.h, Menu_Regs.i) never need resolving: they are
+# rebuilt from the merged sources at the end. A new conflict stops the run: resolve it, git add,
+# git commit, run the script again (rerere replays what you did), then --save-cache.
+set -euo pipefail
+cd "$(git rev-parse --show-toplevel)"
+
+BASE=tdrive
+BRANCHES=(feat/lightpen-on-multiio firmware/teensycpu-on-tdrive snoop/on-0.9.1 personal/tools)
+# TRCustomBasicCommands needs KickAssembler; leave it out where that can't be fetched
+SKIP_C64=${SKIP_C64:-}
+
+GENERATED='TRMenuFiles/ROMs/.*\.h$|Menu_Regs\.i$'
+CACHE=tools/personal/rr-cache
+
+save_cache() {
+  local tmp; tmp=$(mktemp -d)
+  git worktree add -q "$tmp" personal/tools
+  mkdir -p "$tmp/$CACHE"
+  for d in .git/rr-cache/*/; do
+    [ -f "$d/postimage" ] || continue
+    # skip the generated headers' entries: they are big and never needed
+    head -c 200 "$d/preimage" | grep -qE '_PRG_H|_BIN_H|^ *;' && continue
+    cp -r "$d" "$tmp/$CACHE/"
+  done
+  git -C "$tmp" add "$CACHE"
+  git -C "$tmp" diff --cached --quiet || git -C "$tmp" commit -q -m "tools: the rerere cache for personal/all-in"
+  git worktree remove "$tmp"
+  echo "Saved. Push personal/tools to keep it."
+}
+
+if [ "${1:-}" = "--save-cache" ]; then save_cache; exit 0; fi
+
+git diff --quiet && git diff --cached --quiet || { echo "The working tree has changes: commit or stash them first." >&2; exit 1; }
+git config rerere.enabled true
+git config rerere.autoupdate true
+git fetch -q origin
+
+mkdir -p .git/rr-cache
+seed=$(mktemp -d)
+if git cat-file -e "origin/personal/tools:$CACHE" 2>/dev/null; then
+  git archive "origin/personal/tools" "$CACHE" | tar -x -C "$seed"
+  cp -rn "$seed/$CACHE/." .git/rr-cache/
+fi
+
+git checkout -q -B personal/all-in "origin/$BASE"
+for b in "${BRANCHES[@]}"; do
+  echo "== merging $b"
+  if ! git merge -q --no-ff --no-edit "origin/$b"; then
+    for f in $(git diff --name-only --diff-filter=U | grep -E "$GENERATED" || true); do
+      git checkout --ours -- "$f" && git add "$f"
+    done
+    left=$(git diff --name-only --diff-filter=U)
+    if [ -n "$left" ]; then
+      echo "Not resolved by rerere:" >&2; echo "$left" >&2
+      echo "Resolve them, git add, git commit, then run this script again." >&2
+      exit 1
+    fi
+    git commit -q --no-edit
+  fi
+done
+
+echo "== rebuilding the C64 images"
+projects=$(node -e "const s=(process.argv[1]||'').split(',');console.log(require('./tools/c64-projects.json').projects.map(p=>p.name).filter(n=>!s.includes(n)).join(','))" "$SKIP_C64")
+node tools/build-c64.mjs --project "$projects" | tail -1
+git add -u
+git diff --cached --quiet || git commit -q -m "c64: rebuild the menu images from the merged sources"
+
+echo "== testing"
+npm test >/tmp/all-in-test.log 2>&1 || { grep -E '^not ok|^# (pass|fail)' /tmp/all-in-test.log; echo "Tests failed (log in /tmp/all-in-test.log)." >&2; exit 1; }
+grep -E '^# (pass|fail)' /tmp/all-in-test.log
+
+if [ "${1:-}" = "--push" ]; then git push -f origin personal/all-in; fi
