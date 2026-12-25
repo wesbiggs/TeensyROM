@@ -233,6 +233,9 @@ FASTRUN void isrPHI2()
             if (BigBufCount < BigBufSize-1) BigBufCount++; //last entry is scratch, rewritten once full
          }
       #endif
+      #ifdef FeatWriteSnoop
+         snoop_isr_late(&WriteSnoopHot, CycSinceLast); //teensyrom-snoop: count late interrupts (only on this late path)
+      #endif
    }
    
    DbgSnoopTap_Entry(CycSinceLast);
@@ -273,6 +276,12 @@ FASTRUN void isrPHI2()
    
 #ifdef Fab04_GlobalKernalReplace
    if (fKernRepl != NULL) if (fKernRepl(Address, R_Wn)) return;
+#endif
+
+#ifdef FeatWriteSnoop
+   //teensyrom-snoop: a write to a watched page; WriteSnoopTap waits for the data (nS_DataSetup)
+   //  only when the address is watched.  After the snoops above, so their timing is unchanged.
+   if (!R_Wn && WriteSnoopHot.page[Address >> 8]) WriteSnoopTap(Address);
 #endif
    
    while ((ARM_DWT_CYCCNT - StartCycCnt) < PLApropCyc);

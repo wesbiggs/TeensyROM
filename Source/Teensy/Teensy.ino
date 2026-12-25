@@ -90,6 +90,7 @@ void (*fSpecialBtnChange)(bool Up_nDn);    //Pointer to function called when Spe
    EthernetClient tcpClient;
 #endif
 
+#include "WriteSnoop.h"  //teensyrom-snoop: the ISR tap, needs Common_Defs.h and tcpClient above
 #include "MinimalBoot/Common/ISRs.c"
 extern "C" uint32_t set_arm_clock(uint32_t frequency);
 extern float tempmonGetTemp(void);
@@ -282,6 +283,9 @@ void loop()
 #ifdef Fab04_FullDMACapable
    if (usbHostTouch.TakeSwipeUp()) BtnPressed = true;  //a swipe up from a touch screen's bottom border: back to the TR menu
    TRMenuTouch();
+#endif
+#ifdef FeatWriteSnoop
+   WriteSnoopService(); //teensyrom-snoop: drain the capture ring, send frames
 #endif
    const uint8_t NewVidStd = RecheckVideoStd(VidStdRecheckNow);
    VidStdRecheckNow = false;

@@ -29,6 +29,7 @@ The copy tracks tag `tr-pin-f943c4b` in the fork, [SensoriumEmbedded/USBHost_t36
 **Local modifications** (reapply these when replacing the contents):
 
 - `utility/USBFilesystemFormatter.h`: `#include "USBHost_t36.h"` changed to `#include "../USBHost_t36.h"`. A quoted include is looked up next to the including file first, and inside `utility/` that finds nothing. As a normal library it then falls back to the library's own folder on the include path, but vendored into the sketch there is no such path. arduino-cli would then add Teensyduino's copy to find the header, and the link fails with multiple definitions.
+- teensyrom-snoop's patch (its phase 2, a USB audio dongle on the host port) adds `USBAudioOut.{h,cpp}`, `isochronous.h` and `isoaudio.{h,c}`, and in `ehci.cpp` the isochronous OUT engine (siTDs, at the end), its refill in `isr()`, and `add_qh_to_periodic_schedule` stepping past siTDs to the QH tree.
 
 ## License
 

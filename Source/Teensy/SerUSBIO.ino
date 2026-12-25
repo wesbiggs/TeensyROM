@@ -643,6 +643,11 @@ FLASHMEM void ProcessCommand()
          CmdChannel->println(PSTR("No REU on this board"));
          return;
    #endif
+   #ifdef FeatWriteSnoop
+      case WriteSnoopToken: //teensyrom-snoop: start/stop/status of the write capture (works while a program runs)
+         WriteSnoopCommand();
+         return;
+   #endif
       case ResetC64Token:   //Reset C64
          CmdChannel->println("Reset cmd received");  //UI looks for this string, do not change.
          BtnPressed = true;
