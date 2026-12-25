@@ -25,6 +25,7 @@
 #define IOSERVICES_H
 
 #include <stdint.h>
+#include "IOMailbox.h"   // the command mailbox at IO2 $3E-$3F, which the descriptor's claim in the map covers
 
 #ifndef PROGMEM   // the host tests
    #define PROGMEM
@@ -131,7 +132,7 @@ static const stcIOSService IOSServices[IOS_NumServices] =   // in bit order of a
    { "USB Mouse",      0,                                             IOSD_IO2 },
    { "TDrive KERNAL",  IOSR_SnoopOwner | IOSR_Drive,                  IOSD_IO1 | IOSD_IO2 },
    { "TDrive Agent",   IOSR_Drive,                                    IOSD_IO1 | IOSD_IO2 },
-   { "Descriptor",     0,                                             0 },   // bit 7: reserved in a set; in the IO map, Multi IO's descriptor
+   { "Descriptor",     0,                                             0 },   // bit 7: reserved in a set; in the IO map, Multi IO's descriptor and command mailbox
    { "Debug",          0,                                             0 },
    { "Kernal Replace", IOSR_SnoopOwner,                               0 },
    { "USB Kbd Out",    0,                                             IOSD_IO2 },
@@ -146,7 +147,8 @@ static const stcIOSService IOSServices[IOS_NumServices] =   // in bit order of a
 //   USB Mouse  the mouse alone, without the block device (MIO_MouseIO): IO2 $30-$37 (USBMouse.c), its ID "TRM" at $33-$35, which
 //              drivers read at $DF33 first (docs/TR_USB_Mouse.md)
 //   Descriptor IO2 $38-$3D, whatever the set (IOS_DescFill): 'T' 'R' say Multi IO runs, then the running set in the layout of
-//              EEPROM 4241-4244 for programs to read. $3E-$3F stay free
+//              EEPROM 4241-4244 for programs to read. Then $3E-$3F the command mailbox (IOMailbox.h), status and data, which
+//              Multi IO answers itself; the map holds all eight for the descriptor
 //   TDrive K.  reserved: IO1 $0A-$11 mailbox, IO2 $80-$FF window. No ID bytes of its own: its KERNAL looks for 'T' 'R' in the
 //              descriptor
 //   Agent      reserved: IO1 $0A-$FF the agent, IO2 $40-$47 mailbox, $80-$FF window. The agent is 246 bytes, all of IO1 from $0A,
@@ -161,8 +163,10 @@ static const stcIOSService IOSServices[IOS_NumServices] =   // in bit order of a
 #define IOS_KbdRegs   4
 #define IOS_DescBase  0x38   // IO2: Multi IO's descriptor
 #define IOS_DescRegs  6
+#define IOS_DescClaim (IOS_DescRegs + MBX_Regs)   // what the map holds for it: the descriptor and the mailbox after it
 #define IOS_DescSvc   7      // what owns it in the IO map: the bit a set keeps reserved, so no service has it
 #define IOS_DescRun   'T', 'R'
+static_assert(MBX_Base == IOS_DescBase + IOS_DescRegs, "the mailbox follows the descriptor");
 
 // The descriptor's six bytes for a running set: 'T' 'R', then the set and its cfg in the layout of EEPROM 4241-4244 (Mask1,
 // Mask2, Cfg1, Cfg2), with TDrive as it runs: Mask1 $20 for either TDrive, Cfg1 $20 (miocTDriveAgent) set when the agent runs and
@@ -209,7 +213,7 @@ static inline bool IOS_Take(uint8_t *Own, uint8_t Lo, uint8_t Hi, uint8_t s)
 static inline bool IOS_Map(IOSMask Mask, IOSCfg Cfg, uint8_t *Own1, uint8_t *Own2)
 {
    for (uint16_t a = 0; a < 256; a++) Own1[a] = Own2[a] = IOS_Free;
-   bool Ok = IOS_Take(Own2, IOS_DescBase, IOS_DescBase + IOS_DescRegs - 1, IOS_DescSvc);   // first, so nothing takes it
+   bool Ok = IOS_Take(Own2, IOS_DescBase, IOS_DescBase + IOS_DescClaim - 1, IOS_DescSvc);   // first, so nothing takes it
    if (Mask & mioMIDI)
    {
       switch (Cfg & miocMIDITypeMask)

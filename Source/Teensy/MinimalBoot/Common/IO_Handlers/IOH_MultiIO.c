@@ -14,6 +14,10 @@
 // Init order: SwiftLink before the REU, whose banks take what RAM2 is left; the REU before Kernal Replace, which re-stages its bus
 // snoop (InitHndlr_REU clears it). Kernal Replace shares the bus snoop with the REU through REUSnoopShare.c.
 //
+// The command mailbox at IO2 $3E-$3F (IOMailbox.h), after the descriptor: a C64 program sends $64xx commands to ProcessCommand()
+// as one more CmdChannel (MIO_MboxChannel), and reads the replies. Multi IO answers it with any set, as it does the descriptor,
+// and serves it last in its polling.
+//
 // Also here: MultiIO_Remap, which turns a menu program's Multi IO set (IOH_MIOSet up, enumMenuMIOSets) into the set it runs,
 // with the default set's Kernal Replace and Debug.
 // Included from IOHandlers.h after every service's handler (unity build, compiled as C++).
@@ -86,12 +90,99 @@ FASTRUN void IO2Hndlr_MultiIOTrace(uint8_t Address, bool R_Wn)
    MIO_Trace(Address, R_Wn, IOTLIO2, s != IOS_Free ? MIO_IO2Fn[s] : NULL);
 }
 
-// The descriptor at IO2 $38-$3D (IOS_DescIO2, IOServices.h): through the table, or before the one service of a page that has one
-FASTRUN static void MIO_DescIO(uint8_t Address, bool R_Wn) { IOS_DescIO2(Address, R_Wn); }
+// ---- The descriptor and the command mailbox ------------------------------------------------------------------------------------
+// The descriptor at IO2 $38-$3D (IOSDesc, IOServices.h), then the mailbox at $3E-$3F (IOMailbox.h): through the table, or before
+// the one service of a page that has one, with the one compare the descriptor alone took.
+static stcMailbox MIO_Mbox;   // plain static (DTCM): the ISR reads and writes it
+
+// True when Address (an IO2 offset) is the descriptor's or the mailbox's, and answers it
+FASTRUN static inline bool MIO_DescMboxIO2(uint8_t Address, bool R_Wn)
+{
+   const uint8_t r = (uint8_t)(Address - IOS_DescBase);
+   if (r >= IOS_DescClaim) return false;
+   if (r < IOS_DescRegs)
+   {
+      if (R_Wn) DataPortWriteWaitLog(IOSDesc[r]);   // writes to the descriptor do nothing
+   }
+   else if (R_Wn)
+   {
+      if (Address == MBX_StatusReg) DataPortWriteWaitLog(Mbx_Status(&MIO_Mbox));
+      else { DataPortWriteWaitLog(Mbx_ReplyPeek(&MIO_Mbox)); Mbx_ReplyTaken(&MIO_Mbox); }
+   }
+   else
+   {
+      const uint8_t Data = DataPortWaitRead();
+      if (Address == MBX_DataReg) Mbx_CmdPut(&MIO_Mbox, Data);
+      else Mbx_Clear(&MIO_Mbox);
+   }
+   return true;
+}
+
+FASTRUN static void MIO_DescIO(uint8_t Address, bool R_Wn) { MIO_DescMboxIO2(Address, R_Wn); }
 
 FASTRUN void IO2Hndlr_MultiIODesc(uint8_t Address, bool R_Wn)
 {
-   if (!IOS_DescIO2(Address, R_Wn)) MIO_IO2Sole(Address, R_Wn);
+   if (!MIO_DescMboxIO2(Address, R_Wn)) MIO_IO2Sole(Address, R_Wn);
+}
+
+// The mailbox as a CmdChannel, so ProcessCommand() and what it calls read and reply through it as they do over USB or TCP
+extern Stream *CmdChannel;
+void ProcessCommand();
+bool SerialAvailabeTimeout();
+void SendU16(uint16_t SendVal);
+static_assert(MBX_Allowed(ResetC64Token & 0xFF) && MBX_Allowed(VersionInfoToken & 0xFF) && MBX_Allowed(LaunchFileToken & 0xFF),
+              "the commands the mailbox passes on");
+static_assert(!MBX_Allowed(C64PauseOnToken & 0xFF) && !MBX_Allowed(C64PauseOffToken & 0xFF), "no pause from the C64");
+
+class MIOMboxStream : public Stream
+{
+public:
+   int available() override { return Mbx_CmdCount(&MIO_Mbox); }
+   int read() override { return Mbx_CmdGet(&MIO_Mbox); }
+   int peek() override { return Mbx_CmdPeek(&MIO_Mbox); }
+   void flush() override {}
+   size_t write(uint8_t b) override
+   {  // a full ring waits a little for the C64 to read, then drops the rest until the C64 clears the mailbox
+      if (Mbx_ReplyPut(&MIO_Mbox, b)) return 1;
+      if (MIO_Mbox.LoopFlags & MBX_Lost) return 1;
+      const uint32_t Start = millis();
+      while (millis() - Start < 50) if (Mbx_ReplyPut(&MIO_Mbox, b)) return 1;
+      Mbx_ReplyLost(&MIO_Mbox);
+      return 1;
+   }
+   using Print::write;
+};
+static MIOMboxStream MIO_MboxChannel;
+
+// From PollingHndlr_MultiIO, last: a launch or a reset from here frees what the services hold (RemoteLaunch), so nothing of theirs
+// may run after it in this poll. Only two-byte $64xx tokens (a stray single letter, such as 'e', which resets the EEPROM over
+// USB, is dropped), and of those only what MBX_Allowed passes; the rest get FailToken and the bytes after them are dropped.
+// CmdChannel goes back to what it was, so the menu's own messages after a reset don't wait on the C64.
+FLASHMEM static void MIO_MboxService()
+{
+   if (!Mbx_Poll(&MIO_Mbox)) return;
+   Stream *Was = CmdChannel;
+   CmdChannel = &MIO_MboxChannel;
+   while (Mbx_Poll(&MIO_Mbox))
+   {
+      if (Mbx_CmdGet(&MIO_Mbox) != (ResetC64Token >> 8)) continue;   // $64, the first byte of every token
+      Mbx_SetBusy(&MIO_Mbox, true);
+      if (!SerialAvailabeTimeout()) { Mbx_SetBusy(&MIO_Mbox, false); break; }   // it replied FailToken, "Timeout!"
+      const uint8_t Lo = (uint8_t)Mbx_CmdPeek(&MIO_Mbox);
+      if (MBX_Allowed(Lo))
+      {
+         Serial.printf(PSTR("C64 mailbox: command $64%02X\n"), Lo);
+         ProcessCommand();
+      }
+      else
+      {
+         Mbx_CmdDrop(&MIO_Mbox);   // the token and anything sent after it, which would otherwise run as commands of their own
+         SendU16(FailToken);
+         CmdChannel->printf(PSTR("Not from the C64: $64%02X\n"), Lo);
+      }
+      Mbx_SetBusy(&MIO_Mbox, false);
+   }
+   CmdChannel = Was;
 }
 
 #ifdef Fab04_REU
@@ -131,6 +222,7 @@ FLASHMEM void InitHndlr_MultiIO()
    const IOSMask Mask = MultiIOMask;   // a running set
    const IOSCfg  Cfg = MultiIOCfg;
    MIO_Running = 0;
+   Mbx_Init(&MIO_Mbox);
    IOHndlr_MultiIO.CycleHndlr = NULL;
    IOHndlr_MultiIO.IO1Hndlr = &IO1Hndlr_MultiIO;
    IOHndlr_MultiIO.IO2Hndlr = &IO2Hndlr_MultiIO;
@@ -244,6 +336,7 @@ FLASHMEM void PollingHndlr_MultiIO()
 #ifdef USB_MIDI_SERIAL_KEYBOARD
    if (Mask & mioUSBKbdOut) PollingHndlr_UsbKbd();
 #endif
+   MIO_MboxService();   // last (MIO_MboxService)
 }
 
 // ---- The saved set and the settings page -------------------------------------------------------------------------------------

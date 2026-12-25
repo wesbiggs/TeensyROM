@@ -77,7 +77,8 @@ IO map, offsets in IO1 ($DE00) and IO2 ($DF00), following the Multi IO layout (a
 | GeoRAM | $00-$FF window | $80-$FF page registers |
 | USB Mouse | none | $30-$37, ID `TRM` at $33-$35 |
 | USB Keyboard Out | none | $0B-$0E ([USB_Keyboard.md](USB_Keyboard.md)), where the REU only repeats |
-| Multi IO descriptor | none | $38-$3D, whatever the set (below); $3E-$3F free |
+| Multi IO descriptor | none | $38-$3D, whatever the set (below) |
+| Multi IO command mailbox | none | $3E-$3F, whatever the set (below) |
 | TDrive (reserved) | $0A-$FF | $40-$47, $80-$FF |
 | Kernal Replace, Debug | none | none |
 
@@ -97,7 +98,58 @@ Multi IO answers six bytes at IO2 `$DF38-$DF3D` with any set, so a program can t
 
 The four bytes mirror the set that runs, in the EEPROM's layout, so they match EEPROM 4241-4244 in the usual case. They differ where what runs differs from what is saved: a menu program's own set, and a C128 launch without Kernal Replace. Writes do nothing.
 
-In an IO2 page where one service answers (other than the REU, above), Multi IO still goes straight to that service's handler, past one compare for the descriptor's six addresses (`IO2Hndlr_MultiIODesc`).
+In an IO2 page where one service answers (other than the REU, above), Multi IO still goes straight to that service's handler, past one compare for the descriptor's and the mailbox's eight addresses (`IO2Hndlr_MultiIODesc`).
+
+### The command mailbox
+
+Right after the descriptor, two registers let a C64 program send the TR the same two-byte `$64xx` commands it takes over USB serial, USB host serial and TCP, and read the replies (`IO_Handlers/IOMailbox.h`; Travis's layout, Dec 24 2026). Multi IO answers them with any set, as it does the descriptor. They go to the same `ProcessCommand()`: the mailbox is one more `CmdChannel`, so the tokens and the replies are the ones in [ControlComms.md](ControlComms.md), with two-byte tokens and replies low byte first (AckToken $64CC reads $CC, $64).
+
+| Address | Read | Write |
+|---|---|---|
+| `$DF3E` | status: `$A0` with nothing pending, plus the bits below | any value: clear both directions and the lost bit |
+| `$DF3F` | the next reply byte, `$00` when there is none | the next command byte |
+
+| Status bit | Means |
+|---|---|
+| `$01` | a reply byte is waiting at `$DF3F` |
+| `$02` | the command ring is full: wait before writing the next byte |
+| `$04` | the TR is working on a command; more of its reply may come |
+| `$08` | a byte was lost (a command byte written while full, or a reply byte the C64 didn't read in time) until the next clear |
+
+The top nibble always reads `$A`, so `$DF38`=`T`, `$DF39`=`R` and `$DF3E & $F0 = $A0` tell a program that this build has the mailbox. Each ring holds 127 bytes; the TR polls the mailbox every pass of its main loop and drops a reply byte only after waiting 50 ms for the C64 to make room.
+
+Only `$64xx` tokens are taken: any other byte where a token should start is dropped, so a stray `e` can't reset the EEPROM as it would over USB. Of those, the mailbox passes on what `ProcessCommand()` already answers while a Special IO runs and that makes sense from the C64 itself (`MBX_Allowed`):
+
+| Token | Does |
+|---|---|
+| `$64EE` ResetC64Token | back to the TR menu, as the menu button does; replies "Reset cmd received" |
+| `$6476` VersionInfoToken | replies AckToken, then the build info as text |
+| `$6444` LaunchFileToken | replies AckToken; then send the drive type (0 USB, 1 SD, 2 TR) and the path, zero-terminated; AckToken again and the file launches |
+
+Every other token gets FailToken ($9B7F) and "Not from the C64", and whatever was sent after it is dropped: pause (the C64 couldn't un-pause itself), the DMA and REU transfers (into or behind the program asking), and the rest, which answer "Busy!" over USB while a Special IO runs anyway.
+
+A minimal sender and reader. Every command the mailbox takes replies, so wait for the first reply byte before treating a clear busy bit as the end: the TR sets busy only once its main loop has read the first byte.
+
+```
+send:   lda $df3e
+        and #$02       ; command ring full?
+        bne send
+        stx $df3f      ; the command byte, from X
+        rts
+
+reply:  lda $df3e
+        lsr            ; bit 0, a reply byte waiting, into carry
+        bcc idle
+        lda $df3f      ; the next reply byte: keep it
+        jmp reply
+idle:   and #$02       ; the busy bit, shifted down one
+        bne reply      ; still working: more may come
+        rts
+```
+
+Each read of `$DF3F` takes a byte, so read it once per byte with `LDA $DF3F`, never with `INC` or another read-modify-write, which reads it twice.
+
+The commands run from Multi IO's polling, after every service's own (`MIO_MboxService`): a launch or a reset frees what the services hold, so nothing of theirs runs after it in that pass. Socket functions and a wider command set can come later through the same two registers.
 
 ## Tested sets
 

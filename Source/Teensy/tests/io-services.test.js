@@ -281,10 +281,10 @@ test('the IO map agrees with the registers the handlers answer, and keeps TDrive
   assert.ok(set.filter((r) => r.service === 'SwiftLink').every((r) => r.hi < mbox));
   const desc = sourceHex('IO_Handlers/IOServices.h', 'IOS_DescBase');
   assert.deepEqual(set.filter((r) => r.service === 'REU'), [{ page: 'IO2', lo: 0, hi: desc - 1, service: 'REU' },
-    { page: 'IO2', lo: desc + 6, hi: win - 1, service: 'REU' }], 'the REU\'s repeats leave the descriptor alone');
-  // the descriptor, whatever the set: IO2 $38-$3D
+    { page: 'IO2', lo: desc + 8, hi: win - 1, service: 'REU' }], 'the REU\'s repeats leave the descriptor and the mailbox alone');
+  // the descriptor and the command mailbox after it (IOMailbox.h), whatever the set: IO2 $38-$3D, then $3E-$3F
   for (const [board, s] of [['tr-plus', 0], ['tr-plus', KERNAL | SWIFT | REU], ['tr', AGENT | MOUSE], ['tr-plus', GEORAM | MOUSE]]) {
-    assert.deepEqual(runs(board, s).filter((r) => r.service === 'Descriptor'), [{ page: 'IO2', lo: desc, hi: desc + 5, service: 'Descriptor' }], `set ${s}`);
+    assert.deepEqual(runs(board, s).filter((r) => r.service === 'Descriptor'), [{ page: 'IO2', lo: desc, hi: desc + 7, service: 'Descriptor' }], `set ${s}`);
   }
   assert.equal(first(runs('tr', AGENT), 'TDrive Agent', 'IO1'), agent);
   const agentSet = runs('tr', AGENT | MIDI, PASSPORT);
