@@ -197,8 +197,9 @@ over, and one BASIC's ROM is banked over.
 
 On the host model the miner's demo reaches its winning nonce in the same cycle count, with the
 same RAM, with 42% fewer 6502 instructions: about 10 million calls at 16 instructions each.
-It runs about 1.25 to 1.35 times as fast there; the TR+ is yet to be measured. A command's profile on USB serial lists
-the calls and declines of each routine, and the run cache's decodes and flushes.
+It runs about 1.25 to 1.35 times as fast there; the TR+ is yet to be measured. On the TR+ the ports
+run from flash (`CC65_RT_FN`): in ITCM their 5 KB crossed a bank. A command's profile on USB serial
+lists the calls and declines of each routine, and the run cache's decodes and flushes.
 
 ## Results
 
