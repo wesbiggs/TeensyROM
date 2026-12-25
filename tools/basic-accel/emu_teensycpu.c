@@ -187,6 +187,8 @@ int main(int argc, char **argv)
    }
    MountWith(Prg, PrgLen);
    TeensyCPU.V = &V;
+   const uint8_t Desc[TEENSY_CPU_DESC_REGS] = { 'T', 'R', 0x20, 0, 0, 0 };   // TDrive KERNAL alone, as IOS_DescFill gives it
+   memcpy(TeensyCPU.Desc, Desc, sizeof Desc);
    static uint8_t DmaBuf[2048];
    if (Dma) vio_set_dma(&V, DmaWrite, TeensyCPUDmaRead, NULL, DmaBuf, sizeof DmaBuf);
    BasicEmuInit(NULL, Basic, Kernal, Chargen, (1u << BasicEmuHook_Count) - 1);

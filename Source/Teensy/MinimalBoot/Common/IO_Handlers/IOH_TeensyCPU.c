@@ -436,6 +436,7 @@ FLASHMEM void InitHndlr_TeensyCPU()
       vio_publish_devices(vio);
    }
    TD_AltButtonInit();
+   IOS_DescFill(IOSDesc, iosTDriveKernal, 0);   // TDrive's KERNAL, which the 6502 runs here and the 6510 when a program goes back to it
    tdDrivePoll = &PollingHndlr_TeensyCPU;
    TeensyCPU_Stop();                // nothing held: a launch starts from the TR menu
    tcpuState = TCPU_Waiting;          // the C64 is still in the launch handshake
@@ -601,6 +602,7 @@ FLASHMEM static __attribute__((noinline)) void TCPU_Start()  // noinline: BasicE
 #endif
    TeensyCPU.V = vio;
    TeensyCPU.Commands = 0;
+   memcpy(TeensyCPU.Desc, IOSDesc, sizeof TeensyCPU.Desc);   // as InitHndlr_TeensyCPU filled it
    memset(tcpuCia, 0, sizeof tcpuCia);
    tcpuIcr = tcpuIcrMask = 0;
    tcpuFlushAtuS = micros();

@@ -3,8 +3,8 @@
 // TeensyCPU's own part, between BasicEmu.h and TDrive's drive (tdrive_io.h):
 // IOH_TeensyCPU.c runs it on the TR+, tools/basic-accel/emu_teensycpu.c on the host.
 //
-// The KERNAL is TDrive's (TD_KernalPatch over the C64's own). Its mailbox ($DE10-$DE1A) and window
-// ($DF80-$DFFF) are answered here, from C, and a command is done before the KERNAL reads STAT, so
+// The KERNAL is TDrive's (TD_KernalPatch over the C64's own). Its mailbox ($DE0A-$DE11), window
+// ($DF80-$DFFF) and Multi IO's descriptor ($DF38-$DF3D) are answered here, from C, and a command is done before the KERNAL reads STAT, so
 // a LOAD or SAVE on TDrive's devices never hands the bus back to the 6510. Nothing else answers
 // IO1 or IO2.
 //
@@ -18,7 +18,9 @@
 #ifndef TEENSY_CPU_H
 #define TEENSY_CPU_H
 
-#define TEENSY_CPU_MBOX 0xde10                     // TD_MboxBase in IOH_TDrive.c
+#define TEENSY_CPU_MBOX 0xde0a                     // TD_MboxBase in IOH_TDrive.c, the Multi IO layout's spot
+#define TEENSY_CPU_DESC 0xdf38                     // Multi IO's descriptor (IOS_DescBase in IOServices.h)
+#define TEENSY_CPU_DESC_REGS 6
 #define TEENSY_CPU_WINDOW (0xdf00 + VIO_WIN_OFS)
 #define TEENSY_CPU_MAIN 0xa480                     // BASIC's main loop, where it asks for a line
 #define TEENSY_CPU_LINE 0xa486                     // the main loop, just after INLIN took the line
@@ -31,6 +33,7 @@ typedef struct {
    uint8_t LineByte;   // and at TEENSY_CPU_LINE, while LineTrap
    bool LineTrap;
    uint32_t Commands;  // mailbox commands answered
+   uint8_t Desc[TEENSY_CPU_DESC_REGS];   // what the descriptor answers, filled by the includer (IOS_DescFill on the TR+)
 } TeensyCPUState;
 
 static TeensyCPUState TeensyCPU;
@@ -53,16 +56,22 @@ static BASIC_EMU_FN __attribute__((unused)) bool TeensyCPUSetPal(uint8_t Kernal[
    return true;
 }
 
-// The patched cold start asks for the TR menu once it reads both ID registers. ID1 reads as the
-// floating bus until BASIC is up, so a SYS 64738 from then on leaves, as under the TDrive
-// handler; ID0 alone is the KERNAL's test that the drive is there.
+// The patched cold start asks for the TR menu once the descriptor reads "TR" (rst_hook in
+// teensyrom-tdrive's patches/tdrive.s). The "R" reads as the floating bus ($DF, the last byte
+// IO2 held) until BASIC is up, so a SYS 64738 from then on leaves, as under the TDrive handler;
+// the "T" alone is the KERNAL's test that the drive is there (td_here).
 CPU6502_INLINE bool TeensyCPURead(uint16_t Addr, uint8_t *Value)
 {
    if (Addr < 0xde00 || Addr >= 0xe000) return false;
    if (Addr >= TEENSY_CPU_MBOX && Addr < TEENSY_CPU_MBOX + VIO_NREGS)
    {
       uint8_t Off = (uint8_t)(Addr - TEENSY_CPU_MBOX);
-      *Value = (Off == VIO_ID1 && !TeensyCPU.Booted) ? 0xde : vio_io1_read(TeensyCPU.V->h, Off);
+      *Value = vio_io1_read(TeensyCPU.V->h, Off);
+   }
+   else if (Addr >= TEENSY_CPU_DESC && Addr < TEENSY_CPU_DESC + TEENSY_CPU_DESC_REGS)
+   {
+      uint8_t Off = (uint8_t)(Addr - TEENSY_CPU_DESC);
+      *Value = (Off == 1 && !TeensyCPU.Booted) ? 0xdf : TeensyCPU.Desc[Off];
    }
    else if (Addr >= TEENSY_CPU_WINDOW) *Value = vio_io2_read(TeensyCPU.V->h, (uint8_t)(Addr - TEENSY_CPU_WINDOW));
    else *Value = 0xde;

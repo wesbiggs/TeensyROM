@@ -55,7 +55,7 @@ TR menu, as it does from TDrive.
   I/O there, so a DMA write would reach the chip instead.
 - **I/O goes to the bus** (`$D000-$DFFF` while the emulated port maps it in), one DMA access for
   each the 6502 makes. A read-modify-write on I/O writes the old value first, as the NMOS part
-  does (`INC $D019` relies on it). TDrive's mailbox (`$DE10-$DE1A`) and window (`$DF80-$DFFF`)
+  does (`INC $D019` relies on it). TDrive's mailbox (`$DE0A-$DE11`), Multi IO's descriptor (`$DF38-$DF3D`) and window (`$DF80-$DFFF`)
   are answered from C; nothing else answers IO1 or IO2.
 - **The 6510's port** (`$00/$01`) is inside the CPU, where DMA cannot reach, so the banking is
   modeled.
