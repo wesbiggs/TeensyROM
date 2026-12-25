@@ -104,8 +104,14 @@ jobs:
           # instead of growing with every past revision.
           evict-old-files: job
 
+      # personal/all-in: reSID 0.16 (GPL-2.0-or-later) is fetched at a pinned commit, never committed;
+      # WriteSnoop.ino builds the SID emulator in when Source/Teensy/src/reSID/ is there, which makes
+      # the images GPL-2.0-or-later as a whole.
+      - name: Fetch reSID
+        run: python3 tools/snoop/fetch_resid.py --tree .
+
       - name: Build ${{ matrix.target }}
-        run: npm run build:${{ matrix.target }} -- ${{ env.USE_CCACHE == 'true' && '--ccache' || '' }}
+        run: npm run build:${{ matrix.target }} -- --tag all ${{ env.USE_CCACHE == 'true' && '--ccache' || '' }}
 
       # No firmware hex carries an extension host: a host is installed onto a board, never
       # shipped inside its firmware. The hex is decoded and every byte in it must sit below
