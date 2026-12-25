@@ -2,7 +2,7 @@
 
 Prototype. Special IO is now **On** or **Off**. While it is On, the services picked on the settings page run together, as one handler (Multi IO). The picks are a set in EEPROM, one bit per service, so a new combination needs no new handler.
 
-TDrive isn't on this branch. Its bit, its cfg bits, its EEPROM bytes and its IO registers are kept for it (marked reserved below), so TDrive can be added as one more service without moving anything; until then no board offers it and the page has no row for it.
+TDrive isn't on this branch. A mask bit, cfg bits, EEPROM bytes and IO registers are reserved for it (marked below), so it can be added as one more service without moving anything. Until then no board offers it and the page has no row for it.
 
 ## On the settings page
 
@@ -41,12 +41,12 @@ Wes's layout (Dec 22 2026). EEPROM 4235-4240 belong to MPE.TRH.
 |---|---|---|
 | 4241 | `eepAdMultiIOMask1` | $01 MIDI, $02 SwiftLink, $04 REU (TR+), $08 GeoRAM, $10 USB Mouse In; $20 TDrive (reserved for it); $C0 reserved |
 | 4242 | `eepAdMultiIOMask2` | $01 Debug, $02 Kernal Replace (TR+), $04 USB Keyboard Out; $F8 reserved |
-| 4243 | `eepAdMultiIOCfg1` | $07 MIDI: 0 Datel/Siel, 1 Sequential, 2 Passport/Sent, 3 Namesoft IRQ, 4-7 reserved. $18 SwiftLink: 0 Turbo/Modem with the browser, $08 no browser, $10/$18 reserved. $E0 reserved for TDrive: $20 always use the agent on a C64, $40 DMA, $80 reserved |
+| 4243 | `eepAdMultiIOCfg1` | $07 MIDI: 0 Datel/Siel, 1 Sequential, 2 Passport/Sent, 3 Namesoft IRQ, 4-7 reserved. $18 SwiftLink: 0 Turbo/Modem with the browser, $08 no browser, $10/$18 reserved. $E0 reserved for TDrive |
 | 4244 | `eepAdMultiIOCfg2` | $0F REU / GeoRAM size: 0 autosize, 7-14 = 128 KB-16 MB (2^(10+value) bytes), 1-6 and 15 unused. $80 untested sets allowed (key p) for now, since the layout gives it no bit yet. $70 reserved |
-| 4245 | `eepAdTDriveSD` | reserved for TDrive: $1F device number of the SD unit, 0 automatic or 8-30; $E0 reserved |
-| 4246 | `eepAdTDriveUSB` | reserved for TDrive: the same for the USB unit |
+| 4245 | `eepAdTDriveSD` | reserved for TDrive |
+| 4246 | `eepAdTDriveUSB` | reserved for TDrive |
 
-In the firmware the two mask bytes are one 16-bit `IOSMask` (`RegMultiIOBits` in Menu_Regs.h) and the two cfg bytes one `IOSCfg` (`RegMultiIOCfgMasks`). TDrive's one bit would run as TDrive KERNAL on a TR+ C64, or as the agent when $20 is set, when Kernal Replace is in the set, or on a TR (`IOS_Run`, kept for it); the running set would keep the agent in bit 6, which the stored layout reserves. No board offers the bit on this branch, so a set saved with it runs nothing.
+In the firmware the two mask bytes are one 16-bit `IOSMask` (`RegMultiIOBits` in Menu_Regs.h) and the two cfg bytes one `IOSCfg` (`RegMultiIOCfgMasks`). No board offers TDrive's bit on this branch, so a set saved with it runs nothing.
 
 SwiftLink without the browser takes a 64 KB queue and refuses ATBROWSE, which leaves the RAM to the REU; with it (and for the SwiftLink Special IO and menu programs) it takes its 320 KB queue and the browser's buffers, as today. 64 KB is a guess, not yet measured. In both cases SwiftLink now reads from the network only what its queue has room for, so a full queue holds the host back instead of dropping bytes. The REU and GeoRAM take the saved size where one is set, never more than the board allows (512 KB here); autosize takes what RAM the rest of the set leaves.
 
@@ -58,14 +58,14 @@ The bytes are always read through `IOS_SavedMask` / `IOS_SavedCfg`: a reserved o
 
 Possible sets are Wes's IO register compatibility list, as `eepAdMultiIOMask1` values in one table (`IOSPossibleSets`), so the check stays generic:
 
-- Any MIDI + any of {Mouse, TDrive}. The REU shares the IRQ line (MIDI and the REU each clear it without asking the other), so it is out.
-- SwiftLink + any of {REU, Mouse, TDrive}.
-- Any of {REU, Mouse, TDrive}.
+- Any MIDI + the Mouse. The REU shares the IRQ line (MIDI and the REU each clear it without asking the other), so it is out.
+- SwiftLink + any of {REU, Mouse}.
+- Any of {REU, Mouse}.
 - GeoRAM + the Mouse.
 
-TDrive's sets stay in the table for when it is added; no board offers its bit here. Passport MIDI could sit beside SwiftLink too, but that would need the MIDI type in the check, so it is left out. The second byte's services fit any of these: Debug answers no register, USB Keyboard Out sits in the REU's repeats, and Kernal Replace would make TDrive the agent.
+The table also keeps these sets with TDrive's reserved bit added; no board offers it here. Passport MIDI could sit beside SwiftLink too, but that would need the MIDI type in the check, so it is left out. The second byte's services fit any of these: Debug answers no register, USB Keyboard Out sits in the REU's repeats, and Kernal Replace serves the KERNAL through the bus snoop.
 
-A listed set must also fit the IO map as the handlers answer today (`IOS_Fits` on the running set: no register answered twice, nothing only one service can hold taken twice). The bus snoop (Kernal Replace owns it, as TDrive KERNAL would, the REU borrows it, `REUSnoopShare.c` chains the owner and the REU), the per-cycle callback and NMI (SwiftLink), the IRQ (MIDI, the REU), the RAM banks and the special button (REU, GeoRAM) and the drive (the two TDrives) each go to one service.
+A listed set must also fit the IO map as the handlers answer today (`IOS_Fits` on the running set: no register answered twice, nothing only one service can hold taken twice). The bus snoop (Kernal Replace owns it, the REU borrows it, `REUSnoopShare.c` chains the owner and the REU), the per-cycle callback and NMI (SwiftLink), the IRQ (MIDI, the REU), the RAM banks and the special button (REU, GeoRAM) and the drive (reserved for TDrive) each go to one service.
 
 IO map, offsets in IO1 ($DE00) and IO2 ($DF00), following the Multi IO layout (adapted from Kelly's doc):
 
@@ -78,11 +78,10 @@ IO map, offsets in IO1 ($DE00) and IO2 ($DF00), following the Multi IO layout (a
 | USB Mouse | none | $30-$37, ID `TRM` at $33-$35 |
 | USB Keyboard Out | none | $0B-$0E ([USB_Keyboard.md](USB_Keyboard.md)), where the REU only repeats |
 | Multi IO descriptor | none | $38-$3D, whatever the set (below); $3E-$3F free |
-| TDrive KERNAL (reserved) | $0A-$11 mailbox | $80-$FF window |
-| TDrive Agent (reserved) | $0A-$FF, its code | $40-$47 mailbox, $80-$FF window |
+| TDrive (reserved) | $0A-$FF | $40-$47, $80-$FF |
 | Kernal Replace, Debug | none | none |
 
-Every listed set fits this map. TDrive's rows are the registers kept for it (teensyrom-tdrive's layout): the agent's code is 246 bytes, which fills IO1 from $0A to $FF, so its mailbox sits in unclaimed IO2 at $40-$47, not beside the KERNAL build's. Both mailboxes are 8 registers, with no ID bytes of their own: TDrive finds Multi IO by the descriptor.
+Every listed set fits this map. TDrive's row is the registers reserved for it.
 
 ### The descriptor
 
@@ -96,15 +95,13 @@ Multi IO answers six bytes at IO2 `$DF38-$DF3D` with any set, so a program can t
 | `$DF3C` | Cfg1, as EEPROM 4243 |
 | `$DF3D` | Cfg2, as EEPROM 4244 |
 
-The four bytes mirror the set that runs, in the EEPROM's layout, so they match EEPROM 4241-4244 in the usual case. They differ where what runs differs from what is saved: a menu program's own set, and a C128 launch without Kernal Replace. With TDrive, Cfg1 $20 would be set when the agent runs and clear when TDrive KERNAL does (`IOS_DescFill` already does this). Writes do nothing.
-
-TDrive, once added, finds Multi IO here in place of its own ID bytes.
+The four bytes mirror the set that runs, in the EEPROM's layout, so they match EEPROM 4241-4244 in the usual case. They differ where what runs differs from what is saved: a menu program's own set, and a C128 launch without Kernal Replace. Writes do nothing.
 
 In an IO2 page where one service answers (other than the REU, above), Multi IO still goes straight to that service's handler, past one compare for the descriptor's six addresses (`IO2Hndlr_MultiIODesc`).
 
 ## Tested sets
 
-What fits is what could run. Only sets someone has run on hardware are offered by default (`IOS_SetStatus`: bit 0 possible, bit 1 tested; `IOS_Allowed`): no service or one, and the sets in `IOSTestedSets` for each board. Debug only logs, so it doesn't count. No set of two or more services has been run on hardware yet, so both lists are empty for now (the sets TDrive 0.9.0.80/81 shipped come back with TDrive). With key p at Allow (`miocAllowUntested`, the top bit of `eepAdMultiIOCfg2`) every possible set is offered. The settings page, the saved set and menu launches all go by it, so a set comes apart only in tested steps. Add a set to the list once it has run on that board.
+What fits is what could run. Only sets someone has run on hardware are offered by default (`IOS_SetStatus`: bit 0 possible, bit 1 tested; `IOS_Allowed`): no service or one, and the sets in `IOSTestedSets` for each board. Debug only logs, so it doesn't count. No set of two or more services has been run on hardware yet, so both lists are empty for now. With key p at Allow (`miocAllowUntested`, the top bit of `eepAdMultiIOCfg2`) every possible set is offered. The settings page, the saved set and menu launches all go by it, so a set comes apart only in tested steps. Add a set to the list once it has run on that board.
 
 ## How Multi IO runs
 
@@ -120,5 +117,5 @@ Menu entries that need a Special IO name a set (`MIO_SwiftLink`, `MIO_MIDIDatel`
 
 ## Not covered yet
 
-- TDrive: its row on the page, its handlers and its menu programs (TDrive Config, CCGMS with the drive) come with the tdrive branch.
+- TDrive: its row on the page, its handlers and its menu programs come with the tdrive branch.
 - The cartridge services stay separate.
