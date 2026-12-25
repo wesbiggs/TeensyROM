@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // The "Multi IO" Special IO: the services the TeensyROM emulates beside the menu (MIDI, SwiftLink, the REU, GeoRAM, Kernal
-// Replace, TDrive, Debug, the USB mouse), run together as one set. With None it is all the Special IO list holds, so the settings
-// page shows it as Special IO On / Off (key a), and keys h-p set each service. The set is two bytes in EEPROM (eepAdMultiIOMask1
+// Replace, TDrive, Debug, the USB mouse, TeensyCPU), run together as one set. With None it is all the Special IO list holds, so the settings
+// page shows it as Special IO On / Off (key a), and keys h-p and t set each service. The set is two bytes in EEPROM (eepAdMultiIOMask1
 // and eepAdMultiIOMask2, RegMultiIOBits in Menu_Regs.h), its settings two more (eepAdMultiIOCfg1 and eepAdMultiIOCfg2,
 // RegMultiIOCfgMasks: the MIDI type, whether SwiftLink has the browser, how TDrive runs, the REU / GeoRAM size, whether untested
 // sets are allowed).
@@ -30,7 +30,7 @@
 typedef uint16_t IOSMask;      // RegMultiIOBits: a picked set (eepAdMultiIOMask1/2), or a running one (IOS_Run)
 typedef uint16_t IOSCfg;       // RegMultiIOCfgMasks (eepAdMultiIOCfg1/2)
 
-#define IOS_NumServices 11     // bit numbers of a running set, 0-10
+#define IOS_NumServices 14     // bit numbers of a running set, 0-13
 #define IOS_Free        0xFF   // IOS_Map(): no service answers this register
 
 // A running set has the picked set's bits, but TDrive as one of two: its KERNAL (the picked set's mioTDrive bit) or the agent, in
@@ -57,6 +57,9 @@ static const IOSMask IOS_RunBoardBits = mioMIDI | mioSwiftLink | mioGeoRAM | mio
 #endif
 #ifdef TDrive_Agent
    | iosTDriveAgent
+#endif
+#ifdef Fab04_TeensyCPU
+   | mioTeensyCPU
 #endif
    ;
 static const IOSMask IOS_BoardBits = (IOS_RunBoardBits & ~IOS_TDriveRunBits) | ((IOS_RunBoardBits & IOS_TDriveRunBits) ? mioTDrive : 0);
@@ -98,7 +101,8 @@ volatile IOSCfg  MultiIOLaunchCfg  = 0;   // cfg bits the next launch sets: mioc
 // two (IO2Hndlr_SnoopREU), so an owner and a borrower can share it but two of either can't. The cycle callback is one slot. The
 // IRQ line is shared on a real C64, but MIDI and the REU each clear it without asking the other, so they are kept apart. The REU
 // and GeoRAM each take the RAM banks (AllocRAMBanks) and the special button (save to SD). The two TDrives run the same drive.
-// Debug holds nothing: it logs the IO accesses as they go by (IOH_MultiIO.c) and answers none of them.
+// Debug holds nothing: it logs the IO accesses as they go by (IOH_MultiIO.c) and answers none of them. TeensyCPU holds nothing here
+// either: it runs in place of Multi IO, as its own handler, so it pairs only with the TDrive KERNAL it runs (IOS_Possible).
 enum enumIOSResource
 {
    IOSR_SnoopOwner   = 0x01,
@@ -140,6 +144,9 @@ static const stcIOSService IOSServices[IOS_NumServices] =   // in bit order of a
    { "Debug",          0,                                             0 },
    { "Kernal Replace", IOSR_SnoopOwner,                               0 },
    { "USB Kbd Out",    0,                                             IOSD_IO2 },
+   { "(Task Switching)", 0,                                           0 },   // bits 11-12: held for Task Switching and the light pen
+   { "(Light Pen)",    0,                                             0 },
+   { "TeensyCPU",      0,                                             0 },
 };
 
 // ---- The IO map ------------------------------------------------------------------------------------------------------------
@@ -160,6 +167,7 @@ static const stcIOSService IOSServices[IOS_NumServices] =   // in bit order of a
 //              the descriptor
 //   Kernal R.  none: it answers the KERNAL ROM's reads through the bus snoop (IOH_KernalReplace.c)
 //   Debug      none
+//   TeensyCPU  none of its own: Multi IO hands the launch to IOH_TeensyCPU.c, which answers TDrive's mailbox, window and the descriptor
 #define IOS_MouseBase 0x30   // IO2
 #define IOS_MouseRegs 8      // USBMouse_NumRegs: X, Y, buttons, "TRM", wheel, features
 #define IOS_KbdBase   0x0B   // IO2: USB Keyboard Out (UsbKbd_IO2Base)
@@ -294,7 +302,8 @@ static inline bool IOS_Fits(IOSMask Run, IOSCfg Cfg)
 //   GeoRAM + P({Mouse})
 // Passport MIDI ($DE08-$DE09) could sit beside SwiftLink too, but that would need the MIDI type in the check, so it is left out.
 // The second byte's services fit any of these: Debug and USB Keyboard Out answer no register, and Kernal Replace turns TDrive into
-// the agent (IOS_Run). A set must also fit the IO map (IOS_Fits on its running set), which with the Multi IO layout every listed
+// the agent (IOS_Run). TeensyCPU is the exception: it runs the C64 itself, in place of the set, so it fits only beside TDrive KERNAL
+// alone. A set must also fit the IO map (IOS_Fits on its running set), which with the Multi IO layout every listed
 // set does; the check stays so the table and the map can't drift apart.
 static const uint8_t IOSPossibleSets[] PROGMEM =
 {
@@ -310,6 +319,7 @@ static inline bool IOS_Possible(IOSMask Mask, IOSCfg Cfg)
    if (Mask & ~IOS_BoardBits) return false;
    bool Listed = false;
    for (uint8_t i = 0; i < sizeof IOSPossibleSets; i++) if (IOSPossibleSets[i] == (uint8_t)Mask) Listed = true;
+   if ((Mask & mioTeensyCPU) && IOS_Run(Mask, Cfg) != (iosTDriveKernal | mioTeensyCPU)) return false;
    return Listed && IOS_Fits(IOS_Run(Mask, Cfg), Cfg);
 }
 
@@ -331,6 +341,9 @@ static const IOSMask IOSTestedSets[] PROGMEM =   // running sets
    iosTDriveKernal | mioSwiftLink | mioREU,
    iosTDriveKernal | mioREU,
 #endif
+#ifdef Fab04_TeensyCPU
+   iosTDriveKernal | mioTeensyCPU,   // the TeensyCPU Special IO before Multi IO ran this
+#endif
    0   // end
 };
 
@@ -351,7 +364,7 @@ static inline bool IOS_Allowed(IOSMask Mask, IOSCfg Cfg)
 }
 
 // ---- The settings page's rows ------------------------------------------------------------------------------------------------
-// Keys h-p, u and d, one row each (RegMultiIORows); p and d are rows of a cfg bit only (untested sets: Hide or Allow; TDrive KERNAL DMA). A row steps through its settings: Off, then each way of running its service. A
+// Keys h-p, u, d and t, one row each (RegMultiIORows); p and d are rows of a cfg bit only (untested sets: Hide or Allow; TDrive KERNAL DMA). A row steps through its settings: Off, then each way of running its service. A
 // setting is the row's bits in the set and its bits in the cfg byte (the MIDI type). A key steps to the next setting
 // that fits with the rest of the set (Off always does); the page shows "--" for a row that is Off with no other setting that fits.
 struct stcIOSSetting
@@ -395,9 +408,10 @@ static const stcIOSSetting IOSSettings[] =
    { 0, 0, "Off" }, { 0, miocTDriveDMA, "On" },                                                           // 25 d TDrive KERNAL DMA:
    //    a cfg bit only, kept while TDrive is Off or runs as the agent, which never uses it
 #else
-   { 0, 0, "Off" },                                                                                       // 25 d: the TR has no
-   //    TDrive KERNAL, so the row has Off alone and shows --
+   { 0, 0, "Off" }, { 0, 0, "Off" },                                                                      // 25 d: the TR has no
+   //    TDrive KERNAL, so the row has Off alone and shows --; the second Off keeps the rows after d at their indexes
 #endif
+   { 0, 0, "Off" }, { mioTeensyCPU, 0, "On" },                                                            // 27 t TeensyCPU
 };
 
 static const stcIOSRow IOSRows[mrowNum] =   // in RegMultiIORows order
@@ -421,6 +435,7 @@ static const stcIOSRow IOSRows[mrowNum] =   // in RegMultiIORows order
 #else
    { 0,                0,                25, 1,  3 },
 #endif
+   { mioTeensyCPU,     0,                27, 2,  3 },
 };
 
 // The setting a row is at, as an index into IOSSettings
@@ -595,14 +610,14 @@ static inline uint8_t IOS_Step(uint8_t Old, uint8_t Written, uint8_t LastSelecta
 }
 
 // ---- The page's fields -------------------------------------------------------------------------------------------------------
-// rsstMultiIO: twelve fields, each ending in a 0, that the settings page prints one at a time at its own place next to its key
+// rsstMultiIO: thirteen fields, each ending in a 0, that the settings page prints one at a time at its own place next to its key
 // (PrintSerialStringLoaded stops at each 0 and carries on from there): Special IO On / Off (a), then each row's setting in key
-// order (h-p, u, then d), "--" for a row that is Off and can't be switched on. Fields are padded to the row's width so they overwrite
+// order (h-p, u, d, then t), "--" for a row that is Off and can't be switched on. Fields are padded to the row's width so they overwrite
 // the last ones on the C64 screen. The key letters and labels live in the settings page, since the TR's PETSCII conversion drops
 // reverse-video codes. a/A changes the first field without changing the set, so it is rewritten with each read (IOS_PutOnOff).
 // Buf takes IOS_DescribeSize bytes.
 #define IOS_OnOffWidth   3
-#define IOS_DescribeSize ((IOS_OnOffWidth + 1) + (13 + 1) + (3 + 1) + (3 + 1) + (3 + 1) + (3 + 1) + (6 + 1) + (3 + 1) + (3 + 1) + (5 + 1) + (3 + 1) + (3 + 1))
+#define IOS_DescribeSize ((IOS_OnOffWidth + 1) + (13 + 1) + (3 + 1) + (3 + 1) + (3 + 1) + (3 + 1) + (6 + 1) + (3 + 1) + (3 + 1) + (5 + 1) + (3 + 1) + (3 + 1) + (3 + 1))
 static inline char *IOS_PutField(char *p, const char *Text, uint8_t Width)
 {
    uint8_t n = 0;

@@ -35,6 +35,7 @@
    #define Fab04_KernalReplace
    #define Fab04_TDrive
    #define Fab04_Freezers
+   #define Fab04_TeensyCPU
 #endif
 #define TDrive_Agent
 #define IOS_HOST   // IOServices.h without its firmware part (IOSDesc, IOS_DescIO2)
@@ -51,6 +52,9 @@ static const Named Names[] =
    N(IOH_Debug), N(IOH_GeoRAM), N(IOH_USBMouse), N(IOH_UsbKbd),
 #ifdef TRPLUS
    N(IOH_REU), N(IOH_KernalReplace), N(IOH_REU_TRPage),
+#endif
+#ifdef Fab04_TeensyCPU
+   N(IOH_TeensyCPU),
 #endif
    N(IOH_MultiIO), N(IOH_TeensyROM), N(IOH_EasyFlash),
    N(MIO_SwiftLink), N(MIO_USBMouse), N(MIO_REU), N(MIO_MIDIDatel), N(MIO_MIDISequential), N(MIO_MIDIPassport), N(MIO_TDrive), N(MIO_SwiftLinkTDrive),
