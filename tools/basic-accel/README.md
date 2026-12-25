@@ -169,6 +169,37 @@ interpreter hooks (PTRGET, the searches, UMULT, MOVFM, MOVMF, CHRGET) against th
 variable tables and text, and `emu-model.test.mjs` checks that the sine plot draws the same bitmap
 with every hook as with none.
 
+## cc65's runtime
+
+Programs built with cc65 spend much of their time in its runtime library. A long (32-bit) value
+lives in A, X and the zero-page pair `sreg`, and the compiler pushes, loads, stores and combines
+longs through routines like `pusheax` and `tosaddeax`, each 10 to 30 instructions on the C
+stack at `sp`. In c64-bitcoin-miner's demo about 45% of the 6502's time went to them.
+
+`Cc65Rt.h` answers eleven of them in C: `decsp4`, `pusheax`, `ldeaxysp`, `ldeaxi`,
+`steaxysp`, `addysp1`, `addysp` and `tosaddeax`, `tosandeax`, `tosoreax`, `tosxoreax`.
+Nothing is set up per program, since each program links the runtime at its own addresses and
+cc65 versions move its zero page. As the run cache decodes a JSR or JMP, `Cc65RtAt` reads the
+bytes at its target; a routine it knows by them, with the zero page its bytes name, becomes a
+hook, and the block holds the call as one step (`Cpu6502U_Hook`, with `CPU6502_HOOKS`) and goes
+on at the return address. The routine's bytes are marked as decoded code, so a program loaded
+over it flushes the run cache and the hooks with it, and a hook whose page the banking has
+changed since runs the bytes now there.
+
+Each port does what the routine does, the bytes it leaves on the stack page and its dirty bits
+included, and counts the cycles the routine takes, page crossings and branches too, so a speed
+set at `$D031` stays exact for cc65 programs. A port leaves the routine to the 6502 in decimal
+mode, where the routine adds or subtracts, and where the long it reads or writes is in I/O, the
+zero page or the stack page. `cc65_equiv.c` (`cc65-hooks.test.mjs`) lays the routines out at
+random addresses with a random zero page and runs random states through each, natively and
+hooked, comparing the registers, the cycles, all 64K and the dirty bits; then a routine written
+over, and one BASIC's ROM is banked over.
+
+On the host model the miner's demo reaches its winning nonce in the same cycle count, with the
+same RAM, with 42% fewer 6502 instructions: about 10 million calls at 16 instructions each.
+It runs about 1.25 to 1.35 times as fast there; the TR+ is yet to be measured. A command's profile on USB serial lists
+the calls and declines of each routine, and the run cache's decodes and flushes.
+
 ## Results
 
 The Rugg/Feldman benchmarks (`benchmarks/`) on an NTSC breadbin C64, loaded with TDrive at the

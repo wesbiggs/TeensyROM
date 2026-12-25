@@ -513,6 +513,8 @@ namespace FTBenchItcm
 #undef CPU6502_H
 #undef BASIC_EMU_H
 #undef EMU_BENCH_H
+#undef CC65_RT_TYPES_H
+#undef CC65_RT_H
 #undef CBM_FLOAT_FN
 #undef CBM_FLOAT_DATA
 #undef CPU6502_FN
@@ -535,6 +537,11 @@ namespace FTBenchItcm
 // some flash fetches for the model's side of the bus.
 #define EMU_BENCH_FN     FLASHMEM
 #define EMU_BENCH_OWN_BUS
+// cc65's runtime routines for longs in C (Cc65Rt.h): finding them runs as the run cache decodes,
+// from flash like the decoder; answering them runs in ITCM with the 6502
+#define BASIC_EMU_CC65
+#define CC65_RT_FIND_FN  FLASHMEM
+#define CC65_RT_CONST    PROGMEM
 #else
 #define EMU_BENCH_FN     FASTRUN
 #endif

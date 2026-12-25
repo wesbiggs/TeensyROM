@@ -23,6 +23,7 @@
 #include <time.h>
 
 #define EMU_BENCH_OWN_BUS
+#define BASIC_EMU_CC65   // as IOH_Debug.c builds the copy TeensyCPU runs
 #include "../../Source/Teensy/BasicAccel/EmuBench.h"
 #include "../../Source/Teensy/DiskImage/DiskImage.h"
 #include "../../Source/Teensy/MinimalBoot/Common/tdrive/tdrive.c"
