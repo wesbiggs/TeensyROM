@@ -28,8 +28,15 @@
 //  - the CPU can't be on the bus while the VIC is, so on a bad line (BA low in cycles 12-54) the
 //    visible part of the line can't take the write, and the strike moves to the next line: Y is
 //    one line low on one line in eight of the text area.  Sprite fetches move it a few cycles;
-//  - it only strikes while CIA1's DDRB is $00, so a program driving port B is left alone.  It
-//    leaves PRB's latch at $00, the value the KERNAL leaves there.
+//  - it only strikes while CIA1's DDRB is $00 (or holds the TR's own button press), so a program
+//    driving port B is left alone.  It leaves PRB's latch at $00, the value the KERNAL leaves there.
+//
+// The button (saved, off by default): a real pen's button is on control port 1's left line, CIA1
+//  PB2.  With it on, a few frames after the pen goes down (once the program has had a latch or two
+//  to see where it is) the TR presses it, by DMA, the way it strikes: DDRB bit 2 set with PRB's bit 2
+//  at 0, for LightPen_ButtonHoldmS, then DDRB back to $00 (LightPenJob.h).  A tap shorter than that
+//  still gets the whole press.  While the pen is down the strike job sets it; while it is up a job of
+//  its own does.
 //
 // One Special IO setting, USB Light Pen, takes the pen's position from either of two places, or both
 //  (settings in EEPROM, eepAdLightPenFlags, and register +26):
@@ -46,7 +53,7 @@
 // Registers in IO1 at $DE00, so a test program can compare aim and latch:
 //    +0  the $D013 value aimed at        +1  the line aimed at, low 8 bits
 //    +2  bit 0 pen down, bit 1 the last strike was skipped (DDRB not $00), bit 2 the last job lost sync,
-//        bit 3 dithering on; a write of bit 3 turns dithering on or off
+//        bit 3 dithering on, bit 4 the TR is pressing the button; a write of bit 3 turns dithering on or off
 //    +3  strikes, counting up            +4..+6  "TRL"
 //  and, while the prototype is untested on hardware, what the jobs saw (each counts mod 256):
 //    +7  jobs run       +8  last $D011 read     +9  last DDRB read   +10 last line synced, low 8 bits
@@ -58,7 +65,7 @@
 //        the panel's range.  A finished calibration is saved in EEPROM (eepAdTouchCal) and loaded at start
 //    +18..+25 the calibration in panel units, 16 bits each, low byte first: the first touch's X and
 //        Y, then the second's.  Until a calibration, the panel's range (its two corners)
-//    +26 settings: bit 0 dithering, 1 touch screen off, 2 mouse off, 3 pointer on (writable, saved);
+//    +26 settings: bit 0 dithering, 1 touch screen off, 2 mouse off, 3 pointer on, 4 button on (writable, saved);
 //        bit 6 a mouse plugged in, bit 7 a panel plugged in     +27 the pointer's sprite, or $FF
 //  The same goes to the TR's USB serial port once a second while the pen is down.
 
@@ -90,7 +97,8 @@ stcIOHandlers IOHndlr_LightPen =
 #define LightPen_FlagNoTouch 0x02   // the touch screen is ignored
 #define LightPen_FlagNoMouse 0x04   // the mouse is ignored
 #define LightPen_FlagPointer 0x08   // a pointer sprite shows the aim while a mouse is plugged in
-#define LightPen_FlagsSaved  0x0f   // the bits kept in EEPROM
+#define LightPen_FlagButton  0x10   // the TR presses the pen's button (port 1 left) a few frames after the pen goes down
+#define LightPen_FlagsSaved  0x1f   // the bits kept in EEPROM
 #define LightPen_FlagMouseIn 0x40   // register +26 only: a USB mouse is plugged in
 #define LightPen_FlagPanelIn 0x80   // register +26 only: a touch panel is plugged in
 #define LightPen_RegFlags    26
@@ -107,6 +115,9 @@ stcIOHandlers IOHndlr_LightPen =
 #define LightPen_CalDone     0x80
 #define LightPen_RegCalRaw   18    // 8 bytes
 #define LightPen_StatDither  0x08
+#define LightPen_StatButton  0x10   // register +2: the TR is pressing the button
+#define LightPen_ButtonAfterStrikes 2    // strikes after the pen goes down before the button is pressed
+#define LightPen_ButtonHoldmS       100  // how long a press lasts: about 6 frames
 #define LightPen_CountsPerStep 2     // USB mouse counts per $D013 unit (2 pixels) or raster line
 #define LightPen_RetrymS       20    // a job that lost sync is tried again a frame or so later
 
@@ -138,6 +149,13 @@ static LightPenLeads     LightPen_Leads;
 static volatile bool     LightPen_Counted;         // this job came from a countdown, not the thread's first ask
 static volatile bool     LightPen_Active;          // a job or a countdown is pending; the ISR clears it
 static volatile uint32_t LightPen_CountdownCyc;    // PHI2 edges until the next job, 0 = none
+// The button: what thread mode wants (LightPen_PB2 pressed, or 0), and what the last job left
+static volatile uint8_t  LightPen_ButtonWant, LightPen_ButtonOurs;
+enum LightPenButtonStep : uint8_t { LightPen_BtnIdle, LightPen_BtnWaiting, LightPen_BtnPressing, LightPen_BtnDone };
+static LightPenButtonStep LightPen_BtnStep;
+static uint8_t            LightPen_BtnStrikes;     // LightPen_Strikes when the pen went down
+static uint32_t           LightPen_BtnFrommS;      // when the press began
+static bool               LightPen_BtnWasDown;
 // A job that has asked for the bus waits here, in CycleLightPen, for a cycle where taking it can't
 //  cut off a CPU write, and counts the cycles it waited (LightPen_StartLate)
 static volatile bool     LightPen_WantBus;
@@ -247,7 +265,19 @@ FASTRUN void LightPen_PtrJob()
 FASTRUN void LightPen_DMAJob()
 {
    if (!GP9_BA(ReadGPIO9)) return;  // bus not available, as DMATransferISR: come back next cycle
-   if (!LightPen_Down) { LightPen_EndJob(0); return; }  // lifted while the countdown ran
+   if (!LightPen_Down)
+   {  // lifted while the countdown ran, or a job for the button alone
+      const uint8_t Want = LightPen_ButtonWant;
+      if (Want != LightPen_ButtonOurs)
+      {
+         LightPenDMABus Bus;
+         uint8_t Seen;
+         LightPen_ButtonOurs = LightPen_SetButton(Bus, Want, LightPen_ButtonOurs, Seen);
+         if (Seen != 0xFF) LightPen_Diag.DDRB = Seen;
+      }
+      LightPen_EndJob(0);
+      return;
+   }
 
    LightPen_Diag.Jobs++;
    LightPenDMABus Bus;
@@ -257,7 +287,9 @@ FASTRUN void LightPen_DMAJob()
    const uint16_t LeadLines = Lead.Lines;
    const uint8_t AimD = LightPen_AimD(Aim);
    const LightPenJobResult R = LightPen_RunJob(Bus, LightPen_Geom, LightPen_Aim, LightPen_Down,
-                                               LightPen_DitherUp(LightPen_Carry, Frac), LeadLines);
+                                               LightPen_DitherUp(LightPen_Carry, Frac), LeadLines,
+                                               LightPen_ButtonWant, LightPen_ButtonOurs);
+   LightPen_ButtonOurs = R.Button;
    // a job that found no clean line start before the pen's line (sprites fetched across every line
    //  start it saw) also wants to start earlier
    if (LightPen_Counted)
@@ -344,6 +376,19 @@ MASKEDRUN static void LightPen_PtrFromThread()
    __enable_irq();
 }
 
+// A job for the button alone, from thread mode, while the pen is up: masked as LightPen_StartFromThread.
+//  LightPen_DMAJob, with the pen up, only sets the button.
+MASKEDRUN static void LightPen_ButtonFromThread()
+{
+   __disable_irq();
+   if (!LightPen_Active && !LightPen_Down && LightPen_StartJob())
+   {
+      LightPen_Active = true;
+      LightPen_Counted = false;
+   }
+   __enable_irq();
+}
+
 // A start that never became a job (the DMA never asserted) would leave Active set with no
 //  countdown, and no job would ever start again.  Give it up, from thread mode, masked.
 MASKEDRUN static void LightPen_GiveUpStuck()
@@ -423,7 +468,7 @@ FLASHMEM static void LightPen_SaveCal(const LightPenTouchCal *C)
 //  is pending or wanted and the pen is up
 FLASHMEM static void LightPen_SaveWaiting()
 {
-   if (LightPen_Down || LightPen_Active || LightPen_WantBus) return;
+   if (LightPen_Down || LightPen_Active || LightPen_WantBus || LightPen_ButtonWant != LightPen_ButtonOurs) return;
    if (LightPen_CalSaveWaiting)
    {
       LightPen_CalSaveWaiting = false;
@@ -463,6 +508,9 @@ FLASHMEM static void InitLightPenShared()
    LightPen_Dither = LightPen_FlagsInEEP & LightPen_FlagDither;
    LightPen_Flags = LightPen_FlagsInEEP & ~LightPen_FlagDither;
    LightPen_MouseDown = LightPen_TouchDown = false;
+   LightPen_ButtonWant = LightPen_ButtonOurs = 0;
+   LightPen_BtnStep = LightPen_BtnIdle;
+   LightPen_BtnWasDown = false;
    LightPen_Ptr.Wanted = false;
    LightPen_Ptr.Sprite = LightPen_PtrNone;
    LightPen_Ptr.Dirty = false;
@@ -640,6 +688,42 @@ FLASHMEM static void LightPen_PtrAim(uint16_t &PX, uint8_t &PY)
    PY = (uint8_t)LightPen_PenY;
 }
 
+// The button: pressed LightPen_ButtonAfterStrikes strikes after the pen goes down, for
+//  LightPen_ButtonHoldmS, then let go until the pen goes down again.  A tap that lifts before then, but
+//  after a strike, still gets the whole press.  Thread mode.
+FLASHMEM static void LightPen_Button(bool Down, bool On)
+{
+   const bool Rose = Down && !LightPen_BtnWasDown;
+   LightPen_BtnWasDown = Down;
+   const uint8_t Since = (uint8_t)(LightPen_Strikes - LightPen_BtnStrikes);
+   if (!On) LightPen_BtnStep = LightPen_BtnIdle;
+   else if (Rose && LightPen_BtnStep != LightPen_BtnPressing)
+   {
+      LightPen_BtnStep = LightPen_BtnWaiting;
+      LightPen_BtnStrikes = LightPen_Strikes;
+   }
+   else if (LightPen_BtnStep == LightPen_BtnWaiting && (Since >= LightPen_ButtonAfterStrikes || (!Down && Since)))
+   {
+      LightPen_BtnStep = LightPen_BtnPressing;
+      LightPen_BtnFrommS = millis();
+   }
+   else if (LightPen_BtnStep == LightPen_BtnWaiting && !Down) LightPen_BtnStep = LightPen_BtnIdle;  // no strike came
+   else if (LightPen_BtnStep == LightPen_BtnPressing && millis() - LightPen_BtnFrommS >= LightPen_ButtonHoldmS)
+      LightPen_BtnStep = Down ? LightPen_BtnDone : LightPen_BtnIdle;
+   else if (LightPen_BtnStep == LightPen_BtnDone && !Down) LightPen_BtnStep = LightPen_BtnIdle;
+   LightPen_ButtonWant = (LightPen_BtnStep == LightPen_BtnPressing) ? LightPen_PB2 : 0;
+
+   // while the pen is down the strike job sets it; while it is up, a job of its own
+   if (LightPen_Down || LightPen_ButtonWant == LightPen_ButtonOurs) return;
+   if (LightPen_Active && DMAJob == &LightPen_DMAJob && millis() - LightPen_LastStartmS > LightPen_StuckmS &&
+       millis() - LightPen_LastJobmS > LightPen_StuckmS) LightPen_GiveUpStuck();
+   else if (!LightPen_Active)
+   {
+      LightPen_ButtonFromThread();
+      LightPen_LastStartmS = millis();
+   }
+}
+
 FLASHMEM void PollLightPen()
 {
    const uint8_t Flags = LightPen_Flags;
@@ -671,6 +755,7 @@ FLASHMEM void PollLightPen()
       Y = LightPen_PenY;
    }
    LightPen_SetPen(Down, X, Y);
+   LightPen_Button(Down && !LightPen_CalStep, (Flags & LightPen_FlagButton) != 0);
 
    // the pointer: asked for, and a mouse to move it
    const bool Want = (Flags & LightPen_FlagPointer) && UseMouse && MouseIn;
@@ -732,7 +817,8 @@ void IO1Hndlr_LightPen(uint8_t Address, bool R_Wn)
    if (Address == LightPen_RegAimX) DataPortWriteWaitLog(LightPen_AimX);
    else if (Address == LightPen_RegAimY) DataPortWriteWaitLog((uint8_t)LightPen_AimLine(LightPen_Aim));
    else if (Address == LightPen_RegStatus) DataPortWriteWaitLog(LightPen_Status | (LightPen_Down ? LightPen_StatPenDown : 0) |
-                                                                  (LightPen_Dither ? LightPen_StatDither : 0));
+                                                                  (LightPen_Dither ? LightPen_StatDither : 0) |
+                                                                  (LightPen_ButtonOurs ? LightPen_StatButton : 0));
    else if (Address == LightPen_RegStrikes) DataPortWriteWaitLog(LightPen_Strikes);
    else if (Address >= LightPen_RegID && Address < LightPen_RegID + sizeof(LightPen_ID) - 1)
       DataPortWriteWaitLog(LightPen_ID[Address - LightPen_RegID]);
