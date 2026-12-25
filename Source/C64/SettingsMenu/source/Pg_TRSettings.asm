@@ -51,9 +51,9 @@ ShowTRSettings:
    lda TblEscC+EscNameColor
    sta $0286  ;set text color
 
-   ;rows 5-9, 14 and 15: Special IO and the Multi IO set. rsstMultiIO holds eleven fields, each ending in a 0: Special IO On or Off
-   ;(a), then the setting of each row h-p, then u (Off, On, a MIDI type, a TDrive, or -- where it can't fit beside the rest; p:
-   ;whether sets no one has tested are offered).
+   ;rows 5-9, 14, 15 and 17: Special IO and the Multi IO set. rsstMultiIO holds twelve fields, each ending in a 0: Special IO On or
+   ;Off (a), then the setting of each row h-p, then u and d (Off, On, a MIDI type, a TDrive, or -- where it can't fit beside the
+   ;rest; p: whether sets no one has tested are offered; d: TDrive KERNAL by DMA, -- on the TR).
    ;Print each field next to its key in turn; while Special IO is Off the settings are kept, and shown in dark grey.
    lda #rsstMultiIO
    sta rwRegSerialString+IO1Port   ;selects message and resets to start of string
@@ -72,6 +72,7 @@ ShowTRSettings:
    +MultiIOField 5, 34  ;o USB Mouse In
    +MultiIOField 15, 29 ;p untested sets: Hide / Allow
    +MultiIOField 14, 29 ;u USB Keyboard Out
+   +MultiIOField 17, 29 ;d TDrive KERNAL DMA
    lda TblEscC+EscNameColor
    sta $0286  ;set text color back
 
@@ -123,6 +124,13 @@ WaitTRSettingsKey:
 +  cmp #'u'  ;u: step the USB Keyboard Out row of the Multi IO set, as h-p do theirs
    bne +
    lda #mrowUSBKbdOut
+   sta wRegMultiIOToggle+IO1Port
+   jsr WaitForTRWaitMsg
+   jmp ShowTRSettings  
+
++  cmp #'d'  ;d: step the TDrive KERNAL DMA row of the Multi IO set (a cfg bit: Off / On)
+   bne +
+   lda #mrowTDriveDMA
    sta wRegMultiIOToggle+IO1Port
    jsr WaitForTRWaitMsg
    jmp ShowTRSettings  
@@ -202,6 +210,7 @@ MsgTRSettings:
    !tx EscC,EscArgSpaces+4, EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "u",   ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, "    USB Keyboard Out:", ChrReturn
    !tx EscC,EscArgSpaces+4, EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "p",   ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, "  Untested IO combos:", ChrReturn
    !tx EscC,EscArgSpaces+2, EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "q/Q", ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, "        TR+ REU Size:", ChrReturn
+   !tx EscC,EscArgSpaces+4, EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "d",   ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, "   TDrive KERNAL DMA:", ChrReturn
    ;User Interface/other settings: their own page (Pg_UserInterface.asm)
    !tx 0
 

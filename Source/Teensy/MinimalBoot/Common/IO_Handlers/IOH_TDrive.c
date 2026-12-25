@@ -827,7 +827,10 @@ FLASHMEM void TDrive_PreStart(bool agent)
    vioReady = false;
    vio_init(vio, &vioHot);
 #ifdef Fab04_TDriveDMALoad
-   vio_set_dma(vio, TD_DmaWrite, TD_DmaRead, NULL, tdDmaBuf, sizeof tdDmaBuf);
+   // TDrive KERNAL uses DMA only when the settings page's "TDrive KERNAL DMA" (key d, Cfg1 $40) is On; otherwise every LOAD part,
+   // SAVE and VERIFY goes through the 128-byte window. The agent keeps the hook as before.
+   if (agent || (EEPROM.read(eepAdMultiIOCfg1) & miocTDriveDMA))
+      vio_set_dma(vio, TD_DmaWrite, TD_DmaRead, NULL, tdDmaBuf, sizeof tdDmaBuf);
 #endif
 
    td_host_t host;

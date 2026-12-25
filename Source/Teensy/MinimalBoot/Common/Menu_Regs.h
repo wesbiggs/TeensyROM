@@ -75,7 +75,7 @@ enum IO1_Registers  //offset from 0xDE00
    wRegGameExROMCtl    = 51 , // Allows Exp Port test app to control Game and ExROM signals
    rwRegPwrUpDefaults3 = 52 , // EEPROM stored: power up default reg#3, see RegPowerUpDefaultMasks3
    rwRegMultiIOCfg2    = 53 , // EEPROM stored: Special IO config reg#2, see RegMultiIOCfg2Masks
-   wRegMultiIOToggle   = 54 , // write a RegMultiIORows row (keys h-p, u): step that row of the Multi IO set to its next setting that fits (IOServices.h), and save it; nothing while Special IO is Off
+   wRegMultiIOToggle   = 54 , // write a RegMultiIORows row (keys h-p, u, d): step that row of the Multi IO set to its next setting that fits (IOServices.h), and save it; nothing while Special IO is Off
   
    // These are used for the MIDI2SID app, keep in synch or make separate handler
    StartSIDRegs        = 64 , // start of SID Regs, matching SID Reg order ($D400)
@@ -183,7 +183,7 @@ enum RegSerialStringSelect // rwRegSerialString
    rsstBannerSettings  = 11, // row 0 of Settings: version + " Settings", centered; the word is left off if it won't fit
    rsstBannerHelp      = 12, // row 0 of Help: version + " Help", the same way
    rsstBannerTest      = 13, // row 0 of the port tests: version + " Test", the same way
-   rsstMultiIO         = 14, // Special IO On/Off, then the setting of each RegMultiIORows row (On/Off/a type or size, or -- where none fits): eleven 0-ended fields (IOServices.h)
+   rsstMultiIO         = 14, // Special IO On/Off, then the setting of each RegMultiIORows row (On/Off/a type or size, or -- where none fits): twelve 0-ended fields (IOServices.h)
 };
 
 enum RegMultiIOBits  // eepAdMultiIOMask1 (bits 0-7) and eepAdMultiIOMask2 (bits 8-15): the services the "Multi IO" Special IO runs together (IOServices.h, IOH_MultiIO.c)
@@ -212,14 +212,14 @@ enum RegMultiIOCfgMasks  // eepAdMultiIOCfg1 (bits 0-7) and eepAdMultiIOCfg2 (bi
    miocSwiftNoWeb      = 0x0008,     //    a terminal without the browser (ATBROWSE) and its 64 KB queue; clear: Turbo/Modem with it
    miocTDriveMask      = 0x00E0,     // TDrive (0x80 reserved):
    miocTDriveAgent     = 0x0020,     //    always run the agent on a C64; clear: its KERNAL where that can run
-   miocTDriveDMA       = 0x0040,     //    DMA (when ready; nothing reads it yet)
+   miocTDriveDMA       = 0x0040,     //    TDrive KERNAL LOADs, SAVEs and VERIFYs by DMA (TR+); clear: through its 128-byte window
    miocRAMSizeMask     = 0x0F00,     // REU / GeoRAM size: 0 autosize (what RAM the rest of the set leaves), 7-14 (0x0700-0x0E00)
    miocRAMSizeShift    = 8,          //    128 KB-16 MB, 2^(10+value) bytes; 1-6 and 15 unused
    miocAllowUntested   = 0x8000,     // offer and run sets that fit but no one has tested on hardware (IOS_Allowed); Wes's layout
    //                                   leaves this no bit yet, so it sits in the top bit of eepAdMultiIOCfg2 for now
 };
 
-enum RegMultiIORows  // wRegMultiIOToggle: the rows of the settings page, keys h-p then u (IOServices.h IOSRows)
+enum RegMultiIORows  // wRegMultiIOToggle: the rows of the settings page, keys h-p, u, then d (IOServices.h IOSRows)
 {
    mrowMIDI            = 0,          // h  Off, Datel/Siel, Sequential, Passport/Sent, Namesoft IRQ
    mrowSwiftLink       = 1,          // i  Off, On (no browser), Web (with the browser)
@@ -231,7 +231,8 @@ enum RegMultiIORows  // wRegMultiIOToggle: the rows of the settings page, keys h
    mrowUSBMouse        = 7,          // o  USB Mouse In: Off, On
    mrowUntested        = 8,          // p  Hide, Allow: sets that fit but aren't tested (miocAllowUntested)
    mrowUSBKbdOut       = 9,          // u  USB Keyboard Out: Off, On
-   mrowNum             = 10,
+   mrowTDriveDMA       = 10,         // d  TDrive KERNAL DMA: Off, On (miocTDriveDMA; the TR: none)
+   mrowNum             = 11,
 };
 
 enum RegVidTODClksMasks

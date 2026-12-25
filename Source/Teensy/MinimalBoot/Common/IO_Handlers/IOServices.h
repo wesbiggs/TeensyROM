@@ -349,7 +349,7 @@ static inline bool IOS_Allowed(IOSMask Mask, IOSCfg Cfg)
 }
 
 // ---- The settings page's rows ------------------------------------------------------------------------------------------------
-// Keys h-p and u, one row each (RegMultiIORows); p is a row of a cfg bit only (untested sets: Hide or Allow). A row steps through its settings: Off, then each way of running its service. A
+// Keys h-p, u and d, one row each (RegMultiIORows); p and d are rows of a cfg bit only (untested sets: Hide or Allow; TDrive KERNAL DMA). A row steps through its settings: Off, then each way of running its service. A
 // setting is the row's bits in the set and its bits in the cfg byte (the MIDI type). A key steps to the next setting
 // that fits with the rest of the set (Off always does); the page shows "--" for a row that is Off with no other setting that fits.
 struct stcIOSSetting
@@ -389,6 +389,13 @@ static const stcIOSSetting IOSSettings[] =
    { 0, 0, "Off" }, { mioUSBMouse, 0, "On" },                                                             // 19 o USB Mouse In
    { 0, 0, "Hide" }, { 0, miocAllowUntested, "Allow" },                                                   // 21 p untested sets
    { 0, 0, "Off" }, { mioUSBKbdOut, 0, "On" },                                                            // 23 u USB Keyboard Out
+#ifdef Fab04_TDrive
+   { 0, 0, "Off" }, { 0, miocTDriveDMA, "On" },                                                           // 25 d TDrive KERNAL DMA:
+   //    a cfg bit only, kept while TDrive is Off or runs as the agent, which never uses it
+#else
+   { 0, 0, "Off" },                                                                                       // 25 d: the TR has no
+   //    TDrive KERNAL, so the row has Off alone and shows --
+#endif
 };
 
 static const stcIOSRow IOSRows[mrowNum] =   // in RegMultiIORows order
@@ -407,6 +414,11 @@ static const stcIOSRow IOSRows[mrowNum] =   // in RegMultiIORows order
    { mioUSBMouse,      0,                19, 2,  3 },
    { 0,                miocAllowUntested, 21, 2,  5 },
    { mioUSBKbdOut,     0,                23, 2,  3 },
+#ifdef Fab04_TDrive
+   { 0,                miocTDriveDMA,    25, 2,  3 },
+#else
+   { 0,                0,                25, 1,  3 },
+#endif
 };
 
 // The setting a row is at, as an index into IOSSettings
@@ -581,14 +593,14 @@ static inline uint8_t IOS_Step(uint8_t Old, uint8_t Written, uint8_t LastSelecta
 }
 
 // ---- The page's fields -------------------------------------------------------------------------------------------------------
-// rsstMultiIO: eleven fields, each ending in a 0, that the settings page prints one at a time at its own place next to its key
+// rsstMultiIO: twelve fields, each ending in a 0, that the settings page prints one at a time at its own place next to its key
 // (PrintSerialStringLoaded stops at each 0 and carries on from there): Special IO On / Off (a), then each row's setting in key
-// order (h-p then u), "--" for a row that is Off and can't be switched on. Fields are padded to the row's width so they overwrite
+// order (h-p, u, then d), "--" for a row that is Off and can't be switched on. Fields are padded to the row's width so they overwrite
 // the last ones on the C64 screen. The key letters and labels live in the settings page, since the TR's PETSCII conversion drops
 // reverse-video codes. a/A changes the first field without changing the set, so it is rewritten with each read (IOS_PutOnOff).
 // Buf takes IOS_DescribeSize bytes.
 #define IOS_OnOffWidth   3
-#define IOS_DescribeSize ((IOS_OnOffWidth + 1) + (13 + 1) + (3 + 1) + (3 + 1) + (3 + 1) + (3 + 1) + (6 + 1) + (3 + 1) + (3 + 1) + (5 + 1) + (3 + 1))
+#define IOS_DescribeSize ((IOS_OnOffWidth + 1) + (13 + 1) + (3 + 1) + (3 + 1) + (3 + 1) + (3 + 1) + (6 + 1) + (3 + 1) + (3 + 1) + (5 + 1) + (3 + 1) + (3 + 1))
 static inline char *IOS_PutField(char *p, const char *Text, uint8_t Width)
 {
    uint8_t n = 0;
