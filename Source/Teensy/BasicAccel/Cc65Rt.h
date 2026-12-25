@@ -62,7 +62,11 @@ typedef struct {
 #if defined(BASIC_EMU_STATE_READY) && !defined(CC65_RT_H)
 #define CC65_RT_H
 
-// Finding the routines runs only as the run cache decodes, so it and its tables may sit in flash
+// The ports, and finding the routines, which runs only as the run cache decodes: either may sit
+// in flash, the finding and its tables with no loss
+#ifndef CC65_RT_FN
+#define CC65_RT_FN BASIC_EMU_FN
+#endif
 #ifndef CC65_RT_FIND_FN
 #define CC65_RT_FIND_FN BASIC_EMU_FN
 #endif
@@ -202,7 +206,7 @@ CPU6502_INLINE uint32_t Cc65RtDecsp4(Cpu6502 *R, const Cc65RtHook *H, uint16_t E
 
 // pusheax at E: PHA / JSR decsp4 / LDY #3 / LDA sreg+1 / STA (sp),Y / DEY / LDA sreg /
 // STA (sp),Y / DEY / TXA / STA (sp),Y / PLA / DEY / STA (sp),Y / RTS
-static BASIC_EMU_FN uint32_t Cc65RtPusheax(Cpu6502 *R, const Cc65RtHook *H, uint16_t E)
+static CC65_RT_FN uint32_t Cc65RtPusheax(Cpu6502 *R, const Cc65RtHook *H, uint16_t E)
 {
    const uint16_t To = (uint16_t)(Cc65RtSp(H) - 4);
    if (!Cc65RtLongOk(To, 0)) return 0;
@@ -220,7 +224,7 @@ static BASIC_EMU_FN uint32_t Cc65RtPusheax(Cpu6502 *R, const Cc65RtHook *H, uint
 
 // ldeaxysp: LDA (sp),Y / STA sreg+1 / DEY / LDA (sp),Y / STA sreg / DEY / LDA (sp),Y / TAX /
 // DEY / LDA (sp),Y / RTS
-static BASIC_EMU_FN uint32_t Cc65RtLdeaxysp(Cpu6502 *R, const Cc65RtHook *H)
+static CC65_RT_FN uint32_t Cc65RtLdeaxysp(Cpu6502 *R, const Cc65RtHook *H)
 {
    const uint16_t Sp = Cc65RtSp(H);
    const uint8_t First = (uint8_t)(R->Y - 3);
@@ -238,7 +242,7 @@ static BASIC_EMU_FN uint32_t Cc65RtLdeaxysp(Cpu6502 *R, const Cc65RtHook *H)
 
 // ldeaxi: LDY #3 / STA ptr1 / STX ptr1+1 / LDA (ptr1),Y / DEY / STA sreg+1 / LDA (ptr1),Y /
 // DEY / STA sreg / LDA (ptr1),Y / DEY / TAX / LDA (ptr1),Y / RTS
-static BASIC_EMU_FN uint32_t Cc65RtLdeaxi(Cpu6502 *R, const Cc65RtHook *H)
+static CC65_RT_FN uint32_t Cc65RtLdeaxi(Cpu6502 *R, const Cc65RtHook *H)
 {
    const uint16_t At = (uint16_t)(R->A | R->X << 8);
    if (!Cc65RtLongOk(At, 0)) return 0;
@@ -257,7 +261,7 @@ static BASIC_EMU_FN uint32_t Cc65RtLdeaxi(Cpu6502 *R, const Cc65RtHook *H)
 
 // steaxysp: STA (sp),Y / INY / PHA / TXA / STA (sp),Y / INY / LDA sreg / STA (sp),Y / INY /
 // LDA sreg+1 / STA (sp),Y / PLA / RTS
-static BASIC_EMU_FN uint32_t Cc65RtSteaxysp(Cpu6502 *R, const Cc65RtHook *H)
+static CC65_RT_FN uint32_t Cc65RtSteaxysp(Cpu6502 *R, const Cc65RtHook *H)
 {
    const uint16_t Sp = Cc65RtSp(H);
    const uint8_t First = R->Y;
@@ -304,7 +308,7 @@ CPU6502_INLINE uint32_t Cc65RtAddysp1(Cpu6502 *R, const Cc65RtHook *H, uint16_t 
 // tosaddeax ([CLC] for ADC): LDY #0 / op (sp),Y / INY / STA tmp1 / TXA / op (sp),Y / TAX /
 // INY / LDA sreg / op (sp),Y / STA sreg / INY / LDA sreg+1 / op (sp),Y / STA sreg+1 /
 // LDA tmp1 / JMP addysp1
-static BASIC_EMU_FN uint32_t Cc65RtTosOp(Cpu6502 *R, const Cc65RtHook *H)
+static CC65_RT_FN uint32_t Cc65RtTosOp(Cpu6502 *R, const Cc65RtHook *H)
 {
    const uint16_t Sp = Cc65RtSp(H);
    if (!Cc65RtLongOk(Sp, 0)) return 0;
@@ -513,9 +517,16 @@ static CC65_RT_FIND_FN unsigned Cc65RtAt(uint16_t Target)
    return 0;
 }
 
-// Cpu6502HookRun's: hook Index - 1, at Target, the JSR's push done
-static BASIC_EMU_FN uint32_t Cc65RtRun(Cpu6502 *R, uint16_t Target, unsigned Index)
+// Cpu6502HookRun's: hook Index - 1 at Target, from the JSR or JMP at Pc
+static CC65_RT_FN uint32_t Cc65RtRun(Cpu6502 *R, uint16_t Target, unsigned Index, uint16_t Pc)
 {
+   if (!(Index & 0x80))
+   {
+      Cc65RtPush(R, (uint8_t)((Pc + 2) >> 8));
+      Cc65RtPush(R, (uint8_t)(Pc + 2));
+   }
+   R->PC = Target;
+   Index &= 0x7f;
    if (Index == 0 || Index > Cc65Rt.Used) return 0;
    const Cc65RtHook *H = &Cc65Rt.Hook[Index - 1];
    const unsigned Id = H->Id;
@@ -547,7 +558,7 @@ static BASIC_EMU_FN uint32_t Cc65RtRun(Cpu6502 *R, uint16_t Target, unsigned Ind
 }
 
 // For BasicEmuInit: on, with no routine found yet
-static BASIC_EMU_FN void Cc65RtReset(void)
+static CC65_RT_FIND_FN void Cc65RtReset(void)
 {
    memset(&Cc65Rt, 0, sizeof Cc65Rt);
    Cc65Rt.On = true;
@@ -555,6 +566,6 @@ static BASIC_EMU_FN void Cc65RtReset(void)
 }
 
 CPU6502_INLINE unsigned Cpu6502HookAt(uint16_t Target) { return Cc65RtAt(Target); }
-static BASIC_EMU_FN uint32_t Cpu6502HookRun(Cpu6502 *R, uint16_t Target, unsigned Id) { return Cc65RtRun(R, Target, Id); }
+static CC65_RT_FN uint32_t Cpu6502HookRun(Cpu6502 *R, uint16_t Target, unsigned Id, uint16_t Pc) { return Cc65RtRun(R, Target, Id, Pc); }
 
 #endif

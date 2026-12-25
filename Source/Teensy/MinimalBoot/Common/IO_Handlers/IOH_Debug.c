@@ -537,9 +537,10 @@ namespace FTBenchItcm
 // some flash fetches for the model's side of the bus.
 #define EMU_BENCH_FN     FLASHMEM
 #define EMU_BENCH_OWN_BUS
-// cc65's runtime routines for longs in C (Cc65Rt.h): finding them runs as the run cache decodes,
-// from flash like the decoder; answering them runs in ITCM with the 6502
+// cc65's runtime routines for longs in C (Cc65Rt.h), from flash: finding them runs as the run
+// cache decodes, like the decoder, and the ports, about 5 KB, would cross an ITCM bank
 #define BASIC_EMU_CC65
+#define CC65_RT_FN       FLASHMEM
 #define CC65_RT_FIND_FN  FLASHMEM
 #define CC65_RT_CONST    PROGMEM
 #else
