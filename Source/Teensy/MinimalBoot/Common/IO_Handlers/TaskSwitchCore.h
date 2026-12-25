@@ -81,7 +81,7 @@ static inline void TS_StubBuild(uint8_t *Img)
 // ---- The snapshot -------------------------------------------------------------------------------------------------------
 // A .TRS file: the header, the 64 KB of RAM, the colour RAM (low nibbles) and the IO block. Little-endian, packed.
 #define TS_Magic         "TRSNAP"
-#define TS_Version       1
+#define TS_Version       2   // 2: TDrive's device numbers; experimental, so an older file is refused
 #define TS_RAMOffset     64
 #define TS_ColourOffset  (TS_RAMOffset + 65536)
 #define TS_IOOffset      (TS_ColourOffset + 1024)
@@ -90,7 +90,6 @@ enum enumTSFlags   // TSSnapHeader.Flags
 {
    tsfShadow      = 0x01,   // the write-only registers in the IO block came from the bus (the service ran from the program's start)
    tsfReentered   = 0x02,   // an IRQ took the vector before the NMI did; the frame is the IRQ's, which resumes into the IRQ again
-   tsfDevices     = 0x04,   // Devices holds TDrive's device numbers (a snapshot from before it has zeros there)
 };
 
 #pragma pack(push, 1)
@@ -109,7 +108,7 @@ struct TSSnapHeader
    uint16_t IOSCfg;         // its cfg (MIDI type, REU size and the rest)
    uint32_t Time;           // RTC seconds, local time
    char     Name[32];       // what the menu launched, 0-ended
-   uint8_t  Devices[2];     // with tsfDevices: TDrive's SD and USB device numbers (eepAdTDriveSD/USB bits 0-4, 0 = automatic)
+   uint8_t  Devices[2];     // TDrive's SD and USB device numbers (eepAdTDriveSD/USB bits 0-4, 0 = automatic)
    uint8_t  Reserved[4];
 };
 

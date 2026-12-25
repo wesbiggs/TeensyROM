@@ -54,7 +54,6 @@ static char      TS_RestorePath[MaxNamePathLength];
 static bool      TS_SetPending = false;         // from TS_PrepareRestore until the menu is back: the launch runs the snapshot's settings
 static IOSMask   TS_SetMask = 0;                // its running Multi IO set
 static IOSCfg    TS_SetCfg = 0;
-static bool      TS_SetHasDevices = false;      // a snapshot from before tsfDevices: TDrive's numbers stay as the EEPROM has them
 static uint8_t   TS_SetDevices[2];
 
 // A BASIC line, 10 SYS 2061, then SEI and a jump to itself: something to freeze once the menu has started it like any PRG
@@ -237,7 +236,6 @@ FLASHMEM static bool TS_SaveTo(File &F, uint8_t *Buf)
    H.IOSCfg = MultiIOCfg;
    H.Devices[0] = EEPROM.read(eepAdTDriveSD) & 0x1F;
    H.Devices[1] = EEPROM.read(eepAdTDriveUSB) & 0x1F;
-   H.Flags |= tsfDevices;
    H.Time = (uint32_t)(Teensy3Clock.get() + (int16_t)(int8_t)IO1[rwRegTimezone] * 30 * 60);
    strlcpy(H.Name, TS_LaunchName, sizeof H.Name);
    Serial.printf("Task Switching: PC $%04x A $%02x X $%02x Y $%02x SP $%02x P $%02x $00 $%02x $01 $%02x\n",
@@ -338,7 +336,6 @@ FLASHMEM bool TS_PrepareRestore(FS *SourceFS, const char *FullPath, StructMenuIt
    strcpy(TS_RestorePath, FullPath);
    TS_SetMask = H.IOSMask;
    TS_SetCfg = H.IOSCfg;
-   TS_SetHasDevices = (H.Flags & tsfDevices) != 0;
    TS_SetDevices[0] = H.Devices[0];
    TS_SetDevices[1] = H.Devices[1];
    TS_SetPending = true;
@@ -467,10 +464,10 @@ FLASHMEM bool TS_RestoreSet(IOSMask *Mask, IOSCfg *Cfg)
    return true;
 }
 
-// TD_LoadDevices (IOH_TDrive.c): the snapshot's TDrive device numbers, SD then USB, when it has them
+// TD_LoadDevices (IOH_TDrive.c): the snapshot's TDrive device numbers, SD then USB
 FLASHMEM bool TS_RestoreDevices(uint8_t *Dev)
 {
-   if (!TS_SetPending || !TS_SetHasDevices) return false;
+   if (!TS_SetPending) return false;
    Dev[0] = TS_SetDevices[0];
    Dev[1] = TS_SetDevices[1];
    return true;
