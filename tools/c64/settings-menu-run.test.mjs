@@ -75,6 +75,22 @@ test('the TR page offers GeoRAM and the TDrive agent, not the REU, TDrive KERNAL
   assert.deepEqual([sim.cfg, field(sim, 17, 29)], [0, '-- '], 'no TDrive KERNAL DMA on the TR');
 });
 
+test('s turns the USB Light Pen on beside sets it fits on the TR+, and the TR shows it as --', { skip }, () => {
+  const sim = page('tr-plus');
+  assert.match(sim.screen()[17], /^ {4}.s. {7}USB Light Pen: Off$/);
+  assert.equal(sim.press('a'), 'idle');
+  assert.equal(field(sim, 17, 29), 'Off');
+  assert.equal(sim.press('s'), 'idle');
+  assert.deepEqual([sim.mask, field(sim, 17, 29)], [4096, 'On '], 'alone');
+  assert.equal(field(sim, 5, 34), '-- ', 'the mouse reads the same USB devices');
+  assert.equal(sim.press('s'), 'idle');
+  assert.deepEqual([sim.mask, field(sim, 17, 29)], [0, 'Off']);
+  const tr = page('tr');
+  assert.equal(tr.press('a'), 'idle');
+  assert.equal(tr.press('s'), 'idle');
+  assert.deepEqual([tr.mask, field(tr, 17, 29)], [0, '-- ']);
+});
+
 // The User Interface/other settings have a page of their own, next after TeensyROM General.
 test('the User Interface/other page holds the settings the General page had, and the USB mouse divider', { skip }, () => {
   const sim = new SettingsSim({ board: 'tr-plus' });

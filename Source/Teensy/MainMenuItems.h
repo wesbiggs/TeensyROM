@@ -55,6 +55,11 @@
 #include "TRMenuFiles/ROMs/cia_tod.prg.h"
 #include "TRMenuFiles/ROMs/TODCheck.prg.h"
 #include "TRMenuFiles/ROMs/MouseTest.prg.h"
+#ifdef Fab04_FullDMACapable
+#include "TRMenuFiles/ROMs/LightPenTest.prg.h"
+#include "TRMenuFiles/ROMs/AngryBreads.prg.h"
+#include "TRMenuFiles/ROMs/CJeweled.prg.h"
+#endif
 #include "TRMenuFiles/ROMs/Load8Run.prg.h"
 #include "TRMenuFiles/ROMs/c128basic.prg.h"
 #include "TRMenuFiles/ROMs/retromate_teensyrom.prg.h"
@@ -140,7 +145,13 @@ StructMenuItem dirGames[] =
 {
     rtDirectory, IOH_None         , (char*)UpDirString                        , NULL, 0 , //one dir level max, up Dir is always root
     rtFilePrg  , MIO_SwiftLink    , (char*)"Retromate Internet Chess v1.04"   , (uint8_t*)retromate_teensyrom_prg    , sizeof(retromate_teensyrom_prg) ,
+#ifdef Fab04_FullDMACapable
+    rtFilePrg  , IOH_LightPen     , (char*)"Angry Breads"                     , (uint8_t*)AngryBreads_prg            , sizeof(AngryBreads_prg) ,
+#endif
     rtFileCrt  , IOH_None         , (char*)"Beach Head II         256k MC"    , (uint8_t*)Beach_Head_II_crt          , sizeof(Beach_Head_II_crt) ,
+#ifdef Fab04_FullDMACapable
+    rtFilePrg  , IOH_LightPen     , (char*)"C=jeweled"                        , (uint8_t*)CJeweled_prg               , sizeof(CJeweled_prg) ,
+#endif
     rtBin16k   , IOH_None         , (char*)"Dig Dug"                          , (uint8_t*)Dig_Dug_bin                , sizeof(Dig_Dug_bin) ,      
     rtBin16k   , IOH_None         , (char*)"Donkey Kong"                      , (uint8_t*)Donkey_Kong_BIN            , sizeof(Donkey_Kong_BIN) ,      
     rtFileCrt  , IOH_None         , (char*)"Gorf!"                            , (uint8_t*)C64618_Gorf_8000_crt       , sizeof(C64618_Gorf_8000_crt) ,
@@ -149,6 +160,9 @@ StructMenuItem dirGames[] =
     rtFilePrg  , IOH_None         , (char*)"Jupiter Lander (Cracked)"         , (uint8_t*)jupiter_lander_crack_prg   , sizeof(jupiter_lander_crack_prg) ,  
     rtFilePrg  , IOH_None         , (char*)"Mario Brothers"                   , (uint8_t*)Mario_Bros_prg             , sizeof(Mario_Bros_prg) ,
     rtFilePrg  , MIO_USBMouse     , (char*)"Minesweeper"                      , (uint8_t*)Minesweeper_prg            , sizeof(Minesweeper_prg) ,
+#ifdef Fab04_FullDMACapable
+    rtFilePrg  , IOH_LightPen     , (char*)"Minesweeper (light pen)"          , (uint8_t*)Minesweeper_prg            , sizeof(Minesweeper_prg) ,
+#endif
     rtFileCrt  , IOH_None         , (char*)"Ms. Pac-Man"                      , (uint8_t*)Ms__Pac_Man_crt            , sizeof(Ms__Pac_Man_crt) ,
     rtFileCrt  , IOH_None         , (char*)"Robocop 2             224k EZF"   , (uint8_t*)Robocop_2_EasyFlash_crt    , sizeof(Robocop_2_EasyFlash_crt) ,
     rtFilePrg  , IOH_None         , (char*)"Super Mario Brothers   48k PRG"   , (uint8_t*)super_m_bros_64_prg        , sizeof(super_m_bros_64_prg) ,  
@@ -208,6 +222,9 @@ StructMenuItem dirUtilities[] =
 //     rtFilePrg  , MIO_SwiftLink    , (char*)"V-1541.19k.sl         +SwiftLink ", (uint8_t*)v1541wrap_prg              , sizeof(v1541wrap_prg) ,
 #ifdef USB_MIDI_SERIAL_KEYBOARD   //the tools/build-firmware.mjs USB type, not an Arduino IDE build
      rtFilePrg  , IOH_UsbKbd       , (char*)"PETSKEY: C64 keys as USB keyboard", (uint8_t*)PETSKEY_prg                , sizeof(PETSKEY_prg) ,
+#endif
+#ifdef Fab04_FullDMACapable
+     rtFilePrg  , IOH_LightPen     , (char*)"Light Pen Setup"                  , (uint8_t*)LightPenTest_prg           , sizeof(LightPenTest_prg) ,
 #endif
 };
 

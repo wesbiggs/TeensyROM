@@ -1,9 +1,10 @@
 ; SPDX-License-Identifier: MIT
 ;
-; Minesweeper for the TeensyROM. It takes a 1351 mouse in port 1, a joystick in port 2, and a USB mouse
-;  on the TR's USB host port (USBMouse.c has its registers), all at once. The TR menu's entry brings the
-;  USB mouse with it; a copy loaded from a disk or a card sees it while the Special IO is USB Mouse In,
-;  GeoRAM or REU+USB Mouse/Disk.
+; Minesweeper for the TeensyROM. It takes a 1351 mouse in port 1, a joystick in port 2, a USB mouse
+;  on the TR's USB host port (USBMouse.c has its registers) and a light pen, all at once. The TR menu's
+;  entry brings the USB mouse with it; a copy loaded from a disk or a card sees it while the Special IO
+;  is USB Mouse In, GeoRAM or REU+USB Mouse/Disk. The light pen is read from the VIC alone, so any pen
+;  works, the TR+'s USB Light Pen among them.
 ;
 ; tools/c64/minesweeper-run.test.mjs runs this code from its committed header and reads the
 ;  "name = $hex" lines below, so the API_ entry points and the variables stay where they are written.
@@ -75,6 +76,14 @@ potY        = $41
 potNew      = $42
 keysLast    = $43
 keysNow     = $44
+penHeld     = $45       ; frames the pen has stayed on one cell; $80 once that flagged it; 0 while up
+penGone     = $46       ; frames with no latch while the pen is down
+penTaint    = $47       ; nonzero: something other than the pen may have pulled PB4 low since the last read
+penCol      = $48       ; the text column and row the pen is on
+penRow      = $49
+penSeen     = $4a       ; nonzero: the last frame latched while the pen was up
+potLive     = $4b       ; nonzero: last frame's POT readings were both a 1351's
+ptrShown    = $4c       ; nonzero: the pointer is on screen. A mouse or the joystick shows it, the pen hides it
 
 KEYS        = 7         ; F1, F3, F5, Return, N, Space, Q
 
@@ -136,6 +145,8 @@ LTGREY      = 15
 HOLD_FRAMES = 20        ; holding fire this long flags instead of opening
 JOY_FIRST   = 12
 JOY_REPEAT  = 4
+PEN_LIFT    = 3         ; frames with no latch that lift the pen: a strike can miss a frame
+PEN_LEFT    = 200       ; $D013 from here up is the left border, where the latch wraps past 0
 
 ; ------------------------------------------------------------------ entry
 API_START     = $0810
@@ -147,6 +158,7 @@ API_FINDMOUSE = $081f
 API_READMOUSE = $0822
 API_READKEYS  = $0825
 API_NMI       = $0828
+API_READPEN   = $082b
 
         * = $0801
         !word .basicEnd, 2026
@@ -166,7 +178,8 @@ API_NMI       = $0828
         jmp ReadMouse
         jmp ReadKeys
         jmp Nmi
-!if * != API_NMI + 3 { !error "the API table moved" }
+        jmp ReadPen
+!if * != API_READPEN + 3 { !error "the API table moved" }
 
 Start
         lda #DKGREY
@@ -202,11 +215,19 @@ Start
         sta $dc00
         cli
         jsr FindMouse
+        lda mregs+1             ; with no USB mouse, the pointer waits for a mouse or joystick to move
+        beq +
+        lda #1
++       sta ptrShown
         lda #0
         sta level
         sta fireHeld
         sta joyDelay
         sta joyHeld
+        sta penHeld
+        sta penGone
+        sta penSeen
+        sta potLive
         sta posHi
         sta posHi+1
         lda #160
@@ -219,6 +240,8 @@ Start
         sta potY
         jsr ReadButtons         ; a button or key held at launch is not a press
         sta lastBtn
+        lda #1                  ; nor is a latch left from before
+        sta penTaint
         lda #$ff
         sta keysLast
         lda $a2
@@ -226,6 +249,7 @@ Start
         jsr NewGame
 MainLoop
         jsr WaitFrame
+        jsr ReadPen
         jsr ReadMouse
         jsr ReadJoystick
         jsr ReadKeys
@@ -290,13 +314,32 @@ TrmId   !raw "TRM"
 ; Both mice move the one pointer. The POTs are read first, while $DC00 has selected port 1 since the
 ;  last frame. Each read of the USB mouse's X or Y takes the movement since the last one.
 ReadMouse
-        lda $d419
+        ldx $d419
+        ldy $d41a
+        txa
+        jsr Is1351
+        bcs .noPots
+        tya
+        jsr Is1351
+        bcs .noPots
+        lda potLive
+        bne .pots
+        inc potLive             ; a 1351 plugged in: move from these readings on
+        stx potX
+        sty potY
+        jmp .usb
+.noPots lda #0
+        sta potLive
+        beq .usb
+.pots   tya
+        pha
+        txa
         ldy potX
         jsr PotDelta
         sty potX
         ldx #0
         jsr MoveAxis
-        lda $d41a
+        pla
         ldy potY
         jsr PotDelta
         sty potY
@@ -305,7 +348,7 @@ ReadMouse
         adc #1
         ldx #1
         jsr MoveAxis
-        lda mregs+1
+.usb    lda mregs+1
         beq .buttons
         ldy #REG_X
         lda (mregs),y
@@ -321,7 +364,10 @@ ReadMouse
         eor #$ff
         and buttons
         sta pressed
-        lda buttons
+        beq +
+        lda #1
+        sta ptrShown
++       lda buttons
         sta lastBtn
         lsr pressed
         bcc +
@@ -371,6 +417,15 @@ ReadPort1
         sta $dc00
         rts
 
+!zone Is1351
+; A = a POT reading. Carry clear when a 1351 could have made it: it reads $40-$BF, while a port with
+;  nothing on it reads $FF and other devices anything, a line held near 0 or one that wanders.
+Is1351
+        sec
+        sbc #$40
+        cmp #$80
+        rts
+
 !zone PotDelta
 ; A = a 1351 POT reading, Y = the last one. Returns A = the signed movement, Y = the reading to keep:
 ;  the 1351 counts in bits 6-1, so the difference is taken modulo 64 and bit 0, its noise, dropped.
@@ -399,6 +454,11 @@ PotDelta
 !zone MoveAxis
 ; A = signed movement, X = 0 for x, 1 for y; the pointer stays on the screen
 MoveAxis
+        cmp #0
+        bne +
+        rts
++       ldy #1
+        sty ptrShown
         ldy #0
         cmp #$80
         bcc +
@@ -428,12 +488,134 @@ MoveAxis
 MaxLo   !byte <319, <199
 MaxHi   !byte >319, >199
 
+!zone ReadPen
+; The VIC latches the beam where a light pen sees it, at most once a frame, and sets $D019 bit 3. The
+;  pen goes down on the second latch in a row and lifts after PEN_LIFT frames without one. While it is
+;  down it moves the pointer; lifting it acts as a left click where it was, and staying on one cell
+;  for HOLD_FRAMES flags that cell instead, as fire does on the joystick.
+; Anything else that pulls CIA 1's PB4 low latches too: a key on its row, port 1's fire line (a 1351's
+;  left button), and Space at any time, since $DC00 idles with its column driven. A frame after
+;  ReadKeys saw one of those drops the pen without a click, and the second latch it waits for keeps a
+;  key pressed between scans from moving the pointer.
+ReadPen
+        lda penTaint
+        beq .clean
+        lda #0
+        sta penTaint
+        sta penHeld
+        sta penGone
+        sta penSeen
+        lda #$08
+        sta $d019
+        rts
+.clean  lda $d019
+        and #$08
+        beq .none
+        ldx $d013
+        ldy $d014
+        lda #$08
+        sta $d019
+        lda penHeld
+        bne .down
+        lda penSeen
+        bne .down
+        inc penSeen
+        rts
+.down   lda #0
+        sta ptrShown
+        jsr PenToPointer
+        lda #0
+        sta penGone
+        jsr PointerCell
+        lda penHeld
+        bmi .out
+        beq .newCell
+        cpx penCol
+        bne .newCell
+        cpy penRow
+        bne .newCell
+        inc penHeld
+        lda penHeld
+        cmp #HOLD_FRAMES
+        bcc .out
+        lda #$80                ; flagged: the lift does nothing
+        sta penHeld
+        jmp RightAtPointer
+.newCell
+        stx penCol
+        sty penRow
+        lda #1
+        sta penHeld
+.out    rts
+.none   lda #0
+        sta penSeen
+        lda penHeld
+        beq .out
+        inc penGone
+        lda penGone
+        cmp #PEN_LIFT
+        bcc .out
+        lda penHeld
+        ldx #0
+        stx penHeld
+        stx penGone
+        cmp #$80
+        bcs .out
+        jmp LeftAtPointer
+
+!zone PenToPointer
+; X = $D013, Y = $D014. The latch is in sprite coordinates, X halved, and the pointer's are the text
+;  area's, so x = 2 * $D013 - 24 and y = $D014 - 50, kept on the screen.
+PenToPointer
+        lda #0
+        sta posHi
+        sta posHi+1
+        cpx #PEN_LEFT
+        bcs .left
+        txa
+        asl
+        rol posHi
+        sec
+        sbc #24
+        sta posLo
+        lda posHi
+        sbc #0
+        sta posHi
+        bcc .left
+        lda posLo
+        cmp #<320
+        lda posHi
+        sbc #>320
+        bcc .y
+        lda #<319
+        sta posLo
+        lda #>319
+        sta posHi
+        bne .y
+.left   lda #0
+        sta posLo
+        sta posHi
+.y      tya
+        sec
+        sbc #50
+        bcs +
+        lda #0
++       cmp #200
+        bcc +
+        lda #199
++       sta posLo+1
+        rts
+
 !zone ReadJoystick
 ReadJoystick
         lda $dc00
         eor #$ff
         and #$1f
         sta joy
+        beq +
+        ldx #1
+        stx ptrShown
++       lda joy
         and #$0f
         bne .dir
         sta joyDelay
@@ -560,7 +742,15 @@ ReadKeys
         sta keysNow
 +       dex
         bpl -
-        lda #$7f
+        lda #$6e                ; the columns the scan and the idle drive, with PB4's keys F1, M and
+        sta $dc00               ;  Space; port 1's fire line reads too. PA6 stays high, so SID's POT
+                                ;  lines stay on port 1 for ReadMouse's 1351
+        lda $dc01
+        and #$10
+        bne +
+        lda #1
+        sta penTaint
++       lda #$7f
         sta $dc00
         lda keysLast
         eor #$ff
@@ -1437,6 +1627,12 @@ UpdateTimer
 .out    rts
 
 PlacePointer
+        lda $d015               ; only sprites 0 and 1: the TR's light pen arrow can be on another
+        and #$fc
+        ldx ptrShown
+        beq +
+        ora #3
++       sta $d015
         lda posLo
         clc
         adc #24
@@ -1563,8 +1759,8 @@ Texts
         !scr "left: open  right: flag  middle: chord", 0
         !byte 23, 1, LTGREY
         !scr "joystick 2: fire opens, hold fire flags", 0
-        !byte 0, 22, LTGREEN
-        !scr "usb or 1351 mouse", 0
+        !byte 0, 21, LTGREEN
+        !scr "mouse or light pen", 0
         !byte $ff
 
 BannerText

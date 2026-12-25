@@ -111,7 +111,8 @@ static void FreeRAMBanks(uint8_t **, uint8_t *Count) { *Count = 0; Allocated = 0
 static std::string Loaded, Saved;
 static void LoadRAMBanks(uint8_t **, uint8_t, const char *Path) { Loaded = Path; }
 static void SaveRAMBanks(uint8_t **, uint8_t, const char *Path) { Saved = Path; }
-static void InitUSBMouse() {}
+static void __attribute__((unused)) InitUSBMouse() {}
+static void __attribute__((unused)) InitUSBMouseTouchIO1() {}
 static void InitTRBlock() {}
 static void PollUSBMouse() {}
 static void PollTRBlock() {}

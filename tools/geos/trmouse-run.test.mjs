@@ -36,24 +36,23 @@ const DRIVERS = [
   ['GEOS 128', readDriver('TRMouse128.h', 'TRMouse128', 0xfd00)],
 ];
 
-// The TR's page as USBMouse.c and the block device serve it: X and Y movement, the buttons, "TRM", and "TRB" at $10
-function trPage(dx, dy, buttons = 0) {
+// The TR's page as USBMouse.c and the block device serve it: X and Y movement, the buttons (bit 7 always set), "TRM", the
+// wheel, the feature byte, and "TRB" at $10. With touch (the TR+ with the mouse in IO1): feature bit 0, and the finger at $80/$81
+const NEW_REGS = 0x80;
+const FEAT_TOUCH = 0x01;
+function trPage(dx, dy, buttons = 0, touch = null) {
   const page = new Uint8Array(256);
-  page.set([dx & 0xff, dy & 0xff, buttons, ...id('TRM')]);
+  page.set([dx & 0xff, dy & 0xff, buttons | NEW_REGS, ...id('TRM'), 0, touch ? FEAT_TOUCH : 0]);
   page.set(id('TRB'), 0x10);
+  if (touch) page.set(touch, 0x80);
   return (offset) => page[offset];
 }
 
 // An REU's registers at $DF00, holding what a program left in them, ghosted every 32 bytes, the unused ones reading $FF
 const reuRegisters = (regs) => (offset) => ((offset & REU_GHOSTS) < REU_REGISTERS ? regs[offset & REU_GHOSTS] : 0xff);
 
-function update(driver, pages) {
-  const ram = new Uint8Array(0x10000);
-  ram.set(driver.code, driver.base);
+function update(driver, pages, ram = freshRam(driver)) {
   ram.set([0x20, (driver.base + UPDATE_MOUSE) & 0xff, (driver.base + UPDATE_MOUSE) >> 8], CALLER);
-  ram[MOUSE_ON] = POINTER_ON;
-  ram[MOUSE_X] = START;
-  ram[MOUSE_Y] = START;
   const cpu = new Mos6502({
     read: (a) => (pages[a & 0xff00] ? pages[a & 0xff00](a & 0xff) : ram[a]),
     write: (a, v) => {
@@ -65,6 +64,20 @@ function update(driver, pages) {
   cpu.run((c) => c.pc === CALLER + 3);
   return { x: ram[MOUSE_X] - START, y: ram[MOUSE_Y] - START, pressed: (ram[PRESS_FLAG] & MOUSE_BIT) !== 0 };
 }
+
+function freshRam(driver) {
+  const ram = new Uint8Array(0x10000);
+  ram.set(driver.code, driver.base);
+  ram[MOUSE_ON] = POINTER_ON;
+  ram[MOUSE_X] = START;
+  ram[MOUSE_Y] = START;
+  return ram;
+}
+
+const TOUCH_DOWN = 0x40;
+const MOUSE_DATA = 0x8505;
+const BUTTON_UP = 0x80;
+const pointer = (ram) => ({ x: ram[MOUSE_X] | (ram[MOUSE_X + 1] << 8), y: ram[MOUSE_Y], down: ram[MOUSE_DATA] !== BUTTON_UP });
 
 for (const [name, driver] of DRIVERS) {
   test(`${name}: the mouse moves by the registers beside GeoRAM, not by a GeoRAM window that shows the TR's IDs`, () => {
@@ -82,6 +95,30 @@ for (const [name, driver] of DRIVERS) {
   test(`${name}: the button reads from the registers beside an REU, not from the REU's own register at the same offset`, () => {
     const reu = reuRegisters([0x10, 0, 0, ...id('TRM'), 0, 0, 0, 0, 0]);
     assert.equal(update(driver, { [BESIDE_GEORAM]: reu, [BESIDE_REU]: trPage(0, 0, LEFT_BUTTON) }).pressed, true);
+  });
+
+  test(`${name}: a finger on a TR+'s touch screen puts the pointer under it and holds the button down`, () => {
+    const ram = freshRam(driver);
+    ram[MOUSE_DATA] = BUTTON_UP;
+    const reu = reuRegisters([0x10, 0, 0, ...id('TRM'), 0, 0, 0, 0, 0]);
+    // X comes in 2-pixel steps: 159 is pixel 318, past 255
+    assert.equal(update(driver, { [BESIDE_GEORAM]: reu, [BESIDE_REU]: trPage(0, 0, TOUCH_DOWN, [159, 199]) }, ram).pressed, true);
+    assert.deepEqual(pointer(ram), { x: 318, y: 199, down: true });
+    ram[PRESS_FLAG] = 0;
+    update(driver, { [BESIDE_GEORAM]: reu, [BESIDE_REU]: trPage(0, 0, TOUCH_DOWN, [50, 20]) }, ram);
+    assert.deepEqual(pointer(ram), { x: 100, y: 20, down: true });
+    assert.equal(ram[PRESS_FLAG] & MOUSE_BIT, 0);   // still down: no new press
+    // lifting the finger lets the button up where it was
+    assert.equal(update(driver, { [BESIDE_GEORAM]: reu, [BESIDE_REU]: trPage(0, 0, 0, [50, 20]) }, ram).pressed, true);
+    assert.deepEqual(pointer(ram), { x: 100, y: 20, down: false });
+  });
+
+  test(`${name}: bit 6 is a mouse button, not a finger, where the feature byte has no touch screen`, () => {
+    const ram = freshRam(driver);
+    ram[MOUSE_DATA] = BUTTON_UP;
+    const reu = reuRegisters([0x10, 0, 0, ...id('TRM'), 0, 0, 0, 0, 0]);
+    update(driver, { [BESIDE_GEORAM]: reu, [BESIDE_REU]: trPage(0, 0, TOUCH_DOWN) }, ram);
+    assert.deepEqual(pointer(ram), { x: START, y: START, down: false });
   });
 
   test(`${name}: with no TR registers on either page the mouse stays put`, () => {

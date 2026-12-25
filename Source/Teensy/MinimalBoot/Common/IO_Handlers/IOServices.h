@@ -30,7 +30,7 @@
 typedef uint16_t IOSMask;      // RegMultiIOBits: a picked set (eepAdMultiIOMask1/2), or a running one (IOS_Run)
 typedef uint16_t IOSCfg;       // RegMultiIOCfgMasks (eepAdMultiIOCfg1/2)
 
-#define IOS_NumServices 11     // bit numbers of a running set, 0-10
+#define IOS_NumServices 13     // bit numbers of a running set, 0-12
 #define IOS_Free        0xFF   // IOS_Map(): no service answers this register
 
 // A running set has the picked set's bits, but TDrive as one of two: its KERNAL (the picked set's mioTDrive bit) or the agent, in
@@ -57,6 +57,9 @@ static const IOSMask IOS_RunBoardBits = mioMIDI | mioSwiftLink | mioGeoRAM | mio
 #endif
 #ifdef TDrive_Agent
    | iosTDriveAgent
+#endif
+#ifdef Fab04_FullDMACapable
+   | mioLightPen
 #endif
    ;
 static const IOSMask IOS_BoardBits = (IOS_RunBoardBits & ~IOS_TDriveRunBits) | ((IOS_RunBoardBits & IOS_TDriveRunBits) ? mioTDrive : 0);
@@ -98,7 +101,9 @@ volatile IOSCfg  MultiIOLaunchCfg  = 0;   // cfg bits the next launch sets: mioc
 // two (IO2Hndlr_SnoopREU), so an owner and a borrower can share it but two of either can't. The cycle callback is one slot. The
 // IRQ line is shared on a real C64, but MIDI and the REU each clear it without asking the other, so they are kept apart. The REU
 // and GeoRAM each take the RAM banks (AllocRAMBanks) and the special button (save to SD). The two TDrives run the same drive.
-// Debug holds nothing: it logs the IO accesses as they go by (IOH_MultiIO.c) and answers none of them.
+// Debug holds nothing: it logs the IO accesses as they go by (IOH_MultiIO.c) and answers none of them. The light pen answers no
+// register here (its test registers are its own handler's): it counts its way to the beam in the cycle callback, so it can't sit
+// beside SwiftLink, and it reads the USB mouse and touch screen, which the mouse and GeoRAM read too (IOS_Fits).
 enum enumIOSResource
 {
    IOSR_SnoopOwner   = 0x01,
@@ -140,6 +145,8 @@ static const stcIOSService IOSServices[IOS_NumServices] =   // in bit order of a
    { "Debug",          0,                                             0 },
    { "Kernal Replace", IOSR_SnoopOwner,                               0 },
    { "USB Kbd Out",    0,                                             IOSD_IO2 },
+   { "(Task Switching)", 0,                                           0 },   // bit 11: held for Task Switching
+   { "USB Light Pen",  IOSR_CycleHook,                                0 },
 };
 
 // ---- The IO map ------------------------------------------------------------------------------------------------------------
@@ -195,6 +202,7 @@ FASTRUN static inline bool IOS_DescIO2(uint8_t Address, bool R_Wn)
    return true;
 }
 uint8_t MultiIO_Remap(uint8_t ioh);   // IOH_MultiIO.c; used by KERNALPreStart() and IOHandlerSelectInit(), included before it
+IOSMask MultiIO_Running();            // IOH_MultiIO.c: the set it runs now; IOHandlerInit()
 #endif
 
 static inline bool IOS_Take(uint8_t *Own, uint8_t Lo, uint8_t Hi, uint8_t s)
@@ -274,6 +282,7 @@ static inline uint8_t IOS_Direct(const uint8_t *Own, uint8_t Page)
 static inline bool IOS_Fits(IOSMask Run, IOSCfg Cfg)
 {
    if (Run & ~IOS_RunBoardBits) return false;
+   if ((Run & mioLightPen) && (Run & (mioUSBMouse | mioGeoRAM))) return false;   // one reader for the USB mouse and touch screen
    uint8_t Held = 0;
    for (uint8_t s = 0; s < IOS_NumServices; s++)
    {
@@ -351,7 +360,7 @@ static inline bool IOS_Allowed(IOSMask Mask, IOSCfg Cfg)
 }
 
 // ---- The settings page's rows ------------------------------------------------------------------------------------------------
-// Keys h-p, u and d, one row each (RegMultiIORows); p and d are rows of a cfg bit only (untested sets: Hide or Allow; TDrive KERNAL DMA). A row steps through its settings: Off, then each way of running its service. A
+// Keys h-p, u, d and s, one row each (RegMultiIORows); p and d are rows of a cfg bit only (untested sets: Hide or Allow; TDrive KERNAL DMA). A row steps through its settings: Off, then each way of running its service. A
 // setting is the row's bits in the set and its bits in the cfg byte (the MIDI type). A key steps to the next setting
 // that fits with the rest of the set (Off always does); the page shows "--" for a row that is Off with no other setting that fits.
 struct stcIOSSetting
@@ -398,6 +407,7 @@ static const stcIOSSetting IOSSettings[] =
    { 0, 0, "Off" },                                                                                       // 25 d: the TR has no
    //    TDrive KERNAL, so the row has Off alone and shows --
 #endif
+   { 0, 0, "Off" }, { mioLightPen, 0, "On" },                                                             // 27 s USB Light Pen
 };
 
 static const stcIOSRow IOSRows[mrowNum] =   // in RegMultiIORows order
@@ -421,6 +431,7 @@ static const stcIOSRow IOSRows[mrowNum] =   // in RegMultiIORows order
 #else
    { 0,                0,                25, 1,  3 },
 #endif
+   { mioLightPen,      0,                27, 2,  3 },
 };
 
 // The setting a row is at, as an index into IOSSettings
@@ -502,7 +513,7 @@ static inline IOSMask IOS_SavedMask(uint8_t Lo, uint8_t Hi, IOSCfg Cfg)
 // terminal the default's REU too; a set with Keep 0 runs exactly as listed (the REU tests). A program paired with the REU alone
 // doesn't take the default's SwiftLink: its NMI and queues would only cost it RAM. When the merge doesn't fit, the program's own set
 // runs alone (IOS_LaunchSet).
-#define IOS_LaunchKeep (mioTDrive | mioKernalReplace | mioDebug)
+#define IOS_LaunchKeep (mioTDrive | mioKernalReplace | mioDebug | mioLightPen)
 
 enum enumIOSMenuSetFlags
 {
@@ -595,14 +606,14 @@ static inline uint8_t IOS_Step(uint8_t Old, uint8_t Written, uint8_t LastSelecta
 }
 
 // ---- The page's fields -------------------------------------------------------------------------------------------------------
-// rsstMultiIO: twelve fields, each ending in a 0, that the settings page prints one at a time at its own place next to its key
+// rsstMultiIO: thirteen fields, each ending in a 0, that the settings page prints one at a time at its own place next to its key
 // (PrintSerialStringLoaded stops at each 0 and carries on from there): Special IO On / Off (a), then each row's setting in key
-// order (h-p, u, then d), "--" for a row that is Off and can't be switched on. Fields are padded to the row's width so they overwrite
+// order (h-p, u, d, then s), "--" for a row that is Off and can't be switched on. Fields are padded to the row's width so they overwrite
 // the last ones on the C64 screen. The key letters and labels live in the settings page, since the TR's PETSCII conversion drops
 // reverse-video codes. a/A changes the first field without changing the set, so it is rewritten with each read (IOS_PutOnOff).
 // Buf takes IOS_DescribeSize bytes.
 #define IOS_OnOffWidth   3
-#define IOS_DescribeSize ((IOS_OnOffWidth + 1) + (13 + 1) + (3 + 1) + (3 + 1) + (3 + 1) + (3 + 1) + (6 + 1) + (3 + 1) + (3 + 1) + (5 + 1) + (3 + 1) + (3 + 1))
+#define IOS_DescribeSize ((IOS_OnOffWidth + 1) + (13 + 1) + (3 + 1) + (3 + 1) + (3 + 1) + (3 + 1) + (6 + 1) + (3 + 1) + (3 + 1) + (5 + 1) + (3 + 1) + (3 + 1) + (3 + 1))
 static inline char *IOS_PutField(char *p, const char *Text, uint8_t Width)
 {
    uint8_t n = 0;

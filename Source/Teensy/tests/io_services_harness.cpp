@@ -35,6 +35,7 @@
    #define Fab04_KernalReplace
    #define Fab04_TDrive
    #define Fab04_Freezers
+   #define Fab04_FullDMACapable
 #endif
 #define TDrive_Agent
 #define IOS_HOST   // IOServices.h without its firmware part (IOSDesc, IOS_DescIO2)

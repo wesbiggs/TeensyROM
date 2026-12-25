@@ -71,6 +71,7 @@
    rwRegColorRefStart = 42 ; Color ref transfer eeprom<->C64, WAIT on Write
 ;offsets defined in enum ColorRefOffsets
 ;NextReg = rwRegColorRefStart+NumColorRefs,
+   rwRegTouchCol = 49 ; TR+ touch screen: text column of a tap (ricmdTouch), its row in rwRegScratch
    wRegIRQNMITest = 50 ; logs receipt of IRQ/DMA, and used for IO2 test via IO2Scratch
    wRegGameExROMCtl = 51 ; Allows Exp Port test app to control Game and ExROM signals
    rwRegPwrUpDefaults3 = 52 ; EEPROM stored: power up default reg#3, see RegPowerUpDefaultMasks3
@@ -137,6 +138,8 @@
    ricmdSIDInit = 4 ; re-init current SID (sub song # change)
    ricmdSetSIDSpeed = 5 ; Apply CIA timer reg values (rRegSIDCurSpeedHi/Lo)
    ricmdSIDVoiceMute = 6 ; Apply SID Voice Mute Settings
+   ricmdKey = 7 ; Act on the key in rwRegScratch as if pressed (TR+ touch screen swipe)
+   ricmdTouch = 8 ; A tap on a TR+ touch screen: text row in rwRegScratch, column in rwRegTouchCol
 
 
 ;enum ColorRefOffsets       //Order matches TblEscC:
@@ -178,7 +181,7 @@
    rsstBannerSettings = 11 ; row 0 of Settings: version + " Settings", centered; the word is left off if it won't fit
    rsstBannerHelp = 12 ; row 0 of Help: version + " Help", the same way
    rsstBannerTest = 13 ; row 0 of the port tests: version + " Test", the same way
-   rsstMultiIO = 14 ; Special IO On/Off, then the setting of each RegMultiIORows row (On/Off/a type or size, or -- where none fits): twelve 0-ended fields (IOServices.h)
+   rsstMultiIO = 14 ; Special IO On/Off, then the setting of each RegMultiIORows row (On/Off/a type or size, or -- where none fits): thirteen 0-ended fields (IOServices.h)
 
 
 ;enum RegMultiIOBits  // eepAdMultiIOMask1 (bits 0-7) and eepAdMultiIOMask2 (bits 8-15): the services the "Multi IO" Special IO runs together (IOServices.h, IOH_MultiIO.c)
@@ -192,7 +195,10 @@
    mioDebug = 0x0100 ; Debug: logs IO1/IO2 accesses, and incoming MIDI while MIDI is off
    mioKernalReplace = 0x0200 ; Kernal Replace, the <Shift-K> file (TR+ only; TDrive runs as the agent beside it)
    mioUSBKbdOut = 0x0400 ; USB Keyboard Out (IOH_UsbKbd.c; needs the USB_MIDI_SERIAL_KEYBOARD USB type)
-;                    0xF800  reserved for future handlers
+;                    0x0800  held for Task Switching, on its own branch
+   mioLightPen = 0x1000 ; USB Light Pen (TR+ only): the job that latches the VIC's light pen by DMA, from a touch screen or a mouse (IOH_LightPen.c)
+;                    0x2000  held for TeensyCPU, on its own branch
+;                    0xC000  reserved for future handlers
 
 
 ;enum RegMultiIOCfgMasks  // eepAdMultiIOCfg1 (bits 0-7) and eepAdMultiIOCfg2 (bits 8-15): settings of services in the Multi IO set
@@ -212,7 +218,7 @@
 ;                                   leaves this no bit yet, so it sits in the top bit of eepAdMultiIOCfg2 for now
 
 
-;enum RegMultiIORows  // wRegMultiIOToggle: the rows of the settings page, keys h-p, u, then d (IOServices.h IOSRows)
+;enum RegMultiIORows  // wRegMultiIOToggle: the rows of the settings page, keys h-p, u, d, then s (IOServices.h IOSRows)
    mrowMIDI = 0 ; h  Off, Datel/Siel, Sequential, Passport/Sent, Namesoft IRQ
    mrowSwiftLink = 1 ; i  Off, On (no browser), Web (with the browser)
    mrowREU = 2 ; j  Off, On
@@ -224,7 +230,8 @@
    mrowUntested = 8 ; p  Hide, Allow: sets that fit but aren't tested (miocAllowUntested)
    mrowUSBKbdOut = 9 ; u  USB Keyboard Out: Off, On
    mrowTDriveDMA = 10 ; d  TDrive KERNAL DMA: Off, On (miocTDriveDMA; the TR: none)
-   mrowNum = 11
+   mrowLightPen = 11 ; s  USB Light Pen: Off, On (TR+; -- on a TR)
+   mrowNum = 12
 
 
 ;enum RegVidTODClksMasks

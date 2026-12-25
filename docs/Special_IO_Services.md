@@ -15,10 +15,12 @@ Prototype. Special IO is now **On** or **Off**. While it is On, the services pic
     ▐p▌  Untested IO combos: Hide
   ▐q/Q▌        TR+ REU Size: Auto
     ▐d▌   TDrive KERNAL DMA: Off
+    ▐s▌       USB Light Pen: Off
 ```
 
 - **a** (or **A**) switches Special IO On or Off. Off runs no Special IO; the rows below turn dark grey but keep their settings, so On brings them back.
-- **h-p**, **u** and **d** step one row to its next setting: MIDI Off, Datel/Siel, Sequential, Passport/Sent, Namesoft IRQ; SwiftLink Off, On (a terminal), Web (with the browser); the REU Off and On (its size is the saved one, autosize unless set otherwise, so the page names none); TDrive Off, Auto (its KERNAL, or the agent beside Kernal Replace), Agent (always the agent on a C64); the rest Off and On. A setting that can't run beside the rest, or that would leave a set no one has tested while untested sets are hidden, is skipped, and `--` marks a row with no setting but Off that is offered. Each step is saved. While Special IO is Off, h-p, u and d change nothing.
+- **h-p**, **u**, **d** and **s** step one row to its next setting: MIDI Off, Datel/Siel, Sequential, Passport/Sent, Namesoft IRQ; SwiftLink Off, On (a terminal), Web (with the browser); the REU Off and On (its size is the saved one, autosize unless set otherwise, so the page names none); TDrive Off, Auto (its KERNAL, or the agent beside Kernal Replace), Agent (always the agent on a C64); the rest Off and On. A setting that can't run beside the rest, or that would leave a set no one has tested while untested sets are hidden, is skipped, and `--` marks a row with no setting but Off that is offered. Each step is saved. While Special IO is Off, h-p, u, d and s change nothing.
+- **s** (USB Light Pen, TR+ only) is Off or On: the light pen job ([TR_Light_Pen.md](TR_Light_Pen.md)) beside the rest of the set. It counts its way to the beam in the cycle callback, which SwiftLink also needs, and reads the USB mouse and touch screen, which the mouse and GeoRAM read too, so it shows `--` beside any of those three. Alone it is tested; beside anything else it is an untested set until one has been run on hardware. Light Pen Setup and the light pen games still start the USB Light Pen handler on its own, for its test registers.
 - **p** (Untested IO combos) is Hide or Allow: whether sets that fit but haven't been run on hardware are offered (see Tested sets below). Hide while the set is an untested one clears it.
 - On a TR the REU and Kernal Replace always show `--`, and TDrive steps Off, Agent.
 - Kernal Replace still loads the file picked with Shift-K below. It and TDrive KERNAL both serve the KERNAL from the bus snoop, so beside Kernal Replace TDrive runs as the agent.
@@ -42,7 +44,7 @@ Wes's layout (Dec 22 2026). EEPROM 4235-4240 belong to MPE.TRH.
 | Address | Name | Bits |
 |---|---|---|
 | 4241 | `eepAdMultiIOMask1` | $01 MIDI, $02 SwiftLink, $04 REU (TR+), $08 GeoRAM, $10 USB Mouse In, $20 TDrive; $C0 reserved |
-| 4242 | `eepAdMultiIOMask2` | $01 Debug, $02 Kernal Replace (TR+), $04 USB Keyboard Out; $F8 reserved |
+| 4242 | `eepAdMultiIOMask2` | $01 Debug, $02 Kernal Replace (TR+), $04 USB Keyboard Out, $10 USB Light Pen (TR+); $08 and $20 held for Task Switching and TeensyCPU (their own branches); $C0 reserved |
 | 4243 | `eepAdMultiIOCfg1` | $07 MIDI: 0 Datel/Siel, 1 Sequential, 2 Passport/Sent, 3 Namesoft IRQ, 4-7 reserved. $18 SwiftLink: 0 Turbo/Modem with the browser, $08 no browser, $10/$18 reserved. $E0 TDrive: $20 always use the agent on a C64, $40 TDrive KERNAL by DMA (key d), $80 reserved |
 | 4244 | `eepAdMultiIOCfg2` | $0F REU / GeoRAM size: 0 autosize, 7-14 = 128 KB-16 MB (2^(10+value) bytes), 1-6 and 15 unused. $80 untested sets allowed (key p) for now, since the layout gives it no bit yet. $70 reserved |
 | 4245 | `eepAdTDriveSD` | $1F device number of the SD unit, 0 automatic or 8-30; $E0 reserved |
@@ -65,7 +67,7 @@ Possible sets are Wes's IO register compatibility list, as `eepAdMultiIOMask1` v
 - Any of {REU, Mouse, TDrive}.
 - GeoRAM + the Mouse.
 
-Passport MIDI could sit beside SwiftLink too, but that would need the MIDI type in the check, so it is left out. The second byte's services fit any of these: Debug answers no register, USB Keyboard Out sits in the REU's repeats, and Kernal Replace makes TDrive the agent.
+Passport MIDI could sit beside SwiftLink too, but that would need the MIDI type in the check, so it is left out. The second byte's services fit any of these: Debug answers no register, USB Keyboard Out sits in the REU's repeats, and Kernal Replace makes TDrive the agent. The light pen answers no register either, but `IOS_Fits` keeps it from SwiftLink (the cycle callback), the mouse and GeoRAM (the USB mouse and touch screen).
 
 A listed set must also fit the IO map as the handlers answer today (`IOS_Fits` on the running set: no register answered twice, nothing only one service can hold taken twice). The bus snoop (TDrive KERNAL or Kernal Replace owns it, the REU borrows it, `REUSnoopShare.c` chains an owner and the REU), the per-cycle callback and NMI (SwiftLink), the IRQ (MIDI, the REU), the RAM banks and the special button (REU, GeoRAM) and the drive (the two TDrives) each go to one service.
 
@@ -82,7 +84,7 @@ IO map, offsets in IO1 ($DE00) and IO2 ($DF00), following the Multi IO layout (a
 | Multi IO descriptor | none | $38-$3D, whatever the set (below); $3E-$3F free |
 | TDrive KERNAL | $0A-$11 mailbox | $80-$FF window |
 | TDrive Agent | $0A-$FF, its code | $40-$47 mailbox, $80-$FF window |
-| Kernal Replace, Debug | none | none |
+| Kernal Replace, Debug, USB Light Pen | none | none |
 
 Every listed set fits this map. The agent's code is 246 bytes, which fills IO1 from $0A to $FF, so its mailbox sits in unclaimed IO2 at $40-$47, not beside the KERNAL build's. Both mailboxes are 8 registers now: TDrive's own ID bytes are gone.
 

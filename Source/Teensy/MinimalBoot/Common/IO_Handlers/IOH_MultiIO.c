@@ -188,6 +188,13 @@ FLASHMEM void InitHndlr_MultiIO()
       GeoRAMMaxBanks = IOS_RAMBanks(Cfg, MAX_GEORAM_BANKS);   // the saved size, or up to 512 KB
       InitHndlr_GeoRAM();
    }
+#ifdef Fab04_FullDMACapable
+   if (Mask & mioLightPen)
+   {
+      IOHndlr_MultiIO.CycleHndlr = &CycleLightPen;   // its countdown to the beam; IOS_Fits keeps SwiftLink out
+      InitLightPen();
+   }
+#endif
 #ifdef Fab04_KernalReplace
    if (Mask & mioKernalReplace) InitHndlr_KernalReplace();   // after the REU: re-stages KernalCheck when PreStart loaded an image
 #endif
@@ -268,7 +275,13 @@ FLASHMEM void PollingHndlr_MultiIO()
 #ifdef USB_MIDI_SERIAL_KEYBOARD
    if (Mask & mioUSBKbdOut) PollingHndlr_UsbKbd();
 #endif
+#ifdef Fab04_FullDMACapable
+   if (Mask & mioLightPen) PollLightPen();
+#endif
 }
+
+// The set Multi IO runs now: IOHandlerInit stops the light pen's bus job when it leaves a set with it
+IOSMask MultiIO_Running() { return MIO_Running; }
 
 // ---- The saved set and the settings page -------------------------------------------------------------------------------------
 
