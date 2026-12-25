@@ -131,7 +131,6 @@ static bool USBFileSystemWait() { return false; }
 #define rWRegCurrMenuWAIT 9
 #define eepAdTDriveSD 4245
 enum { rmtSD = 1, rmtUSBDrive = 0 };
-enum { IOH_TDriveAgent = 200 };
 static volatile uint8_t IO1Bytes[256];
 volatile uint8_t *IO1 = IO1Bytes;
 char DriveDirPath[300] = "/";

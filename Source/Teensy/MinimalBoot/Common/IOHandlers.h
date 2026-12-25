@@ -190,12 +190,6 @@ stcIOHandlers* IOHandler[] =  //Synch order/qty with enum enumIOHandlers
       &IOHndlr_None,               //IOH_UsbKbd: held in every build, so a saved Multi IO keeps its number; None without the keyboard USB type
    #endif
       &IOHndlr_MultiIO,            //IOH_MultiIO,
-   #ifdef Fab04_TDrive
-      &IOHndlr_TDrive,             //IOH_TDrive,
-   #endif  
-   #ifdef TDrive_Agent
-      &IOHndlr_TDriveAgent,        //IOH_TDriveAgent,
-   #endif  
       
    //*not* manually selectable, see LastSelectableIOH
                                    

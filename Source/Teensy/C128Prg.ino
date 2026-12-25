@@ -88,7 +88,7 @@ FLASHMEM void LaunchC128BasicPrg(uint8_t *Prg, uint32_t Size)
    MultiIOLaunchDrop = mioKernalReplace; //and out of the Multi IO set, for this launch (MultiIO_Remap; back in the menu it runs again)
 #endif
 #ifdef TDrive_Agent
-   const bool TDriveAgent = TDrive_C128Launch(); //teensyrom-tdrive: with a TDrive Special IO this launch runs the agent (IOH_TDriveAgent.c)
+   const bool TDriveAgent = TDrive_C128Launch(); //teensyrom-tdrive: with TDrive in the Multi IO set this launch runs it as the agent (IOH_TDriveAgent.c)
 #endif
    SendMsgPrintfln(PSTR("Starting C128 mode"));
    BootComplete = true;

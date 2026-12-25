@@ -225,10 +225,10 @@ test('the settings page prints the ten fields where they fit on the line', { ski
 test('the a/A list holds Special IO Off and On only', { skip }, () => {
   for (const board of ['tr', 'tr-plus']) {
     assert.deepEqual(run(board, ['list']), ['IOH_None', 'IOH_MultiIO']);
-    assert.deepEqual(run(board, ['step IOH_None IOH_Swiftlink', 'step IOH_MultiIO IOH_TeensyROM', 'step IOH_MultiIO IOH_TDriveAgent',
+    assert.deepEqual(run(board, ['step IOH_None IOH_Swiftlink', 'step IOH_MultiIO IOH_TeensyROM', 'step IOH_MultiIO IOH_EasyFlash',
       'step IOH_None IOH_None']), ['IOH_MultiIO', 'IOH_None', 'IOH_None', 'IOH_None']);
   }
-  assert.deepEqual(run('tr-plus', ['step IOH_USBMouse IOH_UsbKbd', 'step IOH_UsbKbd IOH_MultiIO', 'step IOH_MultiIO IOH_TDrive']),
+  assert.deepEqual(run('tr-plus', ['step IOH_USBMouse IOH_UsbKbd', 'step IOH_UsbKbd IOH_MultiIO', 'step IOH_MultiIO IOH_EasyFlash']),
     ['IOH_MultiIO', 'IOH_MultiIO', 'IOH_None']);
 });
 
@@ -366,12 +366,11 @@ test('saved bytes that were never written, from another layout, or a set that ca
     [`${GEORAM | MOUSE} ${ALLOW}`, '0 0', '0 0'], 'an untested set runs only while untested sets are allowed');
 });
 
-test('USB Keyboard keeps its upstream number, then Multi IO, then TDrive', { skip }, () => {
+test('USB Keyboard keeps its upstream number, then Multi IO; TDrive has no Special IO of its own', { skip }, () => {
   // upstream PR 124 puts USB Keyboard right after USB Mouse; a saved Special IO is a number, so nothing after it may move. Upstream's
-  // Swift-Turbo No Web (after SwiftLink) moved them all up one, with eepSettingsVer 0x6416 to reset the saved numbers
-  // Multi IO came before TDrive, so TDrive's handlers follow it
-  assert.deepEqual(run('tr-plus', ['num IOH_USBMouse', 'num IOH_UsbKbd', 'num IOH_MultiIO', 'num IOH_TDrive', 'num IOH_TDriveAgent']),
-    ['12', '13', '14', '15', '16']);
-  assert.deepEqual(run('tr', ['num IOH_USBMouse', 'num IOH_UsbKbd', 'num IOH_MultiIO', 'num IOH_TDriveAgent']), ['9', '10', '11', '12']);
+  // Swift-Turbo No Web (after SwiftLink) moved them all up one, with eepSettingsVer 0x6416 to reset the saved numbers. TDrive runs
+  // only as a Multi IO service, so the menu's own handlers come straight after Multi IO
+  assert.deepEqual(run('tr-plus', ['num IOH_USBMouse', 'num IOH_UsbKbd', 'num IOH_MultiIO', 'num IOH_TeensyROM']), ['12', '13', '14', '15']);
+  assert.deepEqual(run('tr', ['num IOH_USBMouse', 'num IOH_UsbKbd', 'num IOH_MultiIO', 'num IOH_TeensyROM']), ['9', '10', '11', '12']);
   for (const board of ['tr', 'tr-plus']) assert.ok(!run(board, ['list']).includes('IOH_UsbKbd'), `${board}: the slot isn't in the a/A list`);
 });

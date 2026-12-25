@@ -50,9 +50,9 @@ static const Named Names[] =
    N(IOH_None), N(IOH_Swiftlink), N(IOH_MIDI_Datel), N(IOH_MIDI_Sequential), N(IOH_MIDI_Passport), N(IOH_MIDI_NamesoftIRQ),
    N(IOH_Debug), N(IOH_GeoRAM), N(IOH_USBMouse), N(IOH_UsbKbd),
 #ifdef TRPLUS
-   N(IOH_REU), N(IOH_KernalReplace), N(IOH_REU_TRPage), N(IOH_TDrive),
+   N(IOH_REU), N(IOH_KernalReplace), N(IOH_REU_TRPage),
 #endif
-   N(IOH_TDriveAgent), N(IOH_MultiIO), N(IOH_TeensyROM), N(IOH_EasyFlash),
+   N(IOH_MultiIO), N(IOH_TeensyROM), N(IOH_EasyFlash),
    N(MIO_SwiftLink), N(MIO_USBMouse), N(MIO_REU), N(MIO_MIDIDatel), N(MIO_MIDISequential), N(MIO_MIDIPassport), N(MIO_TDrive), N(MIO_SwiftLinkTDrive),
 #undef N
 };
