@@ -155,6 +155,7 @@ static struct {
    uint64_t Slice, Run, Flush;         // in TCPU_Slice, in BasicEmuRun, in BasicEmuFlushVideo
    uint64_t Dma[3];                    // in DMA, by In
    uint32_t Reads, Writes, Batches, BatchBytes, Irqs, IrqsLate;
+   uint32_t Decodes, Flushes;          // the run cache's, at the start
 } tcpuProf;
 
 // Where the 6502's cycles go, by PC: a sample at each stop on the run budget, every TCPU_RunCycles
@@ -178,6 +179,10 @@ static inline unsigned TCPU_PcBucket(uint16_t Pc)
 static const char tcpuHookNames[BasicEmuHook_Count][10] PROGMEM = {
    "FADDT", "FSUBT", "FMULTT", "FDIVT", "FADD", "FSUB", "FMULT", "FDIV",
    "FIN", "QINT", "AYINT", "POLY1", "POLY2", "LOG", "SIN", "COS", "VarSearch", "AryScan", "UMULT", "MOVFM", "MOVMF", "PTRGET", "CHRGET",
+};
+
+static const char tcpuCc65Names[Cc65Rt_Count][10] PROGMEM = {
+   "", "decsp4", "pusheax", "ldeaxysp", "ldeaxi", "steaxysp", "addysp1", "addysp", "tosaddeax", "tosandeax", "tosoreax", "tosxoreax",
 };
 
 FLASHMEM static void TCPU_Fail(const char *Why)
@@ -780,6 +785,10 @@ FLASHMEM static void TCPU_ProfBegin()
    BasicEmu.HookTicks = 0;
    BasicEmu.FinMemo.Hits = 0;
    BasicEmu.VarHits = 0;
+   memset(BasicEmu.Cc65.Calls, 0, sizeof BasicEmu.Cc65.Calls);
+   memset(BasicEmu.Cc65.Declined, 0, sizeof BasicEmu.Cc65.Declined);
+   tcpuProf.Decodes = BasicEmu.Cache.Decodes;
+   tcpuProf.Flushes = BasicEmu.Cache.Flushes;
    if (tcpuPcHist) memset(tcpuPcHist, 0, TCPU_PcBuckets * sizeof *tcpuPcHist);
    tcpuPcSamples = 0;
    tcpuProf.On = true;
@@ -845,6 +854,11 @@ FLASHMEM static void TCPU_ProfEnd()
       Serial.printf(PSTR("  FIN remembered: %lu of %lu calls\n"), BasicEmu.FinMemo.Hits, BasicEmu.HookCalls[BasicEmuHook_Fin]);
    const uint32_t Searches = BasicEmu.HookCalls[BasicEmuHook_PtrGet] + BasicEmu.HookCalls[BasicEmuHook_VarSearch];
    if (Searches) Serial.printf(PSTR("  variables remembered: %lu of %lu searches\n"), BasicEmu.VarHits, Searches);
+   for (int i = 1; i < Cc65Rt_Count; i++)
+      if (BasicEmu.Cc65.Calls[i])
+         Serial.printf(PSTR("  cc65 %-9s %8lu calls %6lu declined\n"), tcpuCc65Names[i], BasicEmu.Cc65.Calls[i], BasicEmu.Cc65.Declined[i]);
+   Serial.printf(PSTR("  run cache: %lu blocks decoded, %lu flushes\n"), BasicEmu.Cache.Decodes - tcpuProf.Decodes,
+                 BasicEmu.Cache.Flushes - tcpuProf.Flushes);
    if (!tcpuPcHist || !tcpuPcSamples) return;
    // each PC with 0.1% of the samples or more; the rest summed
    uint32_t Rest = tcpuPcSamples;

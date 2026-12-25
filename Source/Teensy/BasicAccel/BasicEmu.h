@@ -44,7 +44,18 @@
 #ifndef BASIC_EMU_NO_RUN_CACHE
 #define CPU6502_RUN_CACHE
 #endif
+// BASIC_EMU_CC65 answers cc65's runtime routines for longs in C (Cc65Rt.h), through the run
+// cache's hooks, so it needs the cache
+#ifdef BASIC_EMU_CC65
+#ifdef BASIC_EMU_NO_RUN_CACHE
+#error "BASIC_EMU_CC65 needs the run cache"
+#endif
+#define CPU6502_HOOKS
+#endif
 #include "Cpu6502.h"
+#ifdef BASIC_EMU_CC65
+#include "Cc65Rt.h"
+#endif
 
 // Where the code and the tables go: FLASHMEM and PROGMEM on the board. The state, 92 KB and
 // 200 KB of Cpu6502.h's run cache, is a static, or with BASIC_EMU_ON_HEAP defined, wherever the
@@ -131,6 +142,9 @@ typedef struct {
    BasicEmuVarSlot VarSlot[BASIC_EMU_VAR_SLOTS];
    uint32_t VarHits;
    Cpu6502Cache Cache;
+#endif
+#ifdef BASIC_EMU_CC65
+   Cc65RtState Cc65;
 #endif
 } BasicEmuState;
 
@@ -285,6 +299,12 @@ CPU6502_INLINE void Cpu6502Modify(uint16_t Addr, uint8_t Old, uint8_t New)
    Cpu6502Write(Addr, New);
 }
 
+#ifdef BASIC_EMU_CC65
+#define BASIC_EMU_STATE_READY
+#include "Cc65Rt.h"
+#undef BASIC_EMU_STATE_READY
+#endif
+
 // Ram, Basic, Kernal and Chargen as the C64 holds them, Ram and Chargen NULL for zeros; Hooks is
 // a mask of 1 << BasicEmuHookId
 static BASIC_EMU_FN __attribute__((unused)) void BasicEmuInit(const uint8_t Ram[0x10000], const uint8_t Basic[0x2000],
@@ -309,6 +329,9 @@ static BASIC_EMU_FN __attribute__((unused)) void BasicEmuInit(const uint8_t Ram[
    BasicEmu.Port = 0x37;
 #ifdef CPU6502_RUN_CACHE
    Cpu6502CacheReset(&BasicEmu.Cache);
+#ifdef BASIC_EMU_CC65
+   Cc65RtReset();
+#endif
    memset(BasicEmu.VarSlot, 0, sizeof BasicEmu.VarSlot);
    BasicEmu.VarHits = 0;
 #endif
