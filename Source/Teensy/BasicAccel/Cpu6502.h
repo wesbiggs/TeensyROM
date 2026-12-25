@@ -587,6 +587,16 @@ typedef struct {
 CPU6502_INLINE Cpu6502Cache *Cpu6502CacheOf(void);
 CPU6502_INLINE const uint8_t *Cpu6502Page(unsigned Page);
 CPU6502_INLINE bool Cpu6502PageIsRam(unsigned Page);
+#ifdef CPU6502_HOOKS
+// With CPU6502_HOOKS the includer also answers routines in C. A block decoded with a JSR or JMP
+// to a Target that Cpu6502HookAt names (1 to 127; 0 for none) runs Cpu6502HookRun there instead
+// of the routine: after the JSR's push (none for a JMP), with P whole, it runs the routine
+// through its RTS and returns the cycles that took on a real 6502, from the routine's first
+// instruction through the RTS; or 0, having changed nothing, and the 6502 then runs the routine
+// itself. Cpu6502HookAt runs only as a block is decoded.
+CPU6502_INLINE unsigned Cpu6502HookAt(uint16_t Target);
+static uint32_t Cpu6502HookRun(Cpu6502 *R, uint16_t Target, unsigned Id);
+#endif
 
 static CPU6502_EXEC_FN __attribute__((unused, noinline)) void Cpu6502CacheFlush(Cpu6502Cache *C)
 {
@@ -645,6 +655,7 @@ typedef enum {
    Cpu6502U_Inx, Cpu6502U_Iny, Cpu6502U_Dex, Cpu6502U_Dey,
    Cpu6502U_Clc, Cpu6502U_Sec, Cpu6502U_Clv, Cpu6502U_Cld, Cpu6502U_Sed, Cpu6502U_Nop,
    Cpu6502U_Pha, Cpu6502U_Php, Cpu6502U_Pla,
+   Cpu6502U_Hook,  // a JSR or JMP to a routine the includer answers in C (CPU6502_HOOKS)
    Cpu6502U_None,
 } Cpu6502UopKind;
 #undef CPU6502_U7
@@ -816,6 +827,20 @@ static CPU6502_EXEC_FN __attribute__((unused, noinline)) Cpu6502Block *Cpu6502Ca
          U->Val = ((Next ^ U->Ea) & 0xff00) ? 2 : 1;
       }
       else if (I.Mode == Cpu6502M_Jsr) U->Ea = (uint16_t)(At + 2);
+#ifdef CPU6502_HOOKS
+      unsigned HookId;
+      if ((I.Mode == Cpu6502M_Jsr || I.Mode == Cpu6502M_Jmp) && (HookId = Cpu6502HookAt(Operand)) != 0)
+      {
+         // Val: the hook, and $80 for a JMP, whose block ends; a JSR's goes on at its return
+         U->Kind = Cpu6502U_Hook;
+         U->Ea = Operand;
+         U->Val = (uint8_t)(HookId | (I.Mode == Cpu6502M_Jmp ? 0x80 : 0));
+         U++;
+         if (I.Mode == Cpu6502M_Jmp) goto Done;
+         At = Next;
+         continue;
+      }
+#endif
       U++;
       if (I.Mode == Cpu6502M_End) goto Done;
       At = Next;
@@ -1009,6 +1034,31 @@ static CPU6502_FN __attribute__((unused, noinline)) Cpu6502Stop Cpu6502Run(Cpu65
                      UBRANCH(Bne, (uint8_t)Nz)
                      UBRANCH(Beq, !(uint8_t)Nz)
 
+#ifdef CPU6502_HOOKS
+                     case Cpu6502U_Hook:
+                     {
+                        // the JSR's push, then the routine through its RTS, in C; on a decline the
+                        // JSR or JMP goes to the routine as it would
+                        if (!(U->Val & 0x80))
+                        {
+                           Cpu6502Push(&R, (uint8_t)((U->Pc + 2) >> 8));
+                           Cpu6502Push(&R, (uint8_t)(U->Pc + 2));
+                        }
+                        Cpu6502 H = R;  // a copy, so no address of R escapes and it stays in registers
+                        H.P = Cpu6502PWithNz(R.P, Nz);
+                        const uint32_t HookCy = Cpu6502HookRun(&H, U->Ea, U->Val & 0x7f);
+                        if (!HookCy)
+                        {
+                           R.PC = U->Ea;
+                           goto CacheOut;
+                        }
+                        R = H;
+                        Nz = Cpu6502NzFromP(R.P);
+                        Cy += HookCy;
+                        if ((U->Val & 0x80) || C->Dirtied || R.PC != (uint16_t)(U->Pc + 3)) goto CacheOut;
+                        continue;
+                     }
+#endif
                      case Cpu6502U_Jmp: continue;
                      case Cpu6502U_Jsr: Cpu6502Push(&R, (uint8_t)(U->Ea >> 8)); Cpu6502Push(&R, (uint8_t)U->Ea); continue;
                      case Cpu6502U_Rts: Cpu6502PullPc(&R); goto CacheOut;
