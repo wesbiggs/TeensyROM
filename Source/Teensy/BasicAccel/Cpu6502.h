@@ -596,7 +596,7 @@ CPU6502_INLINE bool Cpu6502PageIsRam(unsigned Page);
 // the 6502 then runs the routine itself. Pc is the JSR's or JMP's own. Cpu6502HookAt runs only
 // as a block is decoded.
 CPU6502_INLINE unsigned Cpu6502HookAt(uint16_t Target);
-static uint32_t Cpu6502HookRun(Cpu6502 *R, uint16_t Target, unsigned Id, uint16_t Pc);
+static __attribute__((noinline)) uint32_t Cpu6502HookRun(Cpu6502 *R, uint16_t Target, unsigned Id, uint16_t Pc);
 #endif
 
 static CPU6502_EXEC_FN __attribute__((unused, noinline)) void Cpu6502CacheFlush(Cpu6502Cache *C)

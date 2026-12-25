@@ -566,6 +566,10 @@ static CC65_RT_FIND_FN void Cc65RtReset(void)
 }
 
 CPU6502_INLINE unsigned Cpu6502HookAt(uint16_t Target) { return Cc65RtAt(Target); }
-static CC65_RT_FN uint32_t Cpu6502HookRun(Cpu6502 *R, uint16_t Target, unsigned Id, uint16_t Pc) { return Cc65RtRun(R, Target, Id, Pc); }
+// Out of line: inlined, the ports would land in the run loop, in ITCM, whatever CC65_RT_FN says
+static CC65_RT_FN __attribute__((noinline)) uint32_t Cpu6502HookRun(Cpu6502 *R, uint16_t Target, unsigned Id, uint16_t Pc)
+{
+   return Cc65RtRun(R, Target, Id, Pc);
+}
 
 #endif
