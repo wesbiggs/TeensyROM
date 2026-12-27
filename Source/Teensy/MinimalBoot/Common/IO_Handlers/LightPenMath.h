@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+#pragma once
 
 // Where in a frame the TR+ has to pull CIA1 PB4 low for the VIC-II to latch a given light pen
 //  position, and when to take the bus to get there.  Plain arithmetic, so the host harness
@@ -284,6 +285,31 @@ static inline void LightPen_TouchToPen(const LightPenTouchCal &C, int32_t RawX, 
 {
    X = LightPen_TouchAxis(RawX, C.RawX, C.PenX);
    Y = LightPen_TouchAxis(RawY, C.RawY, C.PenY);
+}
+
+// A touch on the text window's grid, as the TR's USB mouse registers serve it to a GEOS driver:
+//  X in 2-pixel steps (0-159, a $D013 step from the window's left edge), Y in lines (0-199)
+static inline void LightPen_TouchScreen(const LightPenTouchCal &C, int32_t RawX, int32_t RawY, uint8_t &X2, uint8_t &Y)
+{
+   int32_t PX, PY;
+   LightPen_TouchToPen(C, RawX, RawY, PX, PY);
+   PX -= LightPen_TextLeftX;
+   PY -= LightPen_TextTopLine;
+   X2 = (uint8_t)(PX < 0 ? 0 : PX > 159 ? 159 : PX);
+   Y = (uint8_t)(PY < 0 ? 0 : PY > 199 ? 199 : PY);
+}
+
+// A touch on the 40 by 25 text screen: false outside it
+static inline bool LightPen_TouchTextCell(const LightPenTouchCal &C, int32_t RawX, int32_t RawY, uint8_t &Col, uint8_t &Row)
+{
+   int32_t PX, PY;
+   LightPen_TouchToPen(C, RawX, RawY, PX, PY);
+   PX -= LightPen_TextLeftX;      // $D013 steps of 2 pixels: 4 to a character
+   PY -= LightPen_TextTopLine;    // lines: 8 to a row
+   if (PX < 0 || PY < 0 || PX >= 40 * 4 || PY >= 25 * 8) return false;
+   Col = (uint8_t)(PX / 4);
+   Row = (uint8_t)(PY / 8);
+   return true;
 }
 
 // The calibration as it is saved, in 4 bytes: each touch's X and Y as a share of the panel's range,

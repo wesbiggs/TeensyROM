@@ -67,7 +67,8 @@ static void TrimRAMBanksToPowerOf2(uint8_t **, uint8_t *) {}
 static void FreeRAMBanks(uint8_t **, uint8_t *Count) { *Count = 0; }
 static void LoadRAMBanks(uint8_t **, uint8_t, const char *) {}
 static void SaveRAMBanks(uint8_t **, uint8_t, const char *) {}
-static void InitUSBMouse() {}
+static void __attribute__((unused)) InitUSBMouse() {}
+static void __attribute__((unused)) InitUSBMouseTouchIO1() {}
 static void InitTRBlock() {}
 static void PollUSBMouse() {}
 static void PollTRBlock() {}

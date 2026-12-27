@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+#pragma once
 
 // The light pen's bus job (IOH_LightPen.c has the why), written against a Bus so the host harness
 //  (tests/light_pen_harness.cpp) can run it on a simulated C64.  Bus has two calls; Idle() spends

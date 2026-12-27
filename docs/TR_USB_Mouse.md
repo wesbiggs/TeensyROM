@@ -34,10 +34,10 @@ Step 1 uses the block device's ID because the mouse's own can't be trusted at ei
 |:--|:--|:--|
 | `+0` | X | movement since the last read of `+0`; right is positive |
 | `+1` | Y | movement since the last read of `+1`; down is positive |
-| `+2` | Buttons | 1 = pressed: bit 0 left, bit 1 right, bit 2 middle; bits 3-6 are any further buttons the mouse has. Bit 7 is always 1 ([Buttons](#buttons)) |
+| `+2` | Buttons | 1 = pressed: bit 0 left, bit 1 right, bit 2 middle; bits 3-6 are any further buttons the mouse has, but bit 6 is a finger where the feature byte says a touch screen is there. Bit 7 is always 1 ([Buttons](#buttons)) |
 | `+3`-`+5` | ID | `TRM` |
 | `+6` | Wheel | notches since the last read of `+6`; away from the user is positive |
-| `+7` | Features | `$00` ([Feature byte](#feature-byte)) |
+| `+7` | Features | bit 0: a touch screen (TR+, the mouse in IO1); other bits 0 ([Feature byte](#feature-byte)) |
 
 Writes to them do nothing. At the older base beside GeoRAM and the REU, the block device's registers start at `+8`.
 
@@ -58,5 +58,16 @@ Writes to them do nothing. At the older base beside GeoRAM and the REU, the bloc
 * Read it only when bit 7 of `+2` is set.
 
 ## Feature byte
-* `+7` reads `$00`. Each bit is kept for a later addition, which will set it, so a driver can tell that the addition is there before using it. Ignore bits you don't know.
+* Each bit marks an addition, so a driver can tell that it is there before using it. Ignore bits you don't know.
+* Bit 0: a touch screen ([Touch screen](#touch-screen-tr)). Set on the TR+ under USB Mouse In and REU+USB Mouse/Disk, the two with the mouse in IO1; 0 elsewhere.
 * Read it only when bit 7 of `+2` is set.
+
+## Touch screen (TR+)
+On the TR+, under USB Mouse In and REU+USB Mouse/Disk, a USB touch screen shows beside the mouse, for a driver that places the pointer itself. The wheel keeps `+6`, so the finger's place sits past the block device, in IO1:
+* `+7` bit 0 says the touch screen registers are there. Read the rest only when it is set.
+* `+2` bit 6 is set while a finger is on the screen. The mouse's own buttons are then bits 0-5.
+* `$DE80` is the finger's X on the text window, in 2-pixel steps (0-159), and `$DE81` its Y in lines (0-199). They hold the last place after the finger lifts. Outside the window they stop at its edges.
+* The place goes through the light pen's saved touch calibration (see [TR_Light_Pen.md](TR_Light_Pen.md)); with none, the panel's whole range stands for the visible frame, borders included.
+* Elsewhere (Multi IO, GeoRAM, the plain TR) the feature bit is 0 and bit 6 is a mouse button.
+
+The TR's GEOS driver uses them: a finger puts the pointer under it and holds the button down, so a tap is a click, two quick taps a double click, and a drag drags. GEOS can't hover, so the pointer moves only while touched. A USB mouse works beside it.
