@@ -101,6 +101,17 @@
       ]
     },
     {
+      "name": "LightPenTest",
+      "description": "Light pen test: reads the VIC-II's light pen latch, and on a TR+ shows where its light pen handler aimed (USB mouse as the pen)",
+      "dir": "Source/C64/LightPenTest",
+      "steps": [
+        { "assembler": "acme", "source": "source/LightPenTest.asm", "output": "LightPenTest.prg", "format": "cbm" }
+      ],
+      "headers": [
+        { "input": "build/LightPenTest.prg", "dest": "LightPenTest.prg.h", "progmem": true }
+      ]
+    },
+    {
       "name": "C128FastTest",
       "description": "C128 2MHz bus/memory soak test, in the Test+Diags menu; runs on a C128 in C64 mode",
       "dir": "Source/C64/C128FastTest",

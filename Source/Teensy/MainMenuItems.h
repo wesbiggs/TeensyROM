@@ -52,6 +52,9 @@
 #include "TRMenuFiles/ROMs/cia_tod.prg.h"
 #include "TRMenuFiles/ROMs/TODCheck.prg.h"
 #include "TRMenuFiles/ROMs/MouseTest.prg.h"
+#ifdef Fab04_FullDMACapable
+#include "TRMenuFiles/ROMs/LightPenTest.prg.h"
+#endif
 #include "TRMenuFiles/ROMs/Load8Run.prg.h"
 #include "TRMenuFiles/ROMs/c128basic.prg.h"
 #include "TRMenuFiles/ROMs/retromate_teensyrom.prg.h"
@@ -202,6 +205,9 @@ StructMenuItem dirUtilities[] =
 //     rtFilePrg  , MIO_SwiftLink    , (char*)"V-1541.19k.sl         +SwiftLink ", (uint8_t*)v1541wrap_prg              , sizeof(v1541wrap_prg) ,
 #ifdef USB_MIDI_SERIAL_KEYBOARD   //the tools/build-firmware.mjs USB type, not an Arduino IDE build
      rtFilePrg  , IOH_UsbKbd       , (char*)"PETSKEY: C64 keys as USB keyboard", (uint8_t*)PETSKEY_prg                , sizeof(PETSKEY_prg) ,
+#endif
+#ifdef Fab04_FullDMACapable
+     rtFilePrg  , IOH_LightPen     , (char*)"Light Pen Setup"                  , (uint8_t*)LightPenTest_prg           , sizeof(LightPenTest_prg) ,
 #endif
 };
 
