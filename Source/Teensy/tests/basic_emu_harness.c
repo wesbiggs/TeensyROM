@@ -142,7 +142,7 @@ static void Hooks(void)
          memcmp(&BasicEmu.Ram[2], &Want.Zp[2], 254) == 0 && BasicEmu.Ram[0x61] == 0x83 && BasicEmu.Ram[0x62] == 0xc0 &&
             (!(Want.Set & CBM_SET_A) || Cpu.A == Want.A),
          "the result differs");
-   Check("the hook marks what it changed dirty", BasicEmu.Dirty[0x61 >> 3] & (1 << (0x61 & 7)), "$61 is not dirty");
+   Check("the hook marks what it changed dirty", BasicEmuIsDirty(0x61), "$61 is not dirty");
 
    // FDIVT by zero: the port declines, and the patched instruction (an RTS here) runs instead
    static const uint8_t Divide[] = { 0x20, 0x12, 0xbb };  // JSR FDIVT, with FAC = 0

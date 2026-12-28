@@ -745,7 +745,7 @@ FLASHMEM static bool TCPU_Resume(const TeensyCPURegs *R, bool Full, const uint8_
    }
    if (Full)
    {
-      memset(BasicEmu.Dirty, 0xff, sizeof BasicEmu.Dirty);
+      BasicEmuMarkAllDirty();
       BasicEmuFlushAll();
       TCPU_RunOut();
    }
@@ -839,6 +839,7 @@ FLASHMEM static __attribute__((noinline)) void TCPU_TakeOver()
    BasicEmu.Port = R.Port;
    BasicEmuRemap();
    memset(BasicEmu.Dirty, 0, sizeof BasicEmu.Dirty);
+   memset(BasicEmu.Dirty01, 0, sizeof BasicEmu.Dirty01);
 #ifdef CPU6502_RUN_CACHE
    Cpu6502CacheReset(&BasicEmu.Cache);
    memset(BasicEmu.VarSlot, 0, sizeof BasicEmu.VarSlot);

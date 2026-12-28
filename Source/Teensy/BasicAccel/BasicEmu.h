@@ -44,6 +44,7 @@
 #ifndef BASIC_EMU_NO_RUN_CACHE
 #define CPU6502_RUN_CACHE
 #endif
+#define CPU6502_LOW_RAM
 #include "Cpu6502.h"
 
 // Where the code and the tables go: FLASHMEM and PROGMEM on the board. The state, 92 KB and
@@ -114,7 +115,8 @@ typedef struct {
    const uint8_t *ReadMap[256];  // each page as a read sees it, by the port; NULL where it is I/O
    uint8_t Ram[0x10000];         // $00 and $01 hold what the port reads, for ReadMap
    uint8_t Basic[0x2000], Kernal[0x2000], Chargen[0x1000];
-   uint8_t Dirty[0x10000 / 8];
+   uint8_t Dirty[0x10000 / 8];   // a bit per byte, but for pages 0 and 1 (Dirty01)
+   uint8_t Dirty01[0x200];       // the zero page and stack, a byte each: the 6502 writes them most
    uint8_t IoLast[0x1000];  // the last value the 6502 wrote to each I/O address
    uint8_t Ddr, Port;       // the 6510's $00 and $01
    uint8_t Original[BasicEmuHook_Count];  // the ROM byte each JAM replaced
@@ -151,6 +153,7 @@ static BasicEmuState BasicEmu;
 CPU6502_INLINE uint8_t BasicEmuLines(void) { return (uint8_t)((BasicEmu.Port & BasicEmu.Ddr) | ~BasicEmu.Ddr); }
 CPU6502_INLINE bool BasicEmuIoVisible(uint8_t L) { return (L & 3) && (L & 4); }
 
+CPU6502_INLINE uint8_t *Cpu6502LowRam(void) { return BasicEmu.Ram; }  // pages below $A000 are always RAM
 #ifdef CPU6502_RUN_CACHE
 CPU6502_INLINE Cpu6502Cache *Cpu6502CacheOf(void) { return &BasicEmu.Cache; }
 CPU6502_INLINE const uint8_t *Cpu6502Page(unsigned Page) { return BasicEmu.ReadMap[Page]; }
@@ -169,10 +172,27 @@ CPU6502_INLINE void BasicEmuPatchBasic(uint16_t Addr, uint8_t Value)
 // Every change to a RAM byte, the 6502's and DMA's, comes through here
 CPU6502_INLINE void BasicEmuMarkDirty(uint16_t Addr)
 {
+   if (Addr < 0x200)  // no code is decoded there (Cpu6502CacheablePage)
+   {
+      BasicEmu.Dirty01[Addr] = 1;
+      return;
+   }
    BasicEmu.Dirty[Addr >> 3] |= (uint8_t)(1 << (Addr & 7));
 #ifdef CPU6502_RUN_CACHE
    Cpu6502CacheWrote(Addr);
 #endif
+}
+
+CPU6502_INLINE bool BasicEmuIsDirty(uint16_t Addr)
+{
+   return Addr < 0x200 ? BasicEmu.Dirty01[Addr] : (BasicEmu.Dirty[Addr >> 3] >> (Addr & 7)) & 1;
+}
+
+// Every byte dirty, as before a full flush that must leave the C64's RAM as the copy here
+CPU6502_INLINE void BasicEmuMarkAllDirty(void)
+{
+   memset(BasicEmu.Dirty, 0xff, sizeof BasicEmu.Dirty);
+   memset(BasicEmu.Dirty01, 1, sizeof BasicEmu.Dirty01);
 }
 
 // A page as the port's lines L map it for a read: RAM, a ROM, or NULL for I/O
@@ -298,6 +318,7 @@ static BASIC_EMU_FN __attribute__((unused)) void BasicEmuInit(const uint8_t Ram[
    if (Chargen) memcpy(BasicEmu.Chargen, Chargen, sizeof BasicEmu.Chargen);
    else memset(BasicEmu.Chargen, 0, sizeof BasicEmu.Chargen);
    memset(BasicEmu.Dirty, 0, sizeof BasicEmu.Dirty);
+   memset(BasicEmu.Dirty01, 0, sizeof BasicEmu.Dirty01);
    memset(BasicEmu.IoLast, 0, sizeof BasicEmu.IoLast);
    memset(BasicEmu.HookCalls, 0, sizeof BasicEmu.HookCalls);
    memset(BasicEmu.HookNative, 0, sizeof BasicEmu.HookNative);
@@ -1078,6 +1099,17 @@ static BASIC_EMU_FN unsigned BasicEmuFlushRange(uint32_t Addr, uint32_t Len)
       if (Addr >= 0xd000 && Addr < 0xe000)
       {
          Addr = 0xe000;
+         continue;
+      }
+      if (Addr < 0x200)
+      {
+         if (BasicEmu.Dirty01[Addr])
+         {
+            BasicEmu.Dirty01[Addr] = 0;
+            BasicEmuBusWrite((uint16_t)Addr, BasicEmu.Ram[Addr]);
+            Count++;
+         }
+         Addr++;
          continue;
       }
       uint8_t *D = &BasicEmu.Dirty[Addr >> 3];

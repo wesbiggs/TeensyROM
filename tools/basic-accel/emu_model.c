@@ -140,7 +140,7 @@ int main(int argc, char **argv)
               BasicEmu.Cache.Decodes, BasicEmu.Cache.Flushes, BasicEmu.Cache.Rewrites, BasicEmu.Cache.Used);
 #endif
    unsigned DirtyLeft = 0;
-   for (unsigned i = 0; i < sizeof BasicEmu.Dirty; i++) DirtyLeft += (unsigned)__builtin_popcount(BasicEmu.Dirty[i]);
+   for (unsigned Addr = 2; Addr < 0x10000; Addr++) DirtyLeft += BasicEmuIsDirty((uint16_t)Addr);
 
    printf("{\"speed\":%g,\"read\":%g,\"write\":%g,\"hook\":%g,\"native\":%s,\"hooks\":%u,", Opt.Speed, Opt.ReadCost,
           Opt.WriteCost, Opt.HookCost, Opt.Native ? "true" : "false", Hooks);
