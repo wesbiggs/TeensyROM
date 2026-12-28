@@ -156,6 +156,17 @@
       ]
     },
     {
+      "name": "TDriveCopy",
+      "description": "TDrive Copy Utility (TDCOPY), in the TR menu's Utilities: copies files or whole 1541 disks between any two units (real drives, SD, USB).",
+      "dir": "Source/C64/TDriveCopy",
+      "steps": [
+        { "assembler": "acme", "source": "tdcopy.asm", "output": "tdcopy.prg", "format": "cbm" }
+      ],
+      "headers": [
+        { "input": "build/tdcopy.prg", "dest": "tdcopy.prg.h", "progmem": true }
+      ]
+    },
+    {
       "name": "TDriveAgent",
       "description": "TDrive's 6502 agent, served from IO1 when TDrive runs as the agent. No header here: tools/build-tdrive-agent.mjs writes tdrive/td_agent.h from build/TDriveAgent.bin.",
       "dir": "Source/C64/TDriveAgent",
