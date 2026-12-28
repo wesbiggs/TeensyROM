@@ -167,10 +167,14 @@ static struct {
 // The REU TeensyCPU.h answers at $DF00, for a Multi IO set with the REU in it: the REU handler's own
 // memory (IOH_REU.c), set up by its InitHndlr_REU once the emulator's heap is taken (TCPU_Start), so
 // the size, the pre-load image and an SD-backed REU larger than 512K are the menu's REU settings.
-// Its memory and SD write-back are the REU handler's (PollingHndlr_REU); its registers here are
-// TeensyCPU.h's, since the program's RAM is the emulator's copy and its stores to $DF01 never reach
-// the bus. The special button stays TeensyCPU's.
+// Its memory and SD write-back are the REU handler's (PollingHndlr_REU). While the emulator runs,
+// the registers are TeensyCPU.h's, since the program's RAM is the emulator's copy and its stores to
+// $DF01 never reach the bus; while a program runs on the 6510 they are the REU handler's, beside
+// TDrive KERNAL's snoop as in Multi IO (IO2Hndlr_SnoopREU), with its DMA to the real RAM. Each move
+// carries them across (TCPU_ReuToHandler, TCPU_ReuFromHandler). The special button stays TeensyCPU's.
 static bool tcpuReu = false;
+void IO2Hndlr_SnoopREU(uint8_t Address, bool R_Wn);   // REUSnoopShare.c, included after this file
+bool REUShareDisarm();
 
 #ifdef Fab04_REU
 
@@ -198,6 +202,30 @@ FLASHMEM static void TCPU_ReuStart()
    Serial.printf("TeensyCPU: REU of %luK at $DF00\n", REU_Size / 1024);
 }
 
+// The registers to the REU handler, as a program moves to the 6510; its status keeps the 1764 bit, and
+// the bits a 1764 reads as 1 are set
+FLASHMEM static void TCPU_ReuToHandler()
+{
+   if (!tcpuReu) return;
+   memcpy(REURegs, TeensyCPUReu.Reg, REUReg_NumRegs);
+   REURegs[REUReg_Status] = (uint8_t)((REURegs[REUReg_Status] & 0xe0) | (REU_Size > 0x20000 ? REUReg_Status_256kChips : 0));
+   REURegs[REUReg_InterruptMask] |= 0x1f;
+   REURegs[REUReg_AddressControl] |= 0x3f;
+}
+
+// And back, as the emulator takes the program: a $FF00 trigger the 6510 left armed is dropped, since
+// the emulator runs such a command at once, and the REU's interrupt line let go, since only the
+// jiffy IRQ reaches the emulated 6502
+FLASHMEM static void TCPU_ReuFromHandler()
+{
+   if (!tcpuReu) return;
+   if (REUShareDisarm()) Serial.println("TeensyCPU: an REU command waiting for $FF00 was dropped as the program moved here");
+   SetIRQDeassert;
+   memcpy(TeensyCPUReu.Reg, REURegs, REUReg_NumRegs);
+   TeensyCPUReu.Reg[TCReuStatus] &= 0xe0;          // TeensyCPU.h adds the 1764 bit as it reads
+   memcpy(TeensyCPUReu.Shadow, TeensyCPUReu.Reg, sizeof TeensyCPUReu.Shadow);
+}
+
 FLASHMEM static void TCPU_ReuStop()
 {
    TeensyCPUReu.Size = 0;
@@ -210,6 +238,8 @@ FLASHMEM static void TCPU_ReuStop()
 #else
 static void TCPU_ReuStart() {}
 static void TCPU_ReuStop() {}
+static void TCPU_ReuToHandler() {}
+static void TCPU_ReuFromHandler() {}
 #endif
 
 static uint32_t *tcpuPcHist = NULL;
@@ -397,7 +427,15 @@ FASTRUN void IO2Hndlr_TeensyCPU(uint8_t Address, bool R_Wn)
          return;
       }
    }
-   if (tcpuNative) IO2Hndlr_TDrive(Address, R_Wn);
+   if (!tcpuNative) return;
+#ifdef Fab04_REU
+   if (tcpuReu && Address < REUReg_NumRegs)   // the REU's own registers, as Multi IO answers them beside TDrive KERNAL
+   {
+      IO2Hndlr_SnoopREU(Address, R_Wn);
+      return;
+   }
+#endif
+   IO2Hndlr_TDrive(Address, R_Wn);
 }
 
 // fBusSnoopLate while the program runs on the 6510: its writes to $D030/$D031, for the polling
@@ -738,6 +776,7 @@ FLASHMEM static void TCPU_HandBack()
    if (!TCPU_Resume(&R, true, NULL)) return;
    TCPULive = false;
    tcpuState = TCPU_Native;
+   TCPU_ReuToHandler();
    tcpuNative = true;
    tcpuWant = false;
    TCPU_SnoopOn();
@@ -762,8 +801,9 @@ FLASHMEM static __attribute__((noinline)) void TCPU_TakeOver()
        !TCPU_Dma(DMA_READ, 0x0318, Saved + TEENSY_CPU_PARK_LEN, 2) ||
        !TCPU_Dma(DMA_READ, 0xfffa, Saved + TEENSY_CPU_PARK_LEN + 2, 2))   // the KERNAL's, where it is in
       return;
-   tcpuNative = false;            // TDrive's IO1/IO2 go quiet: the 6510 stops in the park loop
+   tcpuNative = false;            // TDrive's IO1/IO2 and the REU's go quiet: the 6510 stops in the park loop
    TCPU_SnoopOff();
+   TCPU_ReuFromHandler();
    uint8_t Flag = 0;
    if (!TCPU_ParkWrite() || !TCPU_ParkEnter(&Flag)) return;
    uint8_t S = 0, Stack[8], Irq = 0;

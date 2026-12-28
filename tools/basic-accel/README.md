@@ -401,7 +401,9 @@ the 6502 core.
 - **Nothing else gets DMA.** TeensyCPU runs in place of the Multi IO set, so the REU handler's
   registers are not there (its REU, above, is a copy, not DMA), and the remote protocol's memory
   commands reach the emulator's RAM rather than the C64's ([How it runs the C64](#how-it-runs-the-c64)).
-  A program that moves to the 6510 leaves the REU's registers behind, though not its memory.
+  A program that moves to the 6510 takes the REU with it: the REU handler answers its registers there,
+  by DMA to the real RAM, from the same memory, and each move carries the registers across. A
+  command the 6510 left waiting for `$FF00` is dropped when the program comes back.
 - **Probably no serial-bus drive.** Not tested: a real drive on the serial bus, a device TDrive
   does not answer, likely fails. The KERNAL drives the bus by toggling CIA2's lines in software,
   which on the Teensy's 6502 runs far faster than the drive's protocol allows.
