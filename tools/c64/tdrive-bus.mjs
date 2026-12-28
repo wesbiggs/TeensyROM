@@ -1,68 +1,31 @@
 // SPDX-License-Identifier: MIT
 // The TDrive engine as the drive object of kernal-sim.mjs: Source/Teensy/tests/tdrive_bus_server.c built with the host's C compiler
-// and spoken to over two named pipes, one request and one reply at a time, so the 6502 run stays synchronous. Each logical file maps
+// and spoken to through pipe-server.mjs, one request and one reply at a time, so the 6502 run stays synchronous. Each logical file maps
 // to LISTEN / TALK on the engine's mailbox, as the KERNAL's serial routines do it. Used by tdcopy-run.test.mjs.
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
-import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { buildC, PipeServer } from '../lib/pipe-server.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const SOURCE = path.join(root, 'Source/Teensy/tests/tdrive_bus_server.c');
-
-let built;
-function server() {
-  if (built) return built;
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tdrive-bus-'));
-  const exe = path.join(dir, 'tdrive_bus_server');
-  const r = spawnSync('cc', ['-std=c99', '-O2', '-Wall', '-Wextra', '-Werror', '-o', exe, SOURCE], { encoding: 'utf8' });
-  if (r.status !== 0) throw new Error(r.stderr);
-  return (built = exe);
-}
 
 const hex = (s) => (s.length ? Buffer.from(s, 'latin1').toString('hex') : '-');
 
 export class TDriveBus {
   // card: the folder behind unit 1 (the SD card)
   constructor(card) {
-    this.dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tdrive-bus-'));
-    const req = path.join(this.dir, 'req');
-    const rsp = path.join(this.dir, 'rsp');
-    for (const f of [req, rsp]) {
-      const r = spawnSync('mkfifo', [f]);
-      if (r.status !== 0) throw new Error(`mkfifo ${f} failed`);
-    }
-    this.child = spawn(server(), [req, rsp, card], { stdio: ['ignore', 'ignore', 'inherit'] });
-    this.out = fs.openSync(req, 'w');          // both sides open in the same order, so neither waits for good
-    this.in = fs.openSync(rsp, 'r');
-    this.pending = '';
+    this.server = new PipeServer(buildC(SOURCE), [card]);
+    this.dir = fs.mkdtempSync(path.join(path.dirname(this.server.dir), 'tdrive-bus-'));
     this.files = new Map();
     this.st = 0;
     this.units = new Map();
   }
 
-  call(line) {
-    fs.writeSync(this.out, line + '\n');
-    const buf = Buffer.alloc(1 << 16);
-    for (;;) {
-      const nl = this.pending.indexOf('\n');
-      if (nl >= 0) {
-        const reply = this.pending.slice(0, nl);
-        this.pending = this.pending.slice(nl + 1);
-        if (reply === 'error') throw new Error(`tdrive_bus_server: ${line.slice(0, 80)} failed`);
-        return reply;
-      }
-      const n = fs.readSync(this.in, buf, 0, buf.length, null);
-      if (n === 0) throw new Error('tdrive_bus_server ended');
-      this.pending += buf.toString('latin1', 0, n);
-    }
-  }
+  call(line) { return this.server.call(line); }
 
   shutdown() {
-    try { fs.writeSync(this.out, 'quit\n'); } catch { /* already gone */ }
-    fs.closeSync(this.out);
-    fs.closeSync(this.in);
+    this.server.shutdown();
     fs.rmSync(this.dir, { recursive: true, force: true });
   }
 
