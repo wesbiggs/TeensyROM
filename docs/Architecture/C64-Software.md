@@ -22,6 +22,7 @@ Toolchain: **ACME cross-assembler 0.97** for all `.asm`/`.s` files, except **TRC
 | `SimpSwiftTerm` | `SimpSwiftTerm` | Simple SwiftLink terminal program |
 | `TODCheck` | `TODCheck` | CIA Time-of-Day clock check utility |
 | `TDriveConfig` | `TDriveConfig` | TDrive Config, the TDrive Special IOs' disk-list and mount editor. teensyrom-tdrive's tests assemble the same source; it is at the project root, not in `source/`, and builds `tdconfig.prg` (header `tdconfig.prg.h`, array `tdconfig_prg`) |
+| `TDriveAgent` | `TDriveAgent` | TDrive's 6502 agent (the KERNAL vector hooks served from IO1 `$DE0A` when TDrive runs as the agent). Builds the plain binary `TDriveAgent.bin` and no menu header: `tools/build-tdrive-agent.mjs` turns it into `tdrive/td_agent.h`, and its test keeps that header in step |
 | `TRCustomBasicCommands` | `TRCustomBasicCommands` | Custom BASIC commands — vendored, see below |
 | `BASIC` | `BASIC` | Grab-bag of pre-built standalone `.prg` utilities, individually header-converted |
 | `v1541Wrapper` | `v1541Wrapper` | Virtual 1541 wrapper — **deferred/planned feature**: built and its header kept current, but not yet used by the firmware; waiting on further developer capability before inclusion. Also intended as a general-purpose wrapper for assembly-code PRGs. |

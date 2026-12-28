@@ -156,6 +156,15 @@
       ]
     },
     {
+      "name": "TDriveAgent",
+      "description": "TDrive's 6502 agent, served from IO1 when TDrive runs as the agent. No header here: tools/build-tdrive-agent.mjs writes tdrive/td_agent.h from build/TDriveAgent.bin.",
+      "dir": "Source/C64/TDriveAgent",
+      "steps": [
+        { "assembler": "acme", "source": "tdagent.asm", "output": "TDriveAgent.bin", "format": "plain" }
+      ],
+      "headers": []
+    },
+    {
       "name": "C128PrgBoot",
       "description": "C128 function ROM that streams a $1C01 BASIC program in and runs it in C128 mode; the firmware copies it to RAM to serve it",
       "dir": "Source/C64/C128PrgBoot",
