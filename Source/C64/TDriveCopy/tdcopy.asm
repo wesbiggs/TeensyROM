@@ -2,9 +2,9 @@
 ; Copyright (c) 2026 Wes Biggs
 ; TDrive Copy Utility (TDCOPY), ACME 0.97. In the TR menu's Utilities; tools/build-c64.mjs builds the menu's tdcopy.prg.h from it, and
 ; tools/c64/tdcopy-run.test.mjs runs that header on the host 6502 against the TDrive engine. Until it moved here it was teensyrom-tdrive's
-; util/tdcopy.s (ca65); this port assembles to the same bytes. The ca65 macros are expanded at each use: PS is "jsr pstr" and the
-; string's bytes ending in 0, CMDS is "jsr cmdbeg", "jsr cmdps" and the string, CR is "lda #13", "jsr CHROUT". The tables are labels
-; from $2800 at the end, so they take no room in the PRG.
+; util/tdcopy.s (ca65); this port assembled to the same bytes before three lines that filled all 40 columns lost their last character.
+; The ca65 macros are expanded at each use: PS is "jsr pstr" and the string's bytes ending in 0, CMDS is "jsr cmdbeg", "jsr cmdps" and
+; the string, CR is "lda #13", "jsr CHROUT". The tables are labels from $2800 at the end, so they take no room in the PRG.
 ; TDCOPY: copy files or whole disks between any two drive units (real IEC drives, SD, USB), entirely in machine code.
 ; Loads at $0801 with a BASIC "10 SYS 2061" stub. A menu offers:
 ; F  files: asks for a source and a destination unit, lists the source disk (PRG, SEQ, USR) and copies the selected files 2 KB at a
@@ -145,7 +145,7 @@ start
 
 menu    jsr banner
         jsr pstr
-        !text C_SRC, "COPY BETWEEN ANY TWO UNITS: REAL DRIVES,", 13, "THE SD CARD AND THE USB STICK.", 13, 13, 0
+        !text C_SRC, "COPY BETWEEN ANY TWO UNITS: REAL DRIVES", 13, "THE SD CARD AND THE USB STICK.", 13, 13, 0
         jsr punits
         jsr pstr
         !text 13, 18, C_OPT, " F ", 146, C_SRC, " COPY FILES", 13, 13, 18, C_OPT, " D ", 146, C_SRC, " COPY A WHOLE DISK, SECTOR BY SECTOR", 13, 0
@@ -1607,7 +1607,7 @@ chunk   lda #0
 ; D: a whole 35-track disk, sector by sector, from unit SU to unit DU.
 disk    jsr banner
         jsr pstr
-        !text C_SRC, "COPY A WHOLE 1541 DISK, ALL 683 SECTORS:", 13, "A .D64 IMAGE TO A FLOPPY OR A FLOPPY TO", 13, "A .D64 IMAGE (OR ANY TWO UNITS).", 13, 13, 0
+        !text C_SRC, "COPY A WHOLE 1541 DISK, ALL 683 SECTORS", 13, "A .D64 IMAGE TO A FLOPPY OR A FLOPPY TO", 13, "A .D64 IMAGE (OR ANY TWO UNITS).", 13, 13, 0
         jsr askunits
         jsr openchans
         lda SU
@@ -1687,7 +1687,7 @@ disk    jsr banner
         lda HBLK+3
         beq @dst
 @odd    jsr pstr
-        !text C_TIME, "TRACK 18 DOES NOT LOOK LIKE A 1541 DISK.", 13, C_SRC, "COPY 35 TRACKS ANYWAY (Y/N)? ", C_NAME, 0
+        !text C_TIME, "TRACK 18 DOES NOT LOOK LIKE A 1541 DISK", 13, C_SRC, "COPY 35 TRACKS ANYWAY (Y/N)? ", C_NAME, 0
         jsr yesno
         bcs @dst
         jmp back
