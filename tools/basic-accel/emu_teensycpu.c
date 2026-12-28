@@ -4,11 +4,12 @@
 // the KERNAL's PAL test answers PAL, as the firmware's does on a PAL machine (--no-pal-fix: the
 // ROM's own test).
 //
-//   emu_teensycpu BASIC KERNAL CHARGEN PROGRAM.prg [--speed N] [--dma] [--no-pal-fix] [--put] [--line TEXT]...
+//   emu_teensycpu BASIC KERNAL CHARGEN PROGRAM.prg [--speed N] [--dma] [--no-pal-fix] [--put] [--reu KB] [--line TEXT]...
 //
 // PROGRAM.prg goes on a D64 held in memory as SINE, on device 8. At each READY. the next --line
 // is typed (a CR is added; ten keys at most, the size of the keyboard buffer); the default lines
 // are LOAD"SINE",8 and RUN. The run ends when the program writes 1 to $033C, as SinePlot.bas does.
+// --reu gives TeensyCPU.h's REU KB kilobytes (a power of 2, 8 to 16384) of the host's memory.
 // --dma gives the drive a DMA host, which here writes the emulator's RAM directly. --put puts the
 // program in memory at the first READY. instead (as the firmware hands over the one the TR menu
 // launched), before the first line is typed.
@@ -143,11 +144,12 @@ int main(int argc, char **argv)
 {
    double Speed = 20;
    bool Dma = false, PalFix = true, Put = false;
+   unsigned ReuKB = 0;
    const char *Lines[16];
    int NLines = 0;
    if (argc < 5)
    {
-      fprintf(stderr, "usage: emu_teensycpu BASIC KERNAL CHARGEN PROGRAM.prg [--speed N] [--dma] [--no-pal-fix] [--put] [--line TEXT]...\n");
+      fprintf(stderr, "usage: emu_teensycpu BASIC KERNAL CHARGEN PROGRAM.prg [--speed N] [--dma] [--no-pal-fix] [--put] [--reu KB] [--line TEXT]...\n");
       return 2;
    }
    for (int i = 5; i < argc; i++)
@@ -156,6 +158,15 @@ int main(int argc, char **argv)
       else if (!strcmp(argv[i], "--no-pal-fix")) PalFix = false;
       else if (!strcmp(argv[i], "--put")) Put = true;
       else if (i + 1 < argc && !strcmp(argv[i], "--speed")) Speed = atof(argv[++i]);
+      else if (i + 1 < argc && !strcmp(argv[i], "--reu"))
+      {
+         ReuKB = (unsigned)atoi(argv[++i]);
+         if (ReuKB < 8 || ReuKB > 16384 || (ReuKB & (ReuKB - 1)))
+         {
+            fprintf(stderr, "--reu takes a power of 2 from 8 to 16384\n");
+            return 2;
+         }
+      }
       else if (i + 1 < argc && !strcmp(argv[i], "--line"))
       {
          if (NLines == 16 || strlen(argv[i + 1]) > 9)
@@ -200,6 +211,13 @@ int main(int argc, char **argv)
    memset(&EmuBenchC64, 0, sizeof EmuBenchC64);
    EmuBenchC64.ReadCost = 3;
    EmuBenchC64.WriteCost = 1;
+
+   if (ReuKB)
+   {
+      TeensyCPUReu.Banks = ReuKB / (TEENSY_CPU_REU_BANK / 1024);
+      TeensyCPUReu.Bank = (uint8_t **)malloc(TeensyCPUReu.Banks * sizeof *TeensyCPUReu.Bank);
+      for (uint32_t b = 0; b < TeensyCPUReu.Banks; b++) TeensyCPUReu.Bank[b] = (uint8_t *)calloc(1, TEENSY_CPU_REU_BANK);
+   }
 
    Cpu6502 Cpu;
    TeensyCPUReset(&Cpu);
@@ -257,6 +275,9 @@ int main(int argc, char **argv)
       if (CommandsBy[i]) printf("%s\"%d\":%llu", n++ ? "," : "", i, (unsigned long long)CommandsBy[i]);
    printf("},\"dmaBytes\":%llu,\"busReads\":%llu,\"busWrites\":%llu,", (unsigned long long)DmaBytes,
           (unsigned long long)EmuBenchC64.Reads, (unsigned long long)EmuBenchC64.Writes);
+   printf("\"reuTransfers\":%u,\"reuBytes\":%u,\"results\":[", TeensyCPUReu.Transfers, TeensyCPUReu.Bytes);
+   for (int i = 0; i < 18; i++) printf("%s%u", i ? "," : "", BasicEmu.Ram[0x340 + i]);
+   printf("],");
    printf("\"basicEnd\":%u,\"bitmap\":%u,\"hostSeconds\":%.3f}\n", BasicEmu.Ram[0x2d] | BasicEmu.Ram[0x2e] << 8,
           EmuBenchChecksum(0x2000, 0x3f3f), Host);
    return 0;

@@ -164,6 +164,30 @@ static struct {
 // by page. Not kept if there is no room for it.
 #define TCPU_PcRoms     0x1000                   // $A000-$BFFF, then $E000-$FFFF, by 4 bytes
 #define TCPU_PcBuckets  (TCPU_PcRoms + 0x100)
+// The REU TeensyCPU.h answers at $DF00: banks taken as the REU handler takes them, the first time
+// a program touches its registers, and given back at the stop. 512K at most, as that handler's.
+#define TCPU_ReuMaxBanks 64
+static uint8_t  *tcpuReuBank[TCPU_ReuMaxBanks];
+static uint8_t   tcpuReuBanks = 0;
+
+FLASHMEM static bool TCPU_ReuAlloc()
+{
+   tcpuReuBanks = AllocRAMBanks(tcpuReuBank, TCPU_ReuMaxBanks, MIN_REU_BANKS);
+   TeensyCPUReu.Bank = tcpuReuBank;
+   TeensyCPUReu.Banks = tcpuReuBanks;
+   Serial.printf("TeensyCPU: REU of %uK\n", tcpuReuBanks * (TEENSY_CPU_REU_BANK / 1024));
+   return tcpuReuBanks != 0;
+}
+
+FLASHMEM static void TCPU_ReuFree()
+{
+   TeensyCPUReu.Banks = 0;
+   TeensyCPUReu.Tried = false;
+   if (TeensyCPUReu.Transfers) Serial.printf("TeensyCPU: REU did %lu transfers, %lu bytes\n", TeensyCPUReu.Transfers, TeensyCPUReu.Bytes);
+   TeensyCPUReu.Transfers = TeensyCPUReu.Bytes = 0;
+   FreeRAMBanks(tcpuReuBank, &tcpuReuBanks);
+}
+
 static uint32_t *tcpuPcHist = NULL;
 static uint32_t  tcpuPcSamples, tcpuPcJitter;
 static uint64_t  tcpuPcNextAt;         // the 6502's Cycles at the next sample: governed runs stop far more often
@@ -415,6 +439,7 @@ FLASHMEM __attribute__((noinline)) void TeensyCPU_Stop()  // noinline: BasicEmu.
    TCPULive = false;
    tcpuState = TCPU_Off;
    tcpuRunLen = 0;
+   TCPU_ReuFree();
    free(BasicEmuHeap);
    BasicEmuHeap = NULL;
    free(tcpuPcHist);
@@ -604,6 +629,7 @@ FLASHMEM static __attribute__((noinline)) void TCPU_Start()  // noinline: BasicE
    TeensyCPU.V = vio;
    TeensyCPU.Commands = 0;
    memcpy(TeensyCPU.Desc, IOSDesc, sizeof TeensyCPU.Desc);   // as InitHndlr_TeensyCPU filled it
+   TeensyCPUReu.Alloc = TCPU_ReuAlloc;
    memset(tcpuCia, 0, sizeof tcpuCia);
    tcpuIcr = tcpuIcrMask = 0;
    tcpuFlushAtuS = micros();

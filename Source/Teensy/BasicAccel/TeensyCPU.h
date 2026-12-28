@@ -5,7 +5,9 @@
 //
 // The KERNAL is TDrive's (TD_KernalPatch over the C64's own). Its mailbox ($DE0A-$DE11), window
 // ($DF80-$DFFF) and Multi IO's descriptor ($DF38-$DF3D) are answered here, from C, and a command is done before the KERNAL reads STAT, so
-// a LOAD or SAVE on TDrive's devices never hands the bus back to the 6510. Nothing else answers
+// a LOAD or SAVE on TDrive's devices never hands the bus back to the 6510. So are an REU's registers
+// ($DF00-$DF0A) where the set has an REU and the includer gives it banks (TeensyCPUReu): a transfer
+// is a copy between them and the emulator's RAM. Nothing else answers
 // IO1 or IO2.
 //
 // The includer has included BasicEmu.h and the drive (tdrive_io.c) already, and:
@@ -37,6 +39,140 @@ typedef struct {
 } TeensyCPUState;
 
 static TeensyCPUState TeensyCPU;
+
+// ---- The REU ($DF00-$DF7F) ----
+// A 17xx REU's registers, a transfer done as a copy at once. Its memory is Banks banks of
+// TEENSY_CPU_REU_BANK bytes, a power of 2, which Alloc sets up the first time a program touches the
+// registers, so a program that never does costs no memory; with none they read as nothing there.
+// Unlike a real one: a command that waits for a write to $FF00 runs at once instead, with the
+// port's map as it is then; no interrupt is raised; bytes the C64 side would take from $DE00-$DFFF
+// while I/O is mapped in read $FF and are not written. Each byte the C64 side reads or writes goes
+// as the 6502's own would, so RAM is the copy here and I/O the C64's.
+#define TEENSY_CPU_REU      0xdf00
+#define TEENSY_CPU_REU_BANK 0x2000              // RAMBanks.c's RAM_Bank_Size
+
+enum { TCReuStatus, TCReuCmd, TCReuC64Lo, TCReuC64Hi, TCReuAdrLo, TCReuAdrMid, TCReuAdrHi, TCReuLenLo,
+       TCReuLenHi, TCReuIrq, TCReuAcr, TCReuRegs };
+
+typedef struct {
+   uint8_t **Bank;
+   uint32_t Banks;
+   bool (*Alloc)(void);    // sets Bank and Banks; false (or NULL) for none
+   bool Tried;
+   uint8_t Reg[TCReuRegs];
+   uint8_t Shadow[TCReuRegs];   // the address and length as written, for autoload
+   uint32_t Transfers, Bytes;
+} TeensyCPUReuState;
+
+static TeensyCPUReuState TeensyCPUReu;
+
+CPU6502_INLINE bool TeensyCPUReuOn(void)
+{
+   if (!TeensyCPUReu.Banks && !TeensyCPUReu.Tried)
+   {
+      TeensyCPUReu.Tried = true;
+      if (TeensyCPUReu.Alloc) TeensyCPUReu.Alloc();
+   }
+   return TeensyCPUReu.Banks != 0;
+}
+
+// The registers as after a reset
+static BASIC_EMU_FN __attribute__((unused)) void TeensyCPUReuReset(void)
+{
+   memset(TeensyCPUReu.Reg, 0, sizeof TeensyCPUReu.Reg);
+   memset(TeensyCPUReu.Shadow, 0, sizeof TeensyCPUReu.Shadow);
+   TeensyCPUReu.Reg[TCReuCmd] = TeensyCPUReu.Shadow[TCReuCmd] = 0x10;   // $FF00 off
+}
+
+// The C64's side of a transfer: what the 6502 would read or write there
+static BASIC_EMU_FN uint8_t TeensyCPUReuPeek(uint16_t At)
+{
+   if ((uint16_t)(At - 0xde00) < 0x200 && !BasicEmu.ReadMap[At >> 8]) return 0xff;   // IO1, IO2
+   return Cpu6502Read(At);
+}
+
+static BASIC_EMU_FN void TeensyCPUReuPoke(uint16_t At, uint8_t Value)
+{
+   if (At < 2)                     // the RAM under the port
+   {
+      BasicEmu.Ram[At] = Value;
+      BasicEmuMarkDirty(At);
+      return;
+   }
+   if ((uint16_t)(At - 0xde00) < 0x200 && !BasicEmu.ReadMap[At >> 8]) return;
+   Cpu6502Write(At, Value);
+}
+
+static BASIC_EMU_FN void TeensyCPUReuRun(void)
+{
+   uint8_t *Reg = TeensyCPUReu.Reg;
+   const uint32_t Mask = TeensyCPUReu.Banks * TEENSY_CPU_REU_BANK - 1;
+   uint16_t C64 = (uint16_t)(Reg[TCReuC64Lo] | Reg[TCReuC64Hi] << 8);
+   uint32_t Adr = Reg[TCReuAdrLo] | Reg[TCReuAdrMid] << 8 | (uint32_t)Reg[TCReuAdrHi] << 16;
+   uint32_t Len = Reg[TCReuLenLo] | Reg[TCReuLenHi] << 8;
+   if (!Len) Len = 0x10000;
+   const bool FixC64 = Reg[TCReuAcr] & 0x80, FixReu = Reg[TCReuAcr] & 0x40;
+   const uint8_t Type = Reg[TCReuCmd] & 3;
+   bool Fault = false;
+   uint32_t Done = 0;
+   while (Done < Len && !Fault)
+   {
+      const uint32_t A = Adr & Mask;
+      uint8_t *P = &TeensyCPUReu.Bank[A / TEENSY_CPU_REU_BANK][A % TEENSY_CPU_REU_BANK];
+      switch (Type)
+      {
+         case 0: *P = TeensyCPUReuPeek(C64); break;                  // stash
+         case 1: TeensyCPUReuPoke(C64, *P); break;                   // fetch
+         case 2: { uint8_t Was = TeensyCPUReuPeek(C64); TeensyCPUReuPoke(C64, *P); *P = Was; } break;
+         default: Fault = TeensyCPUReuPeek(C64) != *P; break;        // verify
+      }
+      Done++;
+      if (!FixC64) C64++;
+      if (!FixReu) Adr++;
+   }
+   TeensyCPUReu.Transfers++;
+   TeensyCPUReu.Bytes += Done;
+   Reg[TCReuStatus] |= (uint8_t)((Fault ? 0x20 : 0) | (Done == Len ? 0x40 : 0));
+   Reg[TCReuCmd] = (uint8_t)((Reg[TCReuCmd] & 0x7f) | 0x10);
+   if (Reg[TCReuCmd] & 0x20)        // autoload: the registers as written
+   {
+      for (int R = TCReuC64Lo; R <= TCReuLenHi; R++) Reg[R] = TeensyCPUReu.Shadow[R];
+      return;
+   }
+   const uint32_t Left = Len - Done;
+   Reg[TCReuC64Lo] = (uint8_t)C64;
+   Reg[TCReuC64Hi] = (uint8_t)(C64 >> 8);
+   Reg[TCReuAdrLo] = (uint8_t)Adr;
+   Reg[TCReuAdrMid] = (uint8_t)(Adr >> 8);
+   Reg[TCReuAdrHi] = (uint8_t)(Adr >> 16);
+   Reg[TCReuLenLo] = (uint8_t)(Left ? Left : 1);
+   Reg[TCReuLenHi] = (uint8_t)(Left >> 8);
+}
+
+static BASIC_EMU_FN uint8_t TeensyCPUReuRead(uint8_t R)
+{
+   uint8_t *Reg = TeensyCPUReu.Reg;
+   switch (R)
+   {
+      case TCReuStatus:
+      {
+         uint8_t Value = (uint8_t)(Reg[TCReuStatus] | (TeensyCPUReu.Banks * TEENSY_CPU_REU_BANK >= 0x40000 ? 0x10 : 0));
+         Reg[TCReuStatus] = 0;                // reading clears the flags
+         return Value;
+      }
+      case TCReuIrq: return (uint8_t)(Reg[R] | 0x1f);
+      case TCReuAcr: return (uint8_t)(Reg[R] | 0x3f);
+      default: return R < TCReuRegs ? Reg[R] : 0xff;
+   }
+}
+
+static BASIC_EMU_FN void TeensyCPUReuWrite(uint8_t R, uint8_t Value)
+{
+   if (R >= TCReuRegs || R == TCReuStatus) return;
+   TeensyCPUReu.Reg[R] = Value;
+   if (R >= TCReuC64Lo && R <= TCReuLenHi) TeensyCPUReu.Shadow[R] = Value;
+   if (R == TCReuCmd && (Value & 0x80)) TeensyCPUReuRun();
+}
 
 // The KERNAL's PAL test (CINT's end, $FF5E) waits for raster line 0, then reads whether the VIC
 // passed line 311 since the screen editor set the compare. On the 6502 here that setup can end
@@ -73,6 +209,7 @@ CPU6502_INLINE bool TeensyCPURead(uint16_t Addr, uint8_t *Value)
       uint8_t Off = (uint8_t)(Addr - TEENSY_CPU_DESC);
       *Value = (Off == 1 && !TeensyCPU.Booted) ? 0xdf : TeensyCPU.Desc[Off];
    }
+   else if (Addr >= TEENSY_CPU_REU && Addr < TEENSY_CPU_WINDOW && TeensyCPUReuOn()) *Value = TeensyCPUReuRead(Addr & 0x1f);
    else if (Addr >= TEENSY_CPU_WINDOW) *Value = vio_io2_read(TeensyCPU.V->h, (uint8_t)(Addr - TEENSY_CPU_WINDOW));
    else *Value = 0xde;
    return true;
@@ -92,6 +229,7 @@ CPU6502_INLINE int TeensyCPUWrite(uint16_t Addr, uint8_t Value)
       return 2;
    }
    if (Addr >= TEENSY_CPU_WINDOW) vio_io2_write(TeensyCPU.V->h, (uint8_t)(Addr - TEENSY_CPU_WINDOW), Value);
+   else if (Addr >= TEENSY_CPU_REU && TeensyCPUReuOn()) TeensyCPUReuWrite(Addr & 0x1f, Value);
    return 1;
 }
 
@@ -120,6 +258,7 @@ static BASIC_EMU_FN __attribute__((unused)) void TeensyCPUReset(Cpu6502 *Cpu)
 {
    TeensyCPU.Booted = false;
    TeensyCPU.LineTrap = false;
+   TeensyCPUReuReset();
    TeensyCPU.MainByte = BasicEmu.Basic[TEENSY_CPU_MAIN - 0xa000];
    BasicEmuPatchBasic(TEENSY_CPU_MAIN, 0x02);
    memset(Cpu, 0, sizeof *Cpu);
