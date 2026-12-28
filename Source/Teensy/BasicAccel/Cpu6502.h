@@ -87,6 +87,16 @@ CPU6502_INLINE bool Cpu6502IrqLine(void);
 CPU6502_INLINE bool Cpu6502TakeNmi(void);
 CPU6502_INLINE const uint8_t *Cpu6502Code(uint16_t PC);
 
+// An includer whose zero page and stack are always plain RAM, as a C64's are with no cartridge,
+// defines CPU6502_LOW_RAM and Cpu6502LowRam, that RAM from $0000, which holds what $00 and $01
+// read: the run cache then reads them there, without Cpu6502Read's map.
+#ifdef CPU6502_LOW_RAM
+CPU6502_INLINE uint8_t *Cpu6502LowRam(void);
+#define CPU6502_READ_LOW(a) (Cpu6502LowRam()[(a)])
+#else
+#define CPU6502_READ_LOW(a) Cpu6502Read(a)
+#endif
+
 #define CPU6502_VECTOR_NMI   0xfffa
 #define CPU6502_VECTOR_RESET 0xfffc
 #define CPU6502_VECTOR_IRQ   0xfffe
@@ -112,7 +122,7 @@ CPU6502_INLINE void Cpu6502Push(Cpu6502 *R, uint8_t Value)
 CPU6502_INLINE uint8_t Cpu6502Pull(Cpu6502 *R)
 {
    R->S++;
-   return Cpu6502Read(0x100 | R->S);
+   return CPU6502_READ_LOW(0x100 | R->S);
 }
 
 // Its 7 cycles are the caller's to count, in its own counter
@@ -546,7 +556,9 @@ CPU6502_INLINE void Cpu6502Sbc(Cpu6502 *R, uint8_t V)
 // other writer's, Cpu6502CacheRemapped() whenever Cpu6502Page's answers change, and
 // Cpu6502CacheReset before the first run. Each instruction in a block checks the budget as the
 // plain loop does, so a run ends where the plain loop's would. Interrupts are taken between
-// blocks, later than the plain loop takes them when the IRQ line rises inside one.
+// blocks, later than the plain loop takes them when the IRQ line rises inside one. A branch to an
+// instruction of its own block stays in it, and a block that ends with the next one decoded and
+// no interrupt due goes straight into it.
 #ifndef CPU6502_CACHE_BLOCKS
 #define CPU6502_CACHE_BLOCKS 4096  // a power of two
 #endif
@@ -560,11 +572,12 @@ CPU6502_INLINE void Cpu6502Sbc(Cpu6502 *R, uint8_t V)
 typedef struct {
    uint8_t Kind;   // Cpu6502UopKind
    uint8_t Cy;     // its cycles, without a page cross or a branch taken
-   uint8_t Val;    // an immediate; a branch's cycles when taken
+   uint8_t Val;    // an immediate; a branch's cycles when taken, | CPU6502_UOP_IN
    uint8_t In;     // instructions from the block's start through this one
    uint16_t Ea;    // the operand: an address, a zero-page base, a branch's target, what JSR pushes
    uint16_t Pc;    // its own; Cpu6502U_End's is where the block goes on
 } Cpu6502Uop;
+#define CPU6502_UOP_IN 0x80   // a branch's target is in its block: Ea is the uop's distance to it
 
 typedef struct {
    uint16_t Pc, Gen;
@@ -625,30 +638,27 @@ CPU6502_INLINE void Cpu6502CacheWrote(uint16_t Addr)
 }
 
 // Each kind's handler is in Cpu6502Run. A read group's seven are its immediate, zp, abs, zp,X,
-// abs,X, abs,Y and (zp),Y forms, in that order.
-#define CPU6502_U7(n) Cpu6502U_##n##I, Cpu6502U_##n##Z, Cpu6502U_##n##A, Cpu6502U_##n##Zx, Cpu6502U_##n##Ax, \
-   Cpu6502U_##n##Ay, Cpu6502U_##n##Iy,
-#define CPU6502_U4(n) Cpu6502U_##n##Z, Cpu6502U_##n##A, Cpu6502U_##n##Zx, Cpu6502U_##n##Ax,
+// abs,X, abs,Y and (zp),Y forms, in that order. One list gives the enum and Run's dispatch table,
+// which must be in the same order.
+#define CPU6502_U7(X, n) X(n##I) X(n##Z) X(n##A) X(n##Zx) X(n##Ax) X(n##Ay) X(n##Iy)
+#define CPU6502_U4(X, n) X(n##Z) X(n##A) X(n##Zx) X(n##Ax)
+#define CPU6502_UOPS(X) \
+   X(End) X(Rts) X(JmpInd) X(Jsr) X(Jmp) X(Bpl) X(Bmi) X(Bvc) X(Bvs) X(Bcc) X(Bcs) X(Bne) X(Beq)           \
+   CPU6502_U7(X, Ora) CPU6502_U7(X, And) CPU6502_U7(X, Eor) CPU6502_U7(X, Adc) CPU6502_U7(X, Lda)        \
+   CPU6502_U7(X, Cmp) CPU6502_U7(X, Sbc)                                                               \
+   X(LdxI) X(LdxZ) X(LdxA) X(LdxZy) X(LdxAy) X(LdyI) X(LdyZ) X(LdyA) X(LdyZx) X(LdyAx)                 \
+   X(CpxI) X(CpxZ) X(CpxA) X(CpyI) X(CpyZ) X(CpyA) X(BitZ) X(BitA)                                     \
+   X(StaZ) X(StaA) X(StaZx) X(StaAx) X(StaAy) X(StaIy) X(StxZ) X(StxA) X(StxZy) X(StyZ) X(StyA) X(StyZx) \
+   CPU6502_U4(X, Asl) CPU6502_U4(X, Rol) CPU6502_U4(X, Lsr) CPU6502_U4(X, Ror) CPU6502_U4(X, Dec)      \
+   CPU6502_U4(X, Inc)                                                                                  \
+   X(AslAcc) X(RolAcc) X(LsrAcc) X(RorAcc) X(Tax) X(Tay) X(Txa) X(Tya) X(Tsx) X(Txs)                   \
+   X(Inx) X(Iny) X(Dex) X(Dey) X(Clc) X(Sec) X(Clv) X(Cld) X(Sed) X(Nop) X(Pha) X(Php) X(Pla)
+#define CPU6502_UENUM(k) Cpu6502U_##k,
 typedef enum {
-   Cpu6502U_End, Cpu6502U_Rts, Cpu6502U_JmpInd, Cpu6502U_Jsr, Cpu6502U_Jmp,
-   Cpu6502U_Bpl, Cpu6502U_Bmi, Cpu6502U_Bvc, Cpu6502U_Bvs, Cpu6502U_Bcc, Cpu6502U_Bcs, Cpu6502U_Bne, Cpu6502U_Beq,
-   CPU6502_U7(Ora) CPU6502_U7(And) CPU6502_U7(Eor) CPU6502_U7(Adc) CPU6502_U7(Lda) CPU6502_U7(Cmp) CPU6502_U7(Sbc)
-   Cpu6502U_LdxI, Cpu6502U_LdxZ, Cpu6502U_LdxA, Cpu6502U_LdxZy, Cpu6502U_LdxAy,
-   Cpu6502U_LdyI, Cpu6502U_LdyZ, Cpu6502U_LdyA, Cpu6502U_LdyZx, Cpu6502U_LdyAx,
-   Cpu6502U_CpxI, Cpu6502U_CpxZ, Cpu6502U_CpxA, Cpu6502U_CpyI, Cpu6502U_CpyZ, Cpu6502U_CpyA,
-   Cpu6502U_BitZ, Cpu6502U_BitA,
-   Cpu6502U_StaZ, Cpu6502U_StaA, Cpu6502U_StaZx, Cpu6502U_StaAx, Cpu6502U_StaAy, Cpu6502U_StaIy,
-   Cpu6502U_StxZ, Cpu6502U_StxA, Cpu6502U_StxZy, Cpu6502U_StyZ, Cpu6502U_StyA, Cpu6502U_StyZx,
-   CPU6502_U4(Asl) CPU6502_U4(Rol) CPU6502_U4(Lsr) CPU6502_U4(Ror) CPU6502_U4(Dec) CPU6502_U4(Inc)
-   Cpu6502U_AslAcc, Cpu6502U_RolAcc, Cpu6502U_LsrAcc, Cpu6502U_RorAcc,
-   Cpu6502U_Tax, Cpu6502U_Tay, Cpu6502U_Txa, Cpu6502U_Tya, Cpu6502U_Tsx, Cpu6502U_Txs,
-   Cpu6502U_Inx, Cpu6502U_Iny, Cpu6502U_Dex, Cpu6502U_Dey,
-   Cpu6502U_Clc, Cpu6502U_Sec, Cpu6502U_Clv, Cpu6502U_Cld, Cpu6502U_Sed, Cpu6502U_Nop,
-   Cpu6502U_Pha, Cpu6502U_Php, Cpu6502U_Pla,
+   CPU6502_UOPS(CPU6502_UENUM)
    Cpu6502U_None,
 } Cpu6502UopKind;
-#undef CPU6502_U7
-#undef CPU6502_U4
+#undef CPU6502_UENUM
 
 typedef enum { Cpu6502M_Imp, Cpu6502M_Imm, Cpu6502M_Zp, Cpu6502M_Abs, Cpu6502M_Rel, Cpu6502M_Jmp, Cpu6502M_Jsr, Cpu6502M_End } Cpu6502UopMode;
 
@@ -834,17 +844,42 @@ static CPU6502_EXEC_FN __attribute__((unused, noinline)) Cpu6502Block *Cpu6502Ca
    U->Pc = At;
    U++;
 Done:
+   // A branch to an instruction in the block goes on in it rather than leave: loops, and the
+   // short forward branch around an instruction or two. At, by the PC's low byte, is a uop that
+   // may be at it.
+   {
+      uint8_t At[256];
+      memset(At, 0xff, sizeof At);
+      for (Cpu6502Uop *To = First; To < U; To++)
+         if (To->Kind != Cpu6502U_End) At[To->Pc & 0xff] = (uint8_t)(To - First);
+      for (Cpu6502Uop *Br = First; Br < U; Br++)
+      {
+         if (Br->Kind < Cpu6502U_Bpl || Br->Kind > Cpu6502U_Beq || At[Br->Ea & 0xff] == 0xff) continue;
+         const Cpu6502Uop *To = First + At[Br->Ea & 0xff];
+         if (To->Pc != Br->Ea) continue;
+         Br->Val |= CPU6502_UOP_IN;
+         Br->Ea = (uint16_t)(int16_t)(To - Br);
+      }
+   }
    B->Start = C->Used;
    C->Used = (uint16_t)(C->Used + (U - First));
    return B;
 }
 #endif
 
-// Run and Exec each hold their own copy of the instruction switch, not inlined into their
-// callers, so the loop that runs nearly everything is one function the cache can hold.
+// One instruction, with PC past its opcode, reading its operands through Cpu6502Read: Exec's,
+// and Run's for code whose bytes Cpu6502Code does not give. A copy of the instruction switch apart
+// from Run's, whose own copy, reading plain memory, is half the size for it.
+static CPU6502_EXEC_FN __attribute__((unused, noinline)) Cpu6502Stop Cpu6502OpRead(Cpu6502 *R, uint8_t Op, uint32_t *Cy, uint32_t *In, uint32_t *Nz)
+{
+   return Cpu6502Op(R, Op, NULL, Cy, In, Nz);
+}
+
+// Run holds its own copy of the instruction switch, not inlined into its callers, so the loop
+// that runs nearly everything is one function the cache can hold.
 // Runs until Cycles reaches Until or a JAM, ANE or LXA, taking an NMI or IRQ between
 // instructions. On a stop other than the budget, PC is on the opcode that stopped it.
-static CPU6502_FN __attribute__((unused, noinline)) Cpu6502Stop Cpu6502Run(Cpu6502 *Cpu, uint64_t Until)
+static CPU6502_FN __attribute__((unused, noinline, optimize("no-crossjumping"))) Cpu6502Stop Cpu6502Run(Cpu6502 *Cpu, uint64_t Until)
 {
    Cpu6502 R = *Cpu;
    uint32_t Nz = Cpu6502NzFromP(R.P);
@@ -859,10 +894,21 @@ static CPU6502_FN __attribute__((unused, noinline)) Cpu6502Stop Cpu6502Run(Cpu65
       const uint64_t Left = Until - R.Cycles;
       const uint32_t Budget = Left > 0x40000000u ? 0x40000000u : (uint32_t)Left;
       uint32_t Cy = 0, In = 0;
+#ifdef CPU6502_RUN_CACHE
+      bool NmiDue = false;  // taken by a block's way into the next, for the loop here to answer
+      uint32_t Plain = 0;   // of In, those run outside blocks: C->Ran counts the rest
+#endif
       while (Cy < Budget)
       {
+#ifdef CPU6502_RUN_CACHE
+         if (NmiDue || Cpu6502TakeNmi())
+#else
          if (Cpu6502TakeNmi())
+#endif
          {
+#ifdef CPU6502_RUN_CACHE
+            NmiDue = false;
+#endif
             R.P = Cpu6502PWithNz(R.P, Nz);
             Cpu6502Interrupt(&R, CPU6502_VECTOR_NMI, 0);
             Cy += 7;
@@ -885,36 +931,54 @@ static CPU6502_FN __attribute__((unused, noinline)) Cpu6502Stop Cpu6502Run(Cpu65
                C->Dirtied = false;
                uint16_t Ea;
                uint8_t V, T;
+               uint32_t Done;
+               // Cycles left before the budget, in place of Cy, whose compare with Budget kept
+               // Budget in a register the handlers need, or on the stack read at every uop
+               int32_t CyLeft = (int32_t)(Budget - Cy);
 #define UNZ(v)    Cpu6502SetNz(&Nz, (uint8_t)(v))
 #define UZ        ((uint8_t)U->Ea)
 #define UZX       ((uint8_t)(U->Ea + R.X))
 #define UZY       ((uint8_t)(U->Ea + R.Y))
-#define UCROSS(b) do { if (((b) ^ Ea) & 0xff00) Cy++; } while (0)
+#define UCROSS(b) do { if (((b) ^ Ea) & 0xff00) CyLeft--; } while (0)
 #define UAX(rd)   do { Ea = (uint16_t)(U->Ea + R.X); if (rd) UCROSS(U->Ea); } while (0)
 #define UAY(rd)   do { Ea = (uint16_t)(U->Ea + R.Y); if (rd) UCROSS(U->Ea); } while (0)
-#define UIY(rd)   do { const uint16_t B_ = (uint16_t)(Cpu6502Read(UZ) | Cpu6502Read((uint8_t)(UZ + 1)) << 8); \
+#define UIY(rd)   do { const uint16_t B_ = (uint16_t)(CPU6502_READ_LOW(UZ) | CPU6502_READ_LOW((uint8_t)(UZ + 1)) << 8); \
                        Ea = (uint16_t)(B_ + R.Y); if (rd) UCROSS(B_); } while (0)
+   // Each handler ends in its own jump to the next, whose target the M7 predicts from that
+   // handler's last: one shared jump, as a switch compiles to, is mispredicted on most uops.
+   // Labels as values are GNU C, which every compiler that builds this (GCC, Clang) takes.
+#define UK(k)     U_##k
+#define UGO       goto *UTab[U->Kind]
+#define UNEXT     do { U++; if (CyLeft <= 0) goto CacheBefore; CyLeft -= U->Cy; UGO; } while (0)
+#define CPU6502_ULABEL(k) &&U_##k,
+               static void *const UTab[] = { CPU6502_UOPS(CPU6502_ULABEL) };
+#undef CPU6502_ULABEL
+               CyLeft -= U->Cy;  // the block's first uop: Cy < Budget lets it run
+               UGO;
    // one read and one copy of the operation per group: seven of each cost ITCM a bank
 #define UGROUP(n, OPER) \
-   case Cpu6502U_##n##I: V = U->Val; goto UOp_##n;     \
-   case Cpu6502U_##n##Z: Ea = UZ; goto URead_##n;      \
-   case Cpu6502U_##n##A: Ea = U->Ea; goto URead_##n;   \
-   case Cpu6502U_##n##Zx: Ea = UZX; goto URead_##n;    \
-   case Cpu6502U_##n##Ax: UAX(1); goto URead_##n;      \
-   case Cpu6502U_##n##Ay: UAY(1); goto URead_##n;      \
-   case Cpu6502U_##n##Iy: UIY(1);                      \
-   URead_##n: V = Cpu6502Read(Ea);                     \
-   UOp_##n: OPER; continue;
+   UK(n##I): V = U->Val; goto UOp_##n;     \
+   UK(n##Z): V = CPU6502_READ_LOW(UZ); goto UOp_##n;   \
+   UK(n##A): Ea = U->Ea; goto URead_##n;   \
+   UK(n##Zx): V = CPU6502_READ_LOW(UZX); goto UOp_##n; \
+   UK(n##Ax): UAX(1); goto URead_##n;      \
+   UK(n##Ay): UAY(1); goto URead_##n;      \
+   UK(n##Iy): UIY(1);                      \
+   URead_##n: V = Cpu6502Read(Ea);         \
+   UOp_##n: OPER; UNEXT;
    // a store that may have changed decoded code, or the banking ($00/$01), ends the block after it
 #define USTORE(ea, v) do { Cpu6502Write(ea, v); if (C->Dirtied) goto CacheDirtied; } while (0)
+   // a zero-page store the decode left in its zero-page form: never to the port at $00/$01
+#define UZP_STORE(ea, v) do { if ((ea) < 2) __builtin_unreachable(); Cpu6502Write(ea, v); } while (0)
 #define URMW(n, OPER) \
-   case Cpu6502U_##n##Z: Ea = UZ; goto URmw_##n;                                                     \
-   case Cpu6502U_##n##Zx: Ea = UZX; goto URmw_##n;                                                    \
-   case Cpu6502U_##n##A: Ea = U->Ea; goto URmw_##n;                                                   \
-   case Cpu6502U_##n##Ax: UAX(0);                                                                       \
-   URmw_##n: T = V = Cpu6502Read(Ea); OPER; Cpu6502Modify(Ea, T, V); if (C->Dirtied) goto CacheDirtied; continue;
+   UK(n##Z): Ea = UZ; goto URmw_##n;                                                     \
+   UK(n##Zx): Ea = UZX; goto URmw_##n;                                                    \
+   UK(n##A): Ea = U->Ea; goto URmw_##n;                                                   \
+   UK(n##Ax): UAX(0);                                                                       \
+   URmw_##n: T = V = Cpu6502Read(Ea); OPER; Cpu6502Modify(Ea, T, V); if (C->Dirtied) goto CacheDirtied; UNEXT;
+   // a branch taken to an instruction in this block goes on in it (CPU6502_UOP_IN, set by the decode)
 #define UBRANCH(n, cond) \
-   case Cpu6502U_##n: if (cond) { Cy += U->Val; R.PC = U->Ea; goto CacheOut; } continue;
+   UK(n): if (cond) { CyLeft -= U->Val & 3; if (U->Val & CPU6502_UOP_IN) goto UJump; R.PC = U->Ea; goto CacheOut; } UNEXT;
 #define UO_ADC do { if (R.P & CPU6502_D) { Cpu6502Adc(&R, V); Nz = Cpu6502NzFromP(R.P); } else Cpu6502AdcBinary(&R, V, &Nz); } while (0)
 #define UO_SBC do { if (R.P & CPU6502_D) { Cpu6502Sbc(&R, V); Nz = Cpu6502NzFromP(R.P); } else Cpu6502AdcBinary(&R, (uint8_t)~V, &Nz); } while (0)
 #define UO_CMP(reg) do { R.P = (uint8_t)((R.P & ~CPU6502_C) | ((reg) >= V)); (void)UNZ((reg) - V); } while (0)
@@ -922,113 +986,141 @@ static CPU6502_FN __attribute__((unused, noinline)) Cpu6502Stop Cpu6502Run(Cpu65
 #define UO_LSR do { R.P = (uint8_t)((R.P & ~CPU6502_C) | (V & 1)); V = UNZ(V >> 1); } while (0)
 #define UO_ROL do { const unsigned C_ = R.P & CPU6502_C; R.P = (uint8_t)((R.P & ~CPU6502_C) | V >> 7); V = UNZ(V << 1 | C_); } while (0)
 #define UO_ROR do { const unsigned C_ = R.P & CPU6502_C; R.P = (uint8_t)((R.P & ~CPU6502_C) | (V & 1)); V = UNZ(V >> 1 | C_ << 7); } while (0)
-               for (;; U++)
+               UGROUP(Ora, R.A = UNZ(R.A | V))
+               UGROUP(And, R.A = UNZ(R.A & V))
+               UGROUP(Eor, R.A = UNZ(R.A ^ V))
+               UGROUP(Adc, UO_ADC)
+               UGROUP(Lda, R.A = UNZ(V))
+               UGROUP(Cmp, UO_CMP(R.A))
+               UGROUP(Sbc, UO_SBC)
+
+               UK(LdxI): R.X = UNZ(U->Val); UNEXT;
+               UK(LdxZ): R.X = UNZ(CPU6502_READ_LOW(UZ)); UNEXT;
+               UK(LdxA): R.X = UNZ(Cpu6502Read(U->Ea)); UNEXT;
+               UK(LdxZy): R.X = UNZ(CPU6502_READ_LOW(UZY)); UNEXT;
+               UK(LdxAy): UAY(1); R.X = UNZ(Cpu6502Read(Ea)); UNEXT;
+               UK(LdyI): R.Y = UNZ(U->Val); UNEXT;
+               UK(LdyZ): R.Y = UNZ(CPU6502_READ_LOW(UZ)); UNEXT;
+               UK(LdyA): R.Y = UNZ(Cpu6502Read(U->Ea)); UNEXT;
+               UK(LdyZx): R.Y = UNZ(CPU6502_READ_LOW(UZX)); UNEXT;
+               UK(LdyAx): UAX(1); R.Y = UNZ(Cpu6502Read(Ea)); UNEXT;
+               UK(CpxI): V = U->Val; UO_CMP(R.X); UNEXT;
+               UK(CpxZ): V = CPU6502_READ_LOW(UZ); UO_CMP(R.X); UNEXT;
+               UK(CpxA): V = Cpu6502Read(U->Ea); UO_CMP(R.X); UNEXT;
+               UK(CpyI): V = U->Val; UO_CMP(R.Y); UNEXT;
+               UK(CpyZ): V = CPU6502_READ_LOW(UZ); UO_CMP(R.Y); UNEXT;
+               UK(CpyA): V = Cpu6502Read(U->Ea); UO_CMP(R.Y); UNEXT;
+               UK(BitZ): V = CPU6502_READ_LOW(UZ); goto UBit;
+               UK(BitA): V = Cpu6502Read(U->Ea);
+               UBit: R.P = (uint8_t)((R.P & ~CPU6502_V) | (V & CPU6502_V)); Nz = (R.A & V) | (V & 0x80u) << 1; UNEXT;
+
+               UK(StaZ): Ea = UZ; UZP_STORE(Ea, R.A); UNEXT;
+               UK(StaZx): USTORE(UZX, R.A); UNEXT;
+               UK(StaA): USTORE(U->Ea, R.A); UNEXT;
+               UK(StaAx): UAX(0); USTORE(Ea, R.A); UNEXT;
+               UK(StaAy): UAY(0); USTORE(Ea, R.A); UNEXT;
+               UK(StaIy): UIY(0); USTORE(Ea, R.A); UNEXT;
+               UK(StxZ): Ea = UZ; UZP_STORE(Ea, R.X); UNEXT;
+               UK(StxZy): USTORE(UZY, R.X); UNEXT;
+               UK(StxA): USTORE(U->Ea, R.X); UNEXT;
+               UK(StyZ): Ea = UZ; UZP_STORE(Ea, R.Y); UNEXT;
+               UK(StyZx): USTORE(UZX, R.Y); UNEXT;
+               UK(StyA): USTORE(U->Ea, R.Y); UNEXT;
+
+               URMW(Asl, UO_ASL)
+               URMW(Rol, UO_ROL)
+               URMW(Lsr, UO_LSR)
+               URMW(Ror, UO_ROR)
+               URMW(Dec, V = UNZ(V - 1))
+               URMW(Inc, V = UNZ(V + 1))
+               UK(AslAcc): V = R.A; UO_ASL; R.A = V; UNEXT;
+               UK(RolAcc): V = R.A; UO_ROL; R.A = V; UNEXT;
+               UK(LsrAcc): V = R.A; UO_LSR; R.A = V; UNEXT;
+               UK(RorAcc): V = R.A; UO_ROR; R.A = V; UNEXT;
+
+               UK(Tax): R.X = UNZ(R.A); UNEXT;
+               UK(Tay): R.Y = UNZ(R.A); UNEXT;
+               UK(Txa): R.A = UNZ(R.X); UNEXT;
+               UK(Tya): R.A = UNZ(R.Y); UNEXT;
+               UK(Tsx): R.X = UNZ(R.S); UNEXT;
+               UK(Txs): R.S = R.X; UNEXT;
+               UK(Inx): R.X = UNZ(R.X + 1); UNEXT;
+               UK(Iny): R.Y = UNZ(R.Y + 1); UNEXT;
+               UK(Dex): R.X = UNZ(R.X - 1); UNEXT;
+               UK(Dey): R.Y = UNZ(R.Y - 1); UNEXT;
+               UK(Clc): R.P &= (uint8_t)~CPU6502_C; UNEXT;
+               UK(Sec): R.P |= CPU6502_C; UNEXT;
+               UK(Clv): R.P &= (uint8_t)~CPU6502_V; UNEXT;
+               UK(Cld): R.P &= (uint8_t)~CPU6502_D; UNEXT;
+               UK(Sed): R.P |= CPU6502_D; UNEXT;
+               UK(Nop): UNEXT;
+               UK(Pha): Cpu6502Push(&R, R.A); UNEXT;
+               UK(Php): Cpu6502Push(&R, Cpu6502PWithNz(R.P, Nz) | CPU6502_B | CPU6502_U); UNEXT;
+               UK(Pla): R.A = UNZ(Cpu6502Pull(&R)); UNEXT;
+
+               UBRANCH(Bpl, !(Nz & 0x180))
+               UBRANCH(Bmi, Nz & 0x180)
+               UBRANCH(Bvc, !(R.P & CPU6502_V))
+               UBRANCH(Bvs, R.P & CPU6502_V)
+               UBRANCH(Bcc, !(R.P & CPU6502_C))
+               UBRANCH(Bcs, R.P & CPU6502_C)
+               UBRANCH(Bne, (uint8_t)Nz)
+               UBRANCH(Beq, !(uint8_t)Nz)
+
+               UK(Jmp): UNEXT;
+               UK(Jsr): Cpu6502Push(&R, (uint8_t)(U->Ea >> 8)); Cpu6502Push(&R, (uint8_t)U->Ea); UNEXT;
+               UK(Rts): Cpu6502PullPc(&R); goto CacheOut;
+               UK(JmpInd):  // the NMOS part does not carry into the pointer's high byte
+                  Ea = U->Ea;
+                  R.PC = (uint16_t)(Cpu6502Read(Ea) | Cpu6502Read((uint16_t)((Ea & 0xff00) | (uint8_t)(Ea + 1))) << 8);
+                  goto CacheOut;
+               UK(End):
+                  goto CacheBefore;
+               // On to the uop U->Ea away, counting the instructions so far as though the block
+               // had ended here and started again there, so every exit's count still holds. An
+               // interrupt that rises meanwhile waits for the block to leave, as in any block; the
+               // budget still ends a loop here.
+            UJump:
                {
-                  if (Cy >= Budget) goto CacheBefore;
-                  Cy += U->Cy;
-                  switch (U->Kind)
-                  {
-                     UGROUP(Ora, R.A = UNZ(R.A | V))
-                     UGROUP(And, R.A = UNZ(R.A & V))
-                     UGROUP(Eor, R.A = UNZ(R.A ^ V))
-                     UGROUP(Adc, UO_ADC)
-                     UGROUP(Lda, R.A = UNZ(V))
-                     UGROUP(Cmp, UO_CMP(R.A))
-                     UGROUP(Sbc, UO_SBC)
-
-                     case Cpu6502U_LdxI: R.X = UNZ(U->Val); continue;
-                     case Cpu6502U_LdxZ: R.X = UNZ(Cpu6502Read(UZ)); continue;
-                     case Cpu6502U_LdxA: R.X = UNZ(Cpu6502Read(U->Ea)); continue;
-                     case Cpu6502U_LdxZy: R.X = UNZ(Cpu6502Read(UZY)); continue;
-                     case Cpu6502U_LdxAy: UAY(1); R.X = UNZ(Cpu6502Read(Ea)); continue;
-                     case Cpu6502U_LdyI: R.Y = UNZ(U->Val); continue;
-                     case Cpu6502U_LdyZ: R.Y = UNZ(Cpu6502Read(UZ)); continue;
-                     case Cpu6502U_LdyA: R.Y = UNZ(Cpu6502Read(U->Ea)); continue;
-                     case Cpu6502U_LdyZx: R.Y = UNZ(Cpu6502Read(UZX)); continue;
-                     case Cpu6502U_LdyAx: UAX(1); R.Y = UNZ(Cpu6502Read(Ea)); continue;
-                     case Cpu6502U_CpxI: V = U->Val; UO_CMP(R.X); continue;
-                     case Cpu6502U_CpxZ: V = Cpu6502Read(UZ); UO_CMP(R.X); continue;
-                     case Cpu6502U_CpxA: V = Cpu6502Read(U->Ea); UO_CMP(R.X); continue;
-                     case Cpu6502U_CpyI: V = U->Val; UO_CMP(R.Y); continue;
-                     case Cpu6502U_CpyZ: V = Cpu6502Read(UZ); UO_CMP(R.Y); continue;
-                     case Cpu6502U_CpyA: V = Cpu6502Read(U->Ea); UO_CMP(R.Y); continue;
-                     case Cpu6502U_BitZ: V = Cpu6502Read(UZ); goto UBit;
-                     case Cpu6502U_BitA: V = Cpu6502Read(U->Ea);
-                     UBit: R.P = (uint8_t)((R.P & ~CPU6502_V) | (V & CPU6502_V)); Nz = (R.A & V) | (V & 0x80u) << 1; continue;
-
-                     case Cpu6502U_StaZ: Cpu6502Write(UZ, R.A); continue;
-                     case Cpu6502U_StaZx: USTORE(UZX, R.A); continue;
-                     case Cpu6502U_StaA: USTORE(U->Ea, R.A); continue;
-                     case Cpu6502U_StaAx: UAX(0); USTORE(Ea, R.A); continue;
-                     case Cpu6502U_StaAy: UAY(0); USTORE(Ea, R.A); continue;
-                     case Cpu6502U_StaIy: UIY(0); USTORE(Ea, R.A); continue;
-                     case Cpu6502U_StxZ: Cpu6502Write(UZ, R.X); continue;
-                     case Cpu6502U_StxZy: USTORE(UZY, R.X); continue;
-                     case Cpu6502U_StxA: USTORE(U->Ea, R.X); continue;
-                     case Cpu6502U_StyZ: Cpu6502Write(UZ, R.Y); continue;
-                     case Cpu6502U_StyZx: USTORE(UZX, R.Y); continue;
-                     case Cpu6502U_StyA: USTORE(U->Ea, R.Y); continue;
-
-                     URMW(Asl, UO_ASL)
-                     URMW(Rol, UO_ROL)
-                     URMW(Lsr, UO_LSR)
-                     URMW(Ror, UO_ROR)
-                     URMW(Dec, V = UNZ(V - 1))
-                     URMW(Inc, V = UNZ(V + 1))
-                     case Cpu6502U_AslAcc: V = R.A; UO_ASL; R.A = V; continue;
-                     case Cpu6502U_RolAcc: V = R.A; UO_ROL; R.A = V; continue;
-                     case Cpu6502U_LsrAcc: V = R.A; UO_LSR; R.A = V; continue;
-                     case Cpu6502U_RorAcc: V = R.A; UO_ROR; R.A = V; continue;
-
-                     case Cpu6502U_Tax: R.X = UNZ(R.A); continue;
-                     case Cpu6502U_Tay: R.Y = UNZ(R.A); continue;
-                     case Cpu6502U_Txa: R.A = UNZ(R.X); continue;
-                     case Cpu6502U_Tya: R.A = UNZ(R.Y); continue;
-                     case Cpu6502U_Tsx: R.X = UNZ(R.S); continue;
-                     case Cpu6502U_Txs: R.S = R.X; continue;
-                     case Cpu6502U_Inx: R.X = UNZ(R.X + 1); continue;
-                     case Cpu6502U_Iny: R.Y = UNZ(R.Y + 1); continue;
-                     case Cpu6502U_Dex: R.X = UNZ(R.X - 1); continue;
-                     case Cpu6502U_Dey: R.Y = UNZ(R.Y - 1); continue;
-                     case Cpu6502U_Clc: R.P &= (uint8_t)~CPU6502_C; continue;
-                     case Cpu6502U_Sec: R.P |= CPU6502_C; continue;
-                     case Cpu6502U_Clv: R.P &= (uint8_t)~CPU6502_V; continue;
-                     case Cpu6502U_Cld: R.P &= (uint8_t)~CPU6502_D; continue;
-                     case Cpu6502U_Sed: R.P |= CPU6502_D; continue;
-                     case Cpu6502U_Nop: continue;
-                     case Cpu6502U_Pha: Cpu6502Push(&R, R.A); continue;
-                     case Cpu6502U_Php: Cpu6502Push(&R, Cpu6502PWithNz(R.P, Nz) | CPU6502_B | CPU6502_U); continue;
-                     case Cpu6502U_Pla: R.A = UNZ(Cpu6502Pull(&R)); continue;
-
-                     UBRANCH(Bpl, !(Nz & 0x180))
-                     UBRANCH(Bmi, Nz & 0x180)
-                     UBRANCH(Bvc, !(R.P & CPU6502_V))
-                     UBRANCH(Bvs, R.P & CPU6502_V)
-                     UBRANCH(Bcc, !(R.P & CPU6502_C))
-                     UBRANCH(Bcs, R.P & CPU6502_C)
-                     UBRANCH(Bne, (uint8_t)Nz)
-                     UBRANCH(Beq, !(uint8_t)Nz)
-
-                     case Cpu6502U_Jmp: continue;
-                     case Cpu6502U_Jsr: Cpu6502Push(&R, (uint8_t)(U->Ea >> 8)); Cpu6502Push(&R, (uint8_t)U->Ea); continue;
-                     case Cpu6502U_Rts: Cpu6502PullPc(&R); goto CacheOut;
-                     case Cpu6502U_JmpInd:  // the NMOS part does not carry into the pointer's high byte
-                        Ea = U->Ea;
-                        R.PC = (uint16_t)(Cpu6502Read(Ea) | Cpu6502Read((uint16_t)((Ea & 0xff00) | (uint8_t)(Ea + 1))) << 8);
-                        goto CacheOut;
-                     default:  // Cpu6502U_End
-                        goto CacheBefore;
-                  }
+                  const Cpu6502Uop *To = U + (int16_t)U->Ea;
+                  In += (uint32_t)U->In - (uint32_t)(To->In - 1);
+                  U = To;
+                  if (CyLeft <= 0) goto CacheBefore;
+                  CyLeft -= U->Cy;
+                  UGO;
                }
-            CacheBefore:  // never on the block's first uop, which Cy < Budget lets run
+            CacheBefore:  // U has not run: the count is of those before it
                R.PC = U->Pc;
-               U--;
-               goto CacheOut;
+               Done = (uint32_t)U->In - 1;
+               goto CacheCount;
             CacheDirtied:
                R.PC = U[1].Pc;
             CacheOut:
-               In += U->In;
-               C->Ran += U->In;
+               Done = U->In;
+            CacheCount:
+               In += Done;
+               // Straight into the next block where it is decoded and no interrupt is due,
+               // without the loop around: the block's own way out keeps the state in registers
+               if (CyLeft > 0)
+               {
+                  if (Cpu6502TakeNmi())
+                  {
+                     NmiDue = true;
+                     goto CacheLeave;
+                  }
+                  if (!(R.P & CPU6502_I) && Cpu6502IrqLine()) goto CacheLeave;
+                  const Cpu6502Block *Next = &C->Blocks[Cpu6502BlockSlot(R.PC)];
+                  if (Next->Pc == R.PC && Next->Gen == C->Gen && Next->Start != CPU6502_BLOCK_NONE &&
+                      Cpu6502Page(Next->PageNo[0]) == Next->Page[0] && Cpu6502Page(Next->PageNo[1]) == Next->Page[1])
+                  {
+                     U = &C->Uops[Next->Start];
+                     C->Dirtied = false;
+                     CyLeft -= U->Cy;
+                     UGO;
+                  }
+               }
+            CacheLeave:
+               Cy = (uint32_t)((int32_t)Budget - CyLeft);
                continue;
 #undef UNZ
 #undef UZ
@@ -1038,6 +1130,9 @@ static CPU6502_FN __attribute__((unused, noinline)) Cpu6502Stop Cpu6502Run(Cpu65
 #undef UAX
 #undef UAY
 #undef UIY
+#undef UK
+#undef UGO
+#undef UNEXT
 #undef UGROUP
 #undef USTORE
 #undef URMW
@@ -1052,18 +1147,41 @@ static CPU6502_FN __attribute__((unused, noinline)) Cpu6502Stop Cpu6502Run(Cpu65
             }
          }
 #endif
+#ifdef CPU6502_RUN_CACHE
+         Plain++;
+#endif
          const uint8_t *Code = Cpu6502Code(R.PC);
-         uint8_t Op = Code ? *Code : Cpu6502Read(R.PC);
-         R.PC++;
-         Stop = Cpu6502Op(&R, Op, Code, &Cy, &In, &Nz);
+         if (Code)
+         {
+            R.PC++;
+            Stop = Cpu6502Op(&R, *Code, Code, &Cy, &In, &Nz);
+         }
+         else  // code on I/O, or in a page's last two bytes: rare, and out of line
+         {
+            const uint8_t Op = Cpu6502Read(R.PC);
+            Cpu6502 Q = R;   // copies, so no address of Run's escapes, as for Cpu6502Undoc
+            Q.PC++;
+            uint32_t QCy = 0, QIn = 0, QNz = Nz;
+            Stop = Cpu6502OpRead(&Q, Op, &QCy, &QIn, &QNz);
+            R = Q;
+            Nz = QNz;
+            Cy += QCy;
+            In += QIn;
+         }
          if (Stop != Cpu6502_Budget)
          {
             R.PC--;
+#ifdef CPU6502_RUN_CACHE
+            Plain--;  // a JAM, ANE or LXA does not count
+#endif
             break;
          }
       }
       R.Cycles += Cy;
       R.Instructions += In;
+#ifdef CPU6502_RUN_CACHE
+      C->Ran += In - Plain;
+#endif
    }
    R.P = Cpu6502PWithNz(R.P, Nz);
    *Cpu = R;
@@ -1077,7 +1195,7 @@ static CPU6502_EXEC_FN __attribute__((unused, noinline)) Cpu6502Stop Cpu6502Exec
    Cpu6502 R = *Cpu;
    R.PC++;
    uint32_t Cy = 0, In = 0, Nz = Cpu6502NzFromP(R.P);
-   Cpu6502Stop Stop = Cpu6502Op(&R, Op, NULL, &Cy, &In, &Nz);
+   Cpu6502Stop Stop = Cpu6502OpRead(&R, Op, &Cy, &In, &Nz);
    if (Stop != Cpu6502_Budget) R.PC--;
    R.P = Cpu6502PWithNz(R.P, Nz);
    R.Cycles += Cy;
