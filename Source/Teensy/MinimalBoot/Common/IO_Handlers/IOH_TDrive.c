@@ -29,7 +29,7 @@ void IO2Hndlr_TDrive(uint8_t Address, bool R_Wn);
 void TDrive_NoteLaunch();   // KERNALPreStart(), before anything there can free the menu's listing (below)
 
 #ifdef Fab04_TDrive
-#include "../tdrive/td_kpatch.h"   // TD_KernalPatch[]: patches/*.s as runs (tools/build.py --table)
+#include "../tdrive/td_kpatch.h"   // TD_KernalPatch[]: Source/C64/TDriveKernal as runs (tools/build-tdrive-kernal.mjs)
 bool TD_KernalImage(uint8_t *img);   // KernalImageSource for InitHndlr_KERNALReplace_PreStart() (IOH_KernalReplace.c), set by KERNALPreStart()
 bool TDrive_ProbeStep();  // likewise, first: the menu's bus probe (below)
 void InitHndlr_TDrive();
