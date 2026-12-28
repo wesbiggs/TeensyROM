@@ -512,7 +512,7 @@ static inline IOSMask IOS_SavedMask(uint8_t Lo, uint8_t Hi, IOSCfg Cfg)
 enum enumIOSMenuSetFlags
 {
    IOSF_BoardTDrive = 0x01,   // its own set has TDrive (run as the saved cfg says: KERNAL on the TR+ unless set otherwise)
-   IOSF_UseDefault  = 0x02,   // runs with the default set as it is when that holds TDrive (TDrive Config)
+   IOSF_UseDefault  = 0x02,   // runs with the default set as it is when that holds TDrive (TDrive Config, TDrive Copy Utility)
 };
 
 struct stcIOSMenuSet
@@ -534,7 +534,7 @@ static const stcIOSMenuSet IOSMenuSets[] PROGMEM =   // in enumMenuMIOSets order
    { mioMIDI,      IOS_LaunchKeep,          miocMIDITypeMask, miocMIDISequential, 0 },                  // MIO_MIDISequential
    { mioMIDI,      IOS_LaunchKeep,          miocMIDITypeMask, miocMIDIPassport,   0 },                  // MIO_MIDIPassport
    { 0,            IOS_LaunchKeep,          0,                0,                  IOSF_BoardTDrive | IOSF_UseDefault },
-   //    MIO_TDrive: TDrive Config
+   //    MIO_TDrive: TDrive Config, TDrive Copy Utility
    { mioSwiftLink, IOS_LaunchKeep | mioREU, miocSwiftMask,    0,                  IOSF_BoardTDrive },   // MIO_SwiftLinkTDrive:
    //    CCGMS, which downloads to the drive
 };

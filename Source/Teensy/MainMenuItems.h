@@ -3,6 +3,7 @@
 #include "TRMenuFiles/ROMs/ccgms_2021_Swiftlink_DE_38400.prg.h"
 #ifdef TDrive_Any
    #include "TRMenuFiles/ROMs/tdconfig.prg.h"
+   #include "TRMenuFiles/ROMs/tdcopy.prg.h"
 #endif
 //A program's Special IO is a handler (IOH_*), or a Multi IO set (MIO_*, Menu_Regs.h) that runs with the default set's TDrive,
 //Kernal Replace and Debug while Special IO is On (MultiIO_Remap, IOH_MultiIO.c). MIO_TDrive: the TDrive the board runs.
@@ -189,6 +190,7 @@ StructMenuItem dirUtilities[] =
 /*3*/rtFilePrg  , IOH_None         , (char*)"LOAD\"*\",8,1  and  RUN"          , (uint8_t*)Load8Run_prg               , sizeof(Load8Run_prg) , //used by location, see Load8Run:
 #ifdef TDrive_Any
      rtFilePrg  , MIO_TDrive       , (char*)"TDrive Config             +TDrive", (uint8_t*)tdconfig_prg               , sizeof(tdconfig_prg) ,
+     rtFilePrg  , MIO_TDrive       , (char*)"TDrive Copy Utility       +TDrive", (uint8_t*)tdcopy_prg                 , sizeof(tdcopy_prg) ,
 #endif
      rtFilePrg  , IOH_None         , (char*)"Exit to C128 BASIC         +C128" , (uint8_t*)c128basic_prg              , sizeof(c128basic_prg) ,
      rtFilePrg  , IOH_TR_BASIC     , (char*)"BASIC with TeensyROM Commands"    , (uint8_t*)TRCBC_prg                  , sizeof(TRCBC_prg) ,
