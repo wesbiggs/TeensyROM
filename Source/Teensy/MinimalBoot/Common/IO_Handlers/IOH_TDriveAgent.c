@@ -1,5 +1,5 @@
 // "TDrive" Special IO for the plain TeensyROM (and "TDrive Agent" on the TR+): the virtual drive without Kernal Replace
-// (docs/DESIGN.md 52-53). The C64 keeps its own KERNAL; its RAM vectors point into a 246-byte 6502 agent (vector/tdagent.s,
+// (docs/DESIGN.md 52-53). The C64 keeps its own KERNAL; its RAM vectors point into a 246-byte 6502 agent (Source/C64/TDriveAgent/tdagent.asm,
 // td_agent.h) that this handler serves from IO1, and the agent reports every call to the vector engine (tdrive/tdrive_vec.c),
 // which does OPEN..SAVE and the file table on top of the drive the KERNAL build uses. The drive itself, the SD / USB glue,
 // PreStart, the remote control and the LED are IOH_TDrive.c's.
@@ -17,7 +17,7 @@
 // Included from IOHandlers.h after IOH_TDrive.c (unity build, compiled as C++).
 
 #include "../tdrive/tdrive_vec.c"
-#include "../tdrive/td_agent.h"     // TD_Agent[], TD_AgentBase: vector/tdagent.s for this layout (tools/build_agent.py)
+#include "../tdrive/td_agent.h"     // TD_Agent[], TD_AgentBase: Source/C64/TDriveAgent/tdagent.asm (tools/build-tdrive-agent.mjs)
 
 void InitHndlr_TDriveAgent();
 void PollingHndlr_TDriveAgent();
