@@ -257,7 +257,7 @@ enum FTCommands
 
 enum FTStatuses
 {
-   FTSt_Idle, FTSt_Busy, FTSt_Done, FTSt_Native, FTSt_DMAFailed, FTSt_NoDMA, FTSt_BadCommand, FTSt_HoldCapped,
+   FTSt_Idle, FTSt_Busy, FTSt_Done, FTSt_Native, FTSt_DMAFailed, FTSt_NoDMA, FTSt_BadCommand, FTSt_HoldCapped, FTSt_NoRaster,
 };
 
 static CbmFloatResult (* const FTRoutines[])(CbmCpu *) PROGMEM = { CbmFAddT, CbmFSubT, CbmFMultT, CbmFDivT, CbmQint, CbmAyint };
@@ -453,6 +453,167 @@ static FLASHMEM uint8_t FTHoldCycled(uint32_t Seconds)
    Serial.printf("Debug: letting the C64 go%s\n", Capped ? ", at the time limit" : "");
    return Failed ? FTSt_DMAFailed : Capped ? FTSt_HoldCapped : FTSt_Done;
 }
+// The race-the-beam test (Source/C64/DMARaceTest): whether DMA from the cartridge can land one VIC
+// register write in every bus cycle, each on the cycle it was meant for. $DEF1 = FTRaceRoutine +
+// mode, then command 3. With the C64 held, every cycle for FTRaceSeconds is driven: a write to the
+// mode's register, or a read of $D012 where the mode writes nothing, and nothing where BA is low.
+// It runs here in thread mode with interrupts off, not in isrPHI2, so the PHI2 path is unchanged;
+// USB, TCP and the main loop wait out the run.
+// A write's place on the screen comes from counting bus cycles from the cycle $D012 turns
+// FTRaceSyncLine, never from a raster read, so a cycle the count misses shifts the picture. Each
+// frame, $D012 is read again on the two cycles either side of that turn: a frame where either
+// read is off is a slip, counted, and synced afresh so the picture recovers.
+#define FTRaceRoutine   11
+enum FTRaceModes { FTRace_BorderBars, FTRace_BackBars, FTRace_BorderChecker, FTRace_ReadsOnly, FTRace_Modes };
+#define FTRaceSeconds   10
+#define FTRaceSyncLine  250      // once a frame on PAL and NTSC, below the last badline ($F7)
+#define FTRaceResults   0xc000
+#define FTRaceMaxFrame  20000    // bus cycles: longer than any VIC-II frame (PAL 19,656)
+#define FTRaceEdgeSpins 20000    // Phi2 polls, tens of uS, before the bus counts as stopped
+
+// What the C64 reads at FTRaceResults; the last two counts are the last whole frame's
+struct FTRaceOut { uint8_t Mode, CyclesPerLine; uint16_t Lines, Frames, Slips, Late, Skipped, Written, BusnS; };
+static_assert(sizeof(struct FTRaceOut) == 16, "the C64 reads 16 bytes");
+
+// The three VIC-II frame shapes, by bus cycles a frame
+static const struct { uint16_t FrameCycles; uint8_t CyclesPerLine; uint16_t Lines; } FTRaceShapes[] PROGMEM =
+   { { 63 * 312, 63, 312 }, { 65 * 263, 65, 263 }, { 64 * 262, 64, 262 } };   // PAL, NTSC, old NTSC (6567R56A)
+
+__attribute__((always_inline)) static inline bool FTRacePhi2(bool High)
+{
+   for (uint32_t Spins = FTRaceEdgeSpins; Spins; Spins--)
+      if ((GP6_Phi2(ReadGPIO6) != 0) == High) return true;
+   return false;
+}
+
+// To the next Phi2 fall, latched; false if the bus stopped. Took: DMAByte had the cycle, so Phi2
+// is already high; else BA turned it away early in Phi2 low.
+__attribute__((always_inline)) static inline bool FTRaceNext(bool Took, uint32_t *Fall)
+{
+   if (!Took && !FTRacePhi2(true)) return false;
+   if (!FTRacePhi2(false)) return false;
+   StartCycCnt = *Fall = ARM_DWT_CYCCNT;
+   return true;
+}
+
+// One cycle, from its Phi2 fall, as DMAByte does it; false if BA held the bus for the VIC
+__attribute__((always_inline)) static inline bool FTRaceCycle(bool Read, uint16_t Addr, uint8_t *Data)
+{
+   DMA_RnW = Read;
+   DMA_FixC64Addr = true;
+   DMA_StartAddr = Addr;
+   return DMAByte(Data);
+}
+
+// Reads $D012 every cycle until one reads FTRaceSyncLine straight after one that read the line
+// before. Returns inside that cycle, after its read; *Cycles counts the cycles it took.
+FASTRUN static bool FTRaceSync(uint32_t *Fall, uint32_t *Cycles)
+{
+   bool PrevOk = false;
+   uint8_t Prev = 0, Line;
+   for (uint32_t N = 0; N < 2 * FTRaceMaxFrame; N++)
+   {
+      if (N && !FTRaceNext(PrevOk, Fall)) return false;
+      const bool Took = FTRaceCycle(true, 0xd012, &Line);
+      if (Took && PrevOk && Prev == FTRaceSyncLine - 1 && Line == FTRaceSyncLine)
+      {
+         *Cycles = N;
+         return true;
+      }
+      PrevOk = Took;
+      Prev = Line;
+   }
+   return false;
+}
+
+__attribute__((always_inline)) static inline void FTRaceCount(uint16_t *To) { if (*To != 0xffff) (*To)++; }
+
+// Entered with the C64 held and nothing driving the bus, interrupts off
+FASTRUN static uint8_t FTRaceRun(uint8_t Mode, struct FTRaceOut *Out)
+{
+   const uint16_t Reg = Mode == FTRace_BackBars ? 0xd021 : 0xd020;
+   uint32_t Fall, Began, N;
+   if (!FTRaceNext(false, &Fall)) return FTSt_DMAFailed;
+   if (!FTRaceSync(&Fall, &N)) return FTSt_NoRaster;
+   Began = Fall;
+   if (!FTRaceNext(true, &Fall) || !FTRaceSync(&Fall, &N)) return FTSt_NoRaster;
+   const uint32_t FrameCycles = N + 1, FrameArm = Fall - Began;
+   uint32_t Shape = 0;
+   while (Shape < sizeof FTRaceShapes / sizeof FTRaceShapes[0] && FTRaceShapes[Shape].FrameCycles != FrameCycles) Shape++;
+   Out->Lines = FrameCycles > 0xffff ? 0xffff : FrameCycles;   // what was counted, if no shape fits
+   if (Shape == sizeof FTRaceShapes / sizeof FTRaceShapes[0]) return FTSt_NoRaster;
+   const uint32_t Cpl = FTRaceShapes[Shape].CyclesPerLine, Lines = FTRaceShapes[Shape].Lines;
+   Out->CyclesPerLine = Cpl;
+   Out->Lines = Lines;
+   const uint32_t Period = FrameArm / FrameCycles;
+   Out->BusnS = CycTonS(Period);
+   const uint32_t LateArm = Period * 3 / 2, Frames = FTRaceSeconds * (uint64_t)F_CPU_ACTUAL / FrameArm;
+
+   uint32_t Line = FTRaceSyncLine, Cyc = 0, Frame = 0;
+   uint16_t Skipped = 0, Written = 0;
+   bool Took = true;
+   for (;;)
+   {
+      const uint32_t Was = Fall;
+      if (!FTRaceNext(Took, &Fall)) return FTSt_DMAFailed;
+      if (Fall - Was > LateArm) FTRaceCount(&Out->Late);
+      if (++Cyc == Cpl)
+      {
+         Cyc = 0;
+         if (++Line == Lines) Line = 0;
+         if (Line == FTRaceSyncLine)
+         {
+            Out->Frames = ++Frame;
+            Out->Skipped = Skipped;
+            Out->Written = Written;
+            Skipped = Written = 0;
+            if (Frame >= Frames) return FTSt_Done;
+         }
+      }
+      const bool Check = (Line == FTRaceSyncLine - 1 && Cyc == Cpl - 1) || (Line == FTRaceSyncLine && Cyc == 0);
+      uint8_t Data;
+      if (Check || Mode == FTRace_ReadsOnly)
+      {
+         Took = FTRaceCycle(true, 0xd012, &Data);
+         if (Check && Took && Data != Line)
+         {
+            FTRaceCount(&Out->Slips);
+            if (!FTRaceNext(Took, &Fall) || !FTRaceSync(&Fall, &N)) return FTSt_NoRaster;
+            Line = FTRaceSyncLine;
+            Cyc = 0;
+            Out->Frames = ++Frame;   // the resync took up to a frame
+            Skipped = Written = 0;
+            if (Frame >= Frames) return FTSt_Done;
+            continue;
+         }
+      }
+      else
+      {
+         Data = Mode == FTRace_BorderChecker ? (Cyc ^ Line) & 1 : Cyc & 15;
+         Took = FTRaceCycle(false, Reg, &Data);
+         if (Took) Written++;
+      }
+      if (!Took) Skipped++;
+   }
+}
+
+static FLASHMEM uint8_t FTRace(uint32_t Mode)
+{
+   static const char Name[FTRace_Modes][16] PROGMEM = { "border bars", "background bars", "border checker", "reads only" };
+   struct FTRaceOut Out;
+   memset(&Out, 0, sizeof Out);
+   Out.Mode = Mode;
+   Serial.printf(PSTR("Debug: race test, %s, %u s with interrupts off\n"), Name[Mode], FTRaceSeconds);
+   __disable_irq();
+   uint8_t Status = FTRaceRun(Mode, &Out);
+   __enable_irq();
+   Serial.printf(PSTR("Debug: %u frames of %u lines x %u cycles (%u nS a cycle), %u slips, %u late cycles; "
+                 "last frame %u writes, %u cycles BA took; status %u\n"),
+                 Out.Frames, Out.Lines, Out.CyclesPerLine, Out.BusnS, Out.Slips, Out.Late, Out.Written, Out.Skipped, Status);
+   if (Status != FTSt_DMAFailed && !FTDma(false, FTRaceResults, (uint8_t *)&Out, sizeof Out, false)) Status = FTSt_DMAFailed;
+   return Status;
+}
+
 #define FTBenchResults  0xc000
 #define FTBenchMaxNs    60000000000ull
 
@@ -694,6 +855,7 @@ static FLASHMEM uint8_t FTRunRoutine(uint32_t *ComputeCyc)
    uint8_t Routine = FTRegs[FTReg_Routine - FTReg_First];
    if (Routine >= FTBenchRoutine && Routine < FTBenchRoutine + 4) return FTEmuBench(Routine - FTBenchRoutine);
    if (Routine == FTBenchLive) return FTEmuBench(4);
+   if (Routine >= FTRaceRoutine && Routine < FTRaceRoutine + FTRace_Modes) return FTRace(Routine - FTRaceRoutine);
    if (Routine > FTHoldSweep) return FTHold(Routine - FTHoldSweep, 2);
    if (Routine > FTHoldFixed) return FTHold(Routine - FTHoldFixed, 1);
    if (Routine > FTHoldCycle && Routine < FTHoldFixed) return FTHoldCycled(Routine - FTHoldCycle);
