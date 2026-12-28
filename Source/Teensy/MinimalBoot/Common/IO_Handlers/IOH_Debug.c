@@ -603,6 +603,16 @@ FLASHMEM static uint8_t FTRaceRun(uint8_t Mode, struct FTRaceOut *Out)
    }
 }
 
+// The mask in ITCM, as the build requires (Constraints.md). The C64 is held for all of it and every
+// bus cycle is the loop's own, so no access waits on isrPHI2 meanwhile, though the loop is in flash.
+MASKEDRUN static uint8_t FTRaceMasked(uint8_t Mode, struct FTRaceOut *Out)
+{
+   __disable_irq();
+   const uint8_t Status = FTRaceRun(Mode, Out);
+   __enable_irq();
+   return Status;
+}
+
 static FLASHMEM uint8_t FTRace(uint32_t Mode)
 {
    static const char Name[FTRace_Modes][16] PROGMEM = { "border bars", "background bars", "border checker", "reads only" };
@@ -610,9 +620,7 @@ static FLASHMEM uint8_t FTRace(uint32_t Mode)
    memset(&Out, 0, sizeof Out);
    Out.Mode = Mode;
    Serial.printf(PSTR("Debug: race test, %s, %u s with interrupts off\n"), Name[Mode], FTRaceSeconds);
-   __disable_irq();
-   uint8_t Status = FTRaceRun(Mode, &Out);
-   __enable_irq();
+   uint8_t Status = FTRaceMasked(Mode, &Out);
    Serial.printf(PSTR("Debug: %u frames of %u lines x %u cycles (%u nS a cycle), %u slips, %u late cycles; "
                  "last frame %u writes, %u cycles BA took; status %u\n"),
                  Out.Frames, Out.Lines, Out.CyclesPerLine, Out.BusnS, Out.Slips, Out.Late, Out.Written, Out.Skipped, Status);
