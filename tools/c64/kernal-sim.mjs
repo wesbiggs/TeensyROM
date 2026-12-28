@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: MIT
-// A C64 program run on the host 6502 with the KERNAL calls it makes answered here, for tdconfig-run.test.mjs. Ported from
+// A C64 program run on the host 6502 with the KERNAL calls it makes answered here, for tdconfig-run.test.mjs and
+// tdcopy-run.test.mjs. Ported from
 // teensyrom-tdrive's tests/c64_sim.py.
 //
 // The program is loaded from its PRG and started at its BASIC stub's SYS address, as if BASIC had called it. A JSR to one of the
 // jump-table entries in `traps` returns like the real routine: SETLFS, SETNAM, OPEN, CLOSE, CHKIN, CHKOUT, CLRCHN, CHRIN, CHROUT,
 // GETIN, PLOT, LISTEN, SECOND, UNLSN. Any other jump into the ROM is an error. Files go to a drive object (open / close / get /
-// getline / put / st, units and chans as Maps), the screen is a 40x25 model with cursor addressing, reverse, colour codes and both
+// getline / put / st, and units as a Map; chans as a Map for the fast LOAD), the screen is a 40x25 model with cursor addressing, reverse, colour codes and both
 // character sets, and keys come from a script. run() returns 'key' when the program waits for a key it does not have, 'end' when
 // it returns to BASIC and 'menu' when it writes VIO_MENU (answered at STAT unless menuAnswer is false). The fast LOAD's block
 // commands FLOAD_OPEN / FLOAD_BLK are answered from the drive too (name and blocks in the window at $DF80), unless fast is false
@@ -17,7 +18,7 @@
 // are given in mem at the old KERNAL build's $DE16/$DE17 and moved to the layout's registers. Under the agent the bus scan is
 // modelled as tdrive/tdrive_vec.c and tdrive/tdrive_io.c do it: real holds the numbers a real drive answers at; the units' numbers
 // are provisional until VIO_SCAN / VIO_FREE or, failing that, the engine's own scan at the first OPEN, and an OPEN that reaches a
-// real drive is an error.
+// real drive is an error unless realOpen is set: then the drive object answers it (a test whose drive plays the real one too).
 //
 // Kept from the real KERNAL on purpose: CHRIN from a serial file answers CR without reading while ST ($90) is not 0, every read ORs
 // its bits into ST, and bytes sent to a file reach the drive at UNLISTEN (CLRCHN / CLOSE), so a command is one PRINT#.
@@ -105,13 +106,14 @@ export const petscii = (s) => [...s].map((c) => (c >= 'a' && c <= 'z' ? c.charCo
 const latin1 = (bytes) => Buffer.from(bytes).toString('latin1');
 
 export class C64 {
-  constructor(prg, drive, { mem = {}, menuAnswer = true, fast = true, layout = 'kernal', real = [], desc } = {}) {
+  constructor(prg, drive, { mem = {}, menuAnswer = true, fast = true, layout = 'kernal', real = [], realOpen = false, desc } = {}) {
     prg = Uint8Array.from(prg);
     this.mem = new Uint8Array(0x10000);
     const load = prg[0] | (prg[1] << 8);
     this.mem.set(prg.subarray(2), load);
     this.layout = layout;
     this.real = new Set(real);
+    this.realOpen = realOpen;
     const base = layout === 'agent' ? 0xdf40 : 0xde0a;
     [this.CMD, this.ARG, this.DATA, this.STAT, this.ST, this.LEN] = [0, 1, 2, 3, 4, 5].map((i) => base + i);
     this.DEV0 = base + 6;
@@ -296,8 +298,8 @@ export class C64 {
       this.scanBegin();
       for (let d = 8; d < 31 && this.released.length; d++) if (!this.real.has(d)) this.scanFree(d);
     }
-    if (this.real.has(dev) && !this.drive.units.has(dev)) throw new Error(`OPEN ${lf},${dev},${sa},${this.name} reached a real drive`);
-    if (!this.drive.units.has(dev)) {
+    if (this.real.has(dev) && !this.drive.units.has(dev) && !this.realOpen) throw new Error(`OPEN ${lf},${dev},${sa},${this.name} reached a real drive`);
+    if (!this.drive.units.has(dev) && !(this.realOpen && this.real.has(dev))) {
       this.mem[STATUS] |= 0x80;
       return this.ret({ a: 5, carry: 1 });
     }
