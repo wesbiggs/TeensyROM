@@ -463,6 +463,10 @@ static FLASHMEM uint8_t FTHoldCycled(uint32_t Seconds)
 // FTRaceSyncLine, never from a raster read, so a cycle the count misses shifts the picture. Each
 // frame, $D012 is read again on the two cycles either side of that turn: a frame where either
 // read is off is a slip, counted, and synced afresh so the picture recovers.
+// The loop runs from flash, not ITCM: this build has under 200 bytes of ITCM left before the next
+// 32 KB bank, which would cost the stack 32 KB. With interrupts off nothing else runs, so the
+// cache keeps it once it has run: the frame is measured only after a sync that warms it, and the
+// first frame's counts, which pay for the misses, are dropped.
 #define FTRaceRoutine   11
 enum FTRaceModes { FTRace_BorderBars, FTRace_BackBars, FTRace_BorderChecker, FTRace_ReadsOnly, FTRace_Modes };
 #define FTRaceSeconds   10
@@ -507,7 +511,7 @@ __attribute__((always_inline)) static inline bool FTRaceCycle(bool Read, uint16_
 
 // Reads $D012 every cycle until one reads FTRaceSyncLine straight after one that read the line
 // before. Returns inside that cycle, after its read; *Cycles counts the cycles it took.
-FASTRUN static bool FTRaceSync(uint32_t *Fall, uint32_t *Cycles)
+FLASHMEM static bool FTRaceSync(uint32_t *Fall, uint32_t *Cycles)
 {
    bool PrevOk = false;
    uint8_t Prev = 0, Line;
@@ -529,12 +533,12 @@ FASTRUN static bool FTRaceSync(uint32_t *Fall, uint32_t *Cycles)
 __attribute__((always_inline)) static inline void FTRaceCount(uint16_t *To) { if (*To != 0xffff) (*To)++; }
 
 // Entered with the C64 held and nothing driving the bus, interrupts off
-FASTRUN static uint8_t FTRaceRun(uint8_t Mode, struct FTRaceOut *Out)
+FLASHMEM static uint8_t FTRaceRun(uint8_t Mode, struct FTRaceOut *Out)
 {
    const uint16_t Reg = Mode == FTRace_BackBars ? 0xd021 : 0xd020;
    uint32_t Fall, Began, N;
    if (!FTRaceNext(false, &Fall)) return FTSt_DMAFailed;
-   if (!FTRaceSync(&Fall, &N)) return FTSt_NoRaster;
+   if (!FTRaceSync(&Fall, &N) || !FTRaceNext(true, &Fall) || !FTRaceSync(&Fall, &N)) return FTSt_NoRaster;
    Began = Fall;
    if (!FTRaceNext(true, &Fall) || !FTRaceSync(&Fall, &N)) return FTSt_NoRaster;
    const uint32_t FrameCycles = N + 1, FrameArm = Fall - Began;
@@ -564,6 +568,7 @@ FASTRUN static uint8_t FTRaceRun(uint8_t Mode, struct FTRaceOut *Out)
          if (Line == FTRaceSyncLine)
          {
             Out->Frames = ++Frame;
+            if (Frame == 1) Out->Late = Out->Slips = 0;
             Out->Skipped = Skipped;
             Out->Written = Written;
             Skipped = Written = 0;
@@ -582,6 +587,7 @@ FASTRUN static uint8_t FTRaceRun(uint8_t Mode, struct FTRaceOut *Out)
             Line = FTRaceSyncLine;
             Cyc = 0;
             Out->Frames = ++Frame;   // the resync took up to a frame
+            if (Frame == 1) Out->Late = Out->Slips = 0;
             Skipped = Written = 0;
             if (Frame >= Frames) return FTSt_Done;
             continue;
