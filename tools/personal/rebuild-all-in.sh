@@ -53,10 +53,34 @@ if git cat-file -e "origin/personal/tools:$CACHE" 2>/dev/null; then
   cp -rn "$seed/$CACHE/." .git/rr-cache/
 fi
 
+# A branch that still carries an older copy of tdrive (tdrive was rebased or force-pushed since it
+# was made: some of its commits are already in tdrive under other hashes) is rebased onto tdrive
+# first, in a local tmp/ branch, from where it forked off tdrive's history (git's fork point, from
+# this clone's record of where origin/tdrive has been). Merging it as it is would bring in the old
+# tdrive commits a second time. The branch on origin is left as it is.
+source_of() {
+  local b=$1 fp
+  if [ -z "$(git cherry "origin/$BASE" "origin/$b" | grep '^-' || true)" ]; then echo "origin/$b"; return; fi
+  fp=$(git merge-base --fork-point "origin/$BASE" "origin/$b" || true)
+  if [ -z "$fp" ]; then
+    echo "origin/$b carries an older tdrive and this clone can't tell where it forked: rebase it onto $BASE first." >&2
+    exit 1
+  fi
+  git branch -q -f "tmp/$b" "origin/$b"
+  if ! git rebase -q --onto "origin/$BASE" "$fp" "tmp/$b" >&2; then
+    echo "Rebasing tmp/$b onto $BASE stopped on a conflict: resolve it and git rebase --continue, then run this again." >&2
+    exit 1
+  fi
+  git checkout -q --detach
+  echo "tmp/$b"
+}
+
 git checkout -q -B personal/all-in "origin/$BASE"
 for b in "${BRANCHES[@]}"; do
-  echo "== merging $b"
-  if ! git merge -q --no-ff --no-edit "origin/$b"; then
+  src=$(source_of "$b")
+  git checkout -q personal/all-in
+  echo "== merging $b$([ "$src" = "origin/$b" ] || echo " (rebased onto $BASE)")"
+  if ! git merge -q --no-ff --no-edit "$src"; then
     for f in $(git diff --name-only --diff-filter=U | grep -E "$GENERATED" || true); do
       git checkout --ours -- "$f" && git add "$f"
     done
