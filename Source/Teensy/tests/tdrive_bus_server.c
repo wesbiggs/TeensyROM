@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // tdrive_bus_server: the TDrive engine (MinimalBoot/Common/tdrive/tdrive.c, included, not copied) on two units, served one request
 //   at a time so that a C64 program run on the host 6502 (tools/c64/kernal-sim.mjs) can talk to it the way the KERNAL's serial
-//   routines do. Used by tools/c64/tdcopy-run.test.mjs.
+//   routines do. Used by tools/c64/tdcopy-run.test.mjs, and its one-shot image commands (below) by tdrive-glue.test.js.
 // tdrive_bus_server REQUESTS REPLIES CARD: reads one request per line from the named pipe REQUESTS and writes one line per request to
 //   REPLIES. CARD is a folder that plays the SD card behind unit 1: CD: mounts an image from it (names in lower case), N: creates one,
 //   and "!STATE" gives the TR menu's colour line set with `colours`. Unit 0 holds an image loaded with `attach` (the "real" drive).
@@ -17,6 +17,10 @@
 //   readfile U NAME          NAME from unit U's image                                    -> HEX | none
 //   mkimg PATH SIZE NAME ID [FILE HEX]...  a blank image of SIZE bytes (174848 d64, 349696 d71) with these PRG files -> ok | error
 //   quit
+// tdrive_bus_server mkimg PATH SIZE NAME ID [FILE HEX]...   the mkimg request, once, for a test that only needs images (no pipes)
+// tdrive_bus_server list PATH         the image's header, then a line per file ("NAME" TYPE BLOCKS), then BLOCKS free (the tree's own reader,
+//                                     in place of c1541 -list)
+// tdrive_bus_server read PATH NAME    the file's bytes as hex, or none
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -194,8 +198,50 @@ static int MkImg(char *args)
    return r;
 }
 
+static Image *Open(const char *path)
+{
+   return Load(path, "");
+}
+
+static int OneShot(int argc, char **argv)
+{
+   static char args[1 << 20];
+   if (!strcmp(argv[1], "mkimg")) {
+      size_t n = 0;
+      for (int i = 2; i < argc; i++) n += (size_t)snprintf(args + n, sizeof args - n, "%s%s", i > 2 ? " " : "", argv[i]);
+      return MkImg(args);
+   }
+   Image *im = argc > 2 ? Open(argv[2]) : NULL;
+   if (!im) return 1;
+   if (!strcmp(argv[1], "list") && argc == 3) {
+      char name[17], id[3], dos[3];
+      d64_dir_t it;
+      d64_entry_t e;
+      if (d64_header(&im->disk, name, id, dos) || d64_dir_first(&im->disk, &it)) return 1;
+      printf("\"%s\" %s\n", name, id);
+      while (d64_dir_next(&im->disk, &it, &e) > 0)
+         if (e.type) printf("\"%s\" %s %u\n", e.name, DIRTYPES[e.type & 7], (unsigned)e.blocks);
+      printf("%d blocks free\n", d64_blocks_free(&im->disk));
+      return 0;
+   }
+   if (!strcmp(argv[1], "read") && argc == 4) {
+      d64_entry_t e;
+      d64_file_t f;
+      static uint8_t buf[1 << 20];
+      if (d64_find(&im->disk, argv[3], &e) != 1 || d64_file_open(&im->disk, &e, &f)) { puts("none"); return 0; }
+      size_t n = 0;
+      int k;
+      while ((k = d64_file_read(&im->disk, &f, buf + n, sizeof buf - n)) > 0) n += (size_t)k;
+      PutHex(stdout, buf, n);
+      putchar('\n');
+      return 0;
+   }
+   return 2;
+}
+
 int main(int argc, char **argv)
 {
+   if (argc >= 2 && (!strcmp(argv[1], "mkimg") || !strcmp(argv[1], "list") || !strcmp(argv[1], "read"))) return OneShot(argc, argv);
    if (argc != 4) return 2;
    FILE *in = fopen(argv[1], "r"), *out = fopen(argv[2], "w");
    if (!in || !out) return 2;
