@@ -511,7 +511,7 @@ __attribute__((always_inline)) static inline bool FTRaceCycle(bool Read, uint16_
 
 // Reads $D012 every cycle until one reads FTRaceSyncLine straight after one that read the line
 // before. Returns inside that cycle, after its read; *Cycles counts the cycles it took.
-FLASHMEM static bool FTRaceSync(uint32_t *Fall, uint32_t *Cycles)
+__attribute__((noinline)) FLASHMEM static bool FTRaceSync(uint32_t *Fall, uint32_t *Cycles)
 {
    bool PrevOk = false;
    uint8_t Prev = 0, Line;
@@ -533,7 +533,7 @@ FLASHMEM static bool FTRaceSync(uint32_t *Fall, uint32_t *Cycles)
 __attribute__((always_inline)) static inline void FTRaceCount(uint16_t *To) { if (*To != 0xffff) (*To)++; }
 
 // Entered with the C64 held and nothing driving the bus, interrupts off
-FLASHMEM static uint8_t FTRaceRun(uint8_t Mode, struct FTRaceOut *Out)
+__attribute__((noinline)) FLASHMEM static uint8_t FTRaceRun(uint8_t Mode, struct FTRaceOut *Out)
 {
    const uint16_t Reg = Mode == FTRace_BackBars ? 0xd021 : 0xd020;
    uint32_t Fall, Began, N;
@@ -605,6 +605,7 @@ FLASHMEM static uint8_t FTRaceRun(uint8_t Mode, struct FTRaceOut *Out)
 
 // The mask in ITCM, as the build requires (Constraints.md). The C64 is held for all of it and every
 // bus cycle is the loop's own, so no access waits on isrPHI2 meanwhile, though the loop is in flash.
+// FTRaceRun is noinline so that it stays out of ITCM, which has no room for it.
 MASKEDRUN static uint8_t FTRaceMasked(uint8_t Mode, struct FTRaceOut *Out)
 {
    __disable_irq();
