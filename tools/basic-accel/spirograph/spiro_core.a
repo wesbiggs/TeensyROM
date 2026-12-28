@@ -1,0 +1,716 @@
+; Shared code for spirograph2.asm and spirograph3.asm: see spiro_defs.a.
+
+; ---------------------------------------------------------------------------------------------
+savezp:
+        ldx #$02
+-       lda $00,x
+        sta ZPSAVE,x
+        inx
+        cpx #$90
+        bne -
+        rts
+
+restorezp:
+        ldx #$02
+-       lda ZPSAVE,x
+        sta $00,x
+        inx
+        cpx #$90
+        bne -
+        rts
+
+; sq tables and row addresses
+inittables:
+        lda #0
+        sta V24
+        sta V24+1
+        sta V24+2           ; x*x
+        sta P24
+        sta P24+1           ; x
+        lda #<SQ1LO
+        sta PTR
+        lda #>SQ1LO
+        sta PTR+1
+-       lda V24+2           ; sq = x*x >> 2
+        sta TMP2
+        lda V24+1
+        sta TMP
+        lda V24
+        lsr TMP2
+        ror TMP
+        ror
+        lsr TMP2
+        ror TMP
+        ror
+        ldy #0
+        sta (PTR),y
+        inc PTR+1
+        inc PTR+1
+        lda TMP
+        sta (PTR),y
+        dec PTR+1
+        dec PTR+1
+        lda P24             ; x*x += 2x + 1
+        asl
+        sta TMP
+        lda P24+1
+        rol
+        sta TMP2
+        sec
+        lda V24
+        adc TMP
+        sta V24
+        lda V24+1
+        adc TMP2
+        sta V24+1
+        lda V24+2
+        adc #0
+        sta V24+2
+        inc P24
+        bne +
+        inc P24+1
++       inc PTR
+        bne +
+        inc PTR+1
++       lda P24+1
+        cmp #2
+        bne -
+        ldx #0              ; sq2(x) = sq(|x - 255|)
+-       txa
+        eor #$ff
+        tay
+        lda SQ1LO,y
+        sta SQ2LO,x
+        lda SQ1HI,y
+        sta SQ2HI,x
+        lda SQ1LO+1,x
+        sta SQ2LO+256,x
+        lda SQ1HI+1,x
+        sta SQ2HI+256,x
+        inx
+        bne -
+        lda #<$2000         ; rows
+        sta PTR
+        lda #>$2000
+        sta PTR+1
+        ldy #0
+-       tya
+        and #7
+        clc
+        adc PTR
+        sta ROWLO,y
+        lda PTR+1
+        adc #0
+        sta ROWHI,y
+        tya
+        and #7
+        cmp #7
+        bne +
+        clc
+        lda PTR
+        adc #<320
+        sta PTR
+        lda PTR+1
+        adc #>320
+        sta PTR+1
++       iny
+        cpy #200
+        bne -
+        rts
+
+; bitmap to zeros, $2000-$3fff
+clearbitmap:
+        lda #<$2000
+        sta PTR
+        lda #>$2000
+        sta PTR+1
+        lda #0
+        ldx #32
+        tay
+-       sta (PTR),y
+        iny
+        bne -
+        inc PTR+1
+        dex
+        bne -
+        rts
+
+; A into four pages from PTR (screen RAM, color RAM)
+fill4:
+        ldx #4
+        ldy #0
+-       sta (PTR),y
+        iny
+        bne -
+        inc PTR+1
+        dex
+        bne -
+        rts
+
+; T1 = the jiffy clock
+readti:
+        sei
+        lda $a2
+        sta T1
+        lda $a1
+        sta T1+1
+        lda $a0
+        sta T1+2
+        cli
+        rts
+
+; MA * MB -> M16
+mul8:
+        lda #0
+        ldx #8
+        lsr MA
+-       bcc +
+        clc
+        adc MB
++       ror
+        ror MA
+        dex
+        bne -
+        sta M16+1
+        lda MA
+        sta M16
+        rts
+
+; NUM / DEN -> NUM, remainder in A
+div16:
+        lda #0
+        ldx #16
+-       asl NUM
+        rol NUM+1
+        rol
+        bcs +
+        cmp DEN
+        bcc ++
++       sbc DEN
+        inc NUM
+++      dex
+        bne -
+        rts
+
+; (NUM + DEN/2) / DEN -> A
+divround:
+        lda DEN
+        lsr
+        clc
+        adc NUM
+        sta NUM
+        bcc +
+        inc NUM+1
++       jsr div16
+        lda NUM
+        rts
+
+; GG = gcd(RR, SS)
+gcd:
+        lda RR
+        sta TMP
+        lda SS
+        sta TMP2
+-       lda TMP2
+        beq +++
+        lda TMP
+--      cmp TMP2
+        bcc +
+        sbc TMP2
+        jmp --
++       ldx TMP2            ; a mod b in A: a, b = b, a mod b
+        sta TMP2
+        stx TMP
+        jmp -
++++     lda TMP
+        sta GG
+        rts
+
+; A / GG -> A (exact)
+divgg:
+        sta NUM
+        lda #0
+        sta NUM+1
+        lda GG
+        sta DEN
+        jsr div16
+        lda NUM
+        rts
+
+; coefficient A into the four pointers at zero page X
+setcoef:
+        sta $00,x
+        sta $04,x
+        eor #$ff
+        sta $02,x
+        sta $06,x
+        lda #>SQ1LO
+        sta $01,x
+        lda #>SQ2LO
+        sta $03,x
+        lda #>SQ1HI
+        sta $05,x
+        lda #>SQ2HI
+        sta $07,x
+        rts
+
+; (A * 218 + 128) >> 8: the vertical scale, 0.85
+aspect:
+        sta MA
+        lda #218
+        sta MB
+        jsr mul8
+        lda M16
+        asl
+        lda M16+1
+        adc #0
+        rts
+
+; From TYP RR SS DD ANG KN MD: the coefficients, phases, steps and count; WW for the caller
+setupcurve:
+        lda RR
+        ldx TYP
+        bne +
+        sec
+        sbc SS
+        jmp ++
++       clc
+        adc SS
+++      sta RM
+        lda MD
+        bne +
+        lda RM
+        clc
+        adc DD
++       sta DV
+        jsr gcd
+        lda SS
+        jsr divgg
+        sta L1
+        lda RM
+        jsr divgg
+        sta L2
+        lda KN              ; A1 = (KN * RM + DEN/2) / DEN
+        sta MA
+        lda RM
+        sta MB
+        jsr mul8
+        lda M16
+        sta NUM
+        lda M16+1
+        sta NUM+1
+        lda DV
+        sta DEN
+        jsr divround
+        sta A1
+        lda KN              ; BB = (KN * DD + DEN/2) / DEN
+        sta MA
+        lda DD
+        sta MB
+        jsr mul8
+        lda M16
+        sta NUM
+        lda M16+1
+        sta NUM+1
+        lda DV
+        sta DEN
+        jsr divround
+        sta BB
+        lda L1              ; WW = L1*A1 + L2*BB
+        sta MA
+        lda A1
+        sta MB
+        jsr mul8
+        lda M16
+        sta WW
+        lda M16+1
+        sta WW+1
+        lda L2
+        sta MA
+        lda BB
+        sta MB
+        jsr mul8
+        clc
+        lda WW
+        adc M16
+        sta WW
+        lda WW+1
+        adc M16+1
+        sta WW+1
+        ; points: the smallest 2^n >= 4.5 WW, so neighbours are at most 1.4 pixels apart
+        lda WW              ; V24 = 9 WW
+        sta V24
+        lda WW+1
+        sta V24+1
+        lda #0
+        sta V24+2
+        ldx #3
+-       asl V24
+        rol V24+1
+        rol V24+2
+        dex
+        bne -
+        clc
+        lda V24
+        adc WW
+        sta V24
+        lda V24+1
+        adc WW+1
+        sta V24+1
+        lda V24+2
+        adc #0
+        sta V24+2
+        lda #2              ; P24 = 2^(n+1)
+        sta P24
+        lda #0
+        sta P24+1
+        sta P24+2
+        sta NN
+-       lda NN
+        cmp #16
+        beq +
+        lda P24+2           ; P24 >= V24: done
+        cmp V24+2
+        bne ++
+        lda P24+1
+        cmp V24+1
+        bne ++
+        lda P24
+        cmp V24
+++      bcs +
+        asl P24
+        rol P24+1
+        rol P24+2
+        inc NN
+        jmp -
++       lda #1              ; CNT = 2^n, 0 for 65536
+        sta CNT
+        lda #0
+        sta CNT+1
+        ldx NN
+        beq +
+-       asl CNT
+        rol CNT+1
+        dex
+        bne -
++       lda L1              ; steps: L << (16 - n)
+        sta ST1
+        lda L2
+        sta ST2
+        lda #0
+        sta ST1+1
+        sta ST2+1
+        lda #16
+        sec
+        sbc NN
+        tax
+        beq +
+-       asl ST1
+        rol ST1+1
+        asl ST2
+        rol ST2+1
+        dex
+        bne -
++       lda ANG
+        sta PH1
+        sta PH2
+        lda ANG+1
+        sta PH1+1
+        ldx TYP
+        bne +
+        sec                 ; hypotrochoid: phase 2 turns backwards
+        lda #0
+        sbc ST2
+        sta ST2
+        lda #0
+        sbc ST2+1
+        sta ST2+1
+        lda ANG+1
+        jmp ++
++       lda ANG+1           ; epitrochoid: phase 2 starts half a turn on
+        eor #$80
+++      sta PH2+1
+!if MC {
+        lda A1              ; multicolor pixels are two wide
+        lsr
+        adc #0
+        ldx #CA1X
+        jsr setcoef
+        lda BB
+        lsr
+        adc #0
+        ldx #CBX
+        jsr setcoef
+} else {
+        lda A1
+        ldx #CA1X
+        jsr setcoef
+        lda BB
+        ldx #CBX
+        jsr setcoef
+}
+        lda A1
+        jsr aspect
+        ldx #CA1Y
+        jsr setcoef
+        lda BB
+        jsr aspect
+        ldx #CBY
+        jsr setcoef
+        rts
+
+; ---------------------------------------------------------------------------------------------
+; hi byte of coefficient * Y into A
+!macro mulhi .p {
+        sec
+        lda (.p),y
+        sbc (.p+2),y
+        lda (.p+4),y
+        sbc (.p+6),y
+}
+
+; coefficient * Y into PL, PH
+!macro mulfull .p {
+        sec
+        lda (.p),y
+        sbc (.p+2),y
+        sta PL
+        lda (.p+4),y
+        sbc (.p+6),y
+        sta PH
+}
+
+; accumulator += coefficient * sine(quadrant .q, index .i)
+!macro term .p, .i, .q {
+        ldy .i
+        lda .q
+        lsr
+        bcs .rev
+        lda SINLO,y
+        sta SL
+        lda SINHI,y
+        jmp .got
+.rev    lda REVLO,y
+        sta SL
+        lda REVHI,y
+.got    sta SH
+        ldy SL
+        +mulhi .p
+        sta H1
+        ldy SH
+        +mulfull .p
+        clc
+        lda PL
+        adc H1
+        sta PL
+        bcc .nc
+        inc PH
+.nc     lda .q
+        and #2
+        bne .neg
+        clc
+        lda AF
+        adc PL
+        sta AF
+        lda AL
+        adc PH
+        sta AL
+        bcc .done
+        inc AH
+        jmp .done
+.neg    sec
+        lda AF
+        sbc PL
+        sta AF
+        lda AL
+        sbc PH
+        sta AL
+        bcs .done
+        dec AH
+.done
+}
+
+; sine index and quadrants of a phase
+!macro quadrants .ph, .i, .qs, .qc {
+        lda .ph+1
+        and #$3f
+        sta .i
+        lda .ph
+        asl
+        rol .i
+        asl
+        rol .i
+        lda .ph+1
+        rol
+        rol
+        rol
+        and #3
+        sta .qs
+        clc
+        adc #1
+        and #3
+        sta .qc
+}
+
+!if MC {
+CENTERX = 80
+} else {
+CENTERX = 160
+}
+
+; Plots the curve setupcurve prepared
+drawcurve:
+.point
+        +quadrants PH1, I8A, QS1, QC1
+        +quadrants PH2, I8B, QS2, QC2
+        lda #$80
+        sta AF
+        lda #<CENTERX
+        sta AL
+        lda #>CENTERX
+        sta AH
+        +term CA1X, I8A, QC1
+        +term CBX, I8B, QC2
+        lda AL
+        sta XL
+        lda AH
+        sta XH
+        lda #$80
+        sta AF
+        lda #100
+        sta AL
+        lda #0
+        sta AH
+        +term CA1Y, I8A, QS1
+        +term CBY, I8B, QS2
+        ldy AL
+        lda ROWLO,y
+        sta PTR
+        lda ROWHI,y
+!ifdef DBUF {
+        ora BUFOR
+}
+        sta PTR+1
+!if MC {
+        lda XL              ; + (x and $fc) * 2
+        and #$fc
+        asl
+        bcc +
+        inc PTR+1
+        clc
++       adc PTR
+        sta PTR
+        bcc +
+        inc PTR+1
++       lda XL
+        and #3
+        tax
+        ldy #0
+        lda (PTR),y
+        and NMASK,x
+        ora PAT,x
+        sta (PTR),y
+} else {
+        lda XL              ; + (x and $1f8)
+        and #$f8
+        clc
+        adc PTR
+        sta PTR
+        lda XH
+        adc PTR+1
+        sta PTR+1
+        lda XL
+        and #7
+        tax
+        ldy #0
+        lda (PTR),y
+        ora BITS,x
+        sta (PTR),y
+}
+        clc
+        lda PH1
+        adc ST1
+        sta PH1
+        lda PH1+1
+        adc ST1+1
+        sta PH1+1
+        clc
+        lda PH2
+        adc ST2
+        sta PH2
+        lda PH2+1
+        adc ST2+1
+        sta PH2+1
+        lda CNT
+        bne +
+        dec CNT+1
++       dec CNT
+        lda CNT
+        ora CNT+1
+        beq +
+        jmp .point
++       rts
+
+; ---------------------------------------------------------------------------------------------
+; N24 in decimal
+printnum:
+        lda #0
+        sta DIG
+--      lda #0
+        ldy #24
+-       asl N24
+        rol N24+1
+        rol N24+2
+        rol
+        cmp #10
+        bcc +
+        sbc #10
+        inc N24
++       dey
+        bne -
+        pha
+        inc DIG
+        lda N24
+        ora N24+1
+        ora N24+2
+        bne --
+-       pla
+        ora #$30
+        jsr CHROUT
+        dec DIG
+        bne -
+        rts
+
+; A into N24 and printed
+printa:
+        sta N24
+        lda #0
+        sta N24+1
+        sta N24+2
+        jmp printnum
+
+; the zero-terminated string at A (lo), Y (hi)
+printstr:
+        sta PTR
+        sty PTR+1
+        ldy #0
+-       lda (PTR),y
+        beq +
+        jsr CHROUT
+        iny
+        bne -
++       rts
+
+BITS    !byte $80, $40, $20, $10, $08, $04, $02, $01
+NMASK   !byte $3f, $cf, $f3, $fc
+
+; sin(i * 90 / 256 degrees) * 65535 for i = 0..255, and its mirror sin((256 - i) * 90 / 256)
+!align 255, 0
+SINLO
+!for i, 0, 255 { !byte <int(65535 * sin(float(i) * 3.14159265358979 / 512) + 0.5) }
+SINHI
+!for i, 0, 255 { !byte >int(65535 * sin(float(i) * 3.14159265358979 / 512) + 0.5) }
+REVLO
+!for i, 0, 255 { !byte <int(65535 * sin(float(256 - i) * 3.14159265358979 / 512) + 0.5) }
+REVHI
+!for i, 0, 255 { !byte >int(65535 * sin(float(256 - i) * 3.14159265358979 / 512) + 0.5) }
