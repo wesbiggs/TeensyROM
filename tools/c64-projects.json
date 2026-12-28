@@ -165,6 +165,15 @@
       "headers": []
     },
     {
+      "name": "TDriveKernal",
+      "description": "TDrive KERNAL: the patches the firmware lays over the C64's own KERNAL. No header here: tools/build-tdrive-kernal.mjs writes tdrive/td_kpatch.h from build/TDriveKernal.bin and its labels.",
+      "dir": "Source/C64/TDriveKernal",
+      "steps": [
+        { "assembler": "acme", "source": "tdkernal.asm", "output": "TDriveKernal.bin", "format": "plain" }
+      ],
+      "headers": []
+    },
+    {
       "name": "C128PrgBoot",
       "description": "C128 function ROM that streams a $1C01 BASIC program in and runs it in C128 mode; the firmware copies it to RAM to serve it",
       "dir": "Source/C64/C128PrgBoot",
