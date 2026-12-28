@@ -2,8 +2,8 @@
 ; frame at a time, stashing every frame in the REU until the picture is back where it started,
 ; then plays the stored frames round and round by REU transfer instead of drawing them. ACME:
 ;   acme -f cbm -o spirorotate3reu.prg spirorotate3reu.asm
-; LOAD and RUN with an REU (on the TR+: Special IO REU, or TeensyCPU on the firmware/teensycpu-reu
-; branch).
+; LOAD and RUN with an REU (on the TR+: Multi IO with the REU, and with TeensyCPU and TDrive KERNAL
+; beside it to run it on TeensyCPU).
 ;
 ; Where the picture repeats: a design with a ring of R and a wheel of S has R / gcd(R, S) points,
 ; so it looks the same every 360 / that many degrees, and the three together every 360 / g, g the

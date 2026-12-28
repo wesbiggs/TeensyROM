@@ -15,7 +15,7 @@ static unsigned Writes01;   // stores to $01, which the park loop makes only whe
 
 static inline uint8_t Cpu6502Read(uint16_t Addr)
 {
-   if (StubOn && (Addr >> 8) == (TEENSY_CPU_STUB_AT >> 8)) return Stub[Addr & 0xff];
+   if (StubOn && (uint16_t)(Addr - TEENSY_CPU_STUB_AT) < TEENSY_CPU_STUB_LEN) return Stub[Addr - TEENSY_CPU_STUB_AT];
    return Mem[Addr];
 }
 
@@ -122,6 +122,7 @@ int main(void)
    uint8_t Frame[3], Tail[TEENSY_CPU_TAIL_LEN];
    uint16_t FrameAt, TailAt;
    Check("resume: code made", TeensyCPUResumeCode(&To, Stub, Frame, &FrameAt, Tail, &TailAt), "refused");
+   Check("resume: the code ends before the stub's NOPs", Stub[TEENSY_CPU_STUB_LEN - 1] == 0xea, "it runs to the end");
    StubOn = true;
    Mem[0x318] = TEENSY_CPU_STUB_AT & 0xff;   // as the KERNAL's $FE43 would reach it
    Mem[0xfffa] = TEENSY_CPU_STUB_AT & 0xff;

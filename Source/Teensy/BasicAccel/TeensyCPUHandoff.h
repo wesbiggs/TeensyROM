@@ -13,8 +13,8 @@
 // the RAM under I/O and the ROMs. The port's other bits are input or the cassette's, so only the
 // low three are compared; otherwise the loop would store $01 on every pass.
 //
-// The resume code is served from IO2 ($DF00), where the TeensyROM can change it between two of
-// the 6510's reads: an NMI through $0318 brings the parked 6510 to TEENSY_CPU_STUB_AT, which
+// The resume code is served from IO2 ($DF50-$DF6F, a gap in the Multi IO layout that no service beside
+// TeensyCPU answers), where the TeensyROM can change it between two of the 6510's reads: an NMI through $0318 brings the parked 6510 to TEENSY_CPU_STUB_AT, which
 // counts itself in at TEENSY_CPU_STUB_COUNT and spins on a JMP to itself, reading only. Once DMA
 // has written the program's RAM back (the park routine's bytes and the vectors included), the
 // spin's low operand byte is changed and the 6510 runs on into the registers. $01 is stored last,
@@ -42,10 +42,10 @@
 #define TEENSY_CPU_PARK_IO     7        // $37: I/O, BASIC and the KERNAL in
 #define TEENSY_CPU_PARK_RAM    4        // $34: RAM everywhere
 
-#define TEENSY_CPU_STUB_AT     0xdf00
+#define TEENSY_CPU_STUB_AT     0xdf50
 #define TEENSY_CPU_STUB_SPIN   4        // the spin's low operand byte, in the stub
-#define TEENSY_CPU_STUB_GO     6        // what it becomes: the offset of the code after the spin
-#define TEENSY_CPU_STUB_LEN    256
+#define TEENSY_CPU_STUB_GO     ((TEENSY_CPU_STUB_AT + 6) & 0xff)   // what it becomes: the code after the spin
+#define TEENSY_CPU_STUB_LEN    32       // IO2 $50-$6F; the code is 22 bytes, the rest NOPs
 #define TEENSY_CPU_TAIL_LEN    5
 
 // In flash on the board: copy it to RAM before a DMA sends it, since the bus ISR reads the buffer.
@@ -94,7 +94,7 @@ static BASIC_EMU_FN __attribute__((unused)) void TeensyCPUParkRegs(uint8_t S, co
    R->S = (uint8_t)(S + 8);
 }
 
-// The resume code for R: the IO2 page (Stub), and the RTI frame and tail for the stack page
+// The resume code for R: TEENSY_CPU_STUB_LEN bytes of IO2 from TEENSY_CPU_STUB_AT (Stub), and the RTI frame and tail for the stack page
 // (Frame at *FrameAt: P, PCL, PCH; Tail at *TailAt). False if R's S leaves no room below it for
 // both without wrapping onto the top of the stack page.
 static BASIC_EMU_FN __attribute__((unused)) bool TeensyCPUResumeCode(const TeensyCPURegs *R, uint8_t Stub[TEENSY_CPU_STUB_LEN],
@@ -111,7 +111,7 @@ static BASIC_EMU_FN __attribute__((unused)) bool TeensyCPUResumeCode(const Teens
    memcpy(Tail, T, sizeof T);
    const uint8_t Code[] = {
       0xee, TEENSY_CPU_STUB_COUNT & 0xff, TEENSY_CPU_STUB_COUNT >> 8,      // INC $1FFC
-      0x4c, 0x03, TEENSY_CPU_STUB_AT >> 8,                                 // JMP $DF03, until the operand is $DF06
+      0x4c, (TEENSY_CPU_STUB_AT + 3) & 0xff, TEENSY_CPU_STUB_AT >> 8,      // JMP $DF53, until the operand is $DF56
       0xa9, R->Ddr, 0x85, 0x00,                                           // LDA #DDR / STA $00
       0xa2, (uint8_t)(R->S - 3), 0x9a,                                    // LDX #S-3 / TXS
       0xa2, R->X, 0xa0, R->Y,                                             // LDX #X / LDY #Y

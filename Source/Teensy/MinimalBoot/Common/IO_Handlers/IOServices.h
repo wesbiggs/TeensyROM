@@ -102,7 +102,8 @@ volatile IOSCfg  MultiIOLaunchCfg  = 0;   // cfg bits the next launch sets: mioc
 // IRQ line is shared on a real C64, but MIDI and the REU each clear it without asking the other, so they are kept apart. The REU
 // and GeoRAM each take the RAM banks (AllocRAMBanks) and the special button (save to SD). The two TDrives run the same drive.
 // Debug holds nothing: it logs the IO accesses as they go by (IOH_MultiIO.c) and answers none of them. TeensyCPU holds nothing here
-// either: it runs in place of Multi IO, as its own handler, so it pairs only with the TDrive KERNAL it runs (IOS_Possible).
+// either: it runs in place of Multi IO, as its own handler, so it pairs only with the TDrive KERNAL it runs and the REU, whose
+// registers it answers itself from the REU handler's memory (IOS_Possible, IOH_TeensyCPU.c).
 enum enumIOSResource
 {
    IOSR_SnoopOwner   = 0x01,
@@ -167,7 +168,9 @@ static const stcIOSService IOSServices[IOS_NumServices] =   // in bit order of a
 //              the descriptor
 //   Kernal R.  none: it answers the KERNAL ROM's reads through the bus snoop (IOH_KernalReplace.c)
 //   Debug      none
-//   TeensyCPU  none of its own: Multi IO hands the launch to IOH_TeensyCPU.c, which answers TDrive's mailbox, window and the descriptor
+//   TeensyCPU  Multi IO hands the launch to IOH_TeensyCPU.c, which answers TDrive's mailbox, window and the descriptor, and the
+//              REU's eleven registers (not their repeats) when the set has the REU. Its own: IO2 $50-$6F, the resume code it serves
+//              for a moment while a program moves to the 6510 (TEENSY_CPU_STUB_AT), free in every set it runs beside
 #define IOS_MouseBase 0x30   // IO2
 #define IOS_MouseRegs 8      // USBMouse_NumRegs: X, Y, buttons, "TRM", wheel, features
 #define IOS_KbdBase   0x0B   // IO2: USB Keyboard Out (UsbKbd_IO2Base)
@@ -302,8 +305,8 @@ static inline bool IOS_Fits(IOSMask Run, IOSCfg Cfg)
 //   GeoRAM + P({Mouse})
 // Passport MIDI ($DE08-$DE09) could sit beside SwiftLink too, but that would need the MIDI type in the check, so it is left out.
 // The second byte's services fit any of these: Debug and USB Keyboard Out answer no register, and Kernal Replace turns TDrive into
-// the agent (IOS_Run). TeensyCPU is the exception: it runs the C64 itself, in place of the set, so it fits only beside TDrive KERNAL
-// alone. A set must also fit the IO map (IOS_Fits on its running set), which with the Multi IO layout every listed
+// the agent (IOS_Run). TeensyCPU is the exception: it runs the C64 itself, in place of the set, so it fits only beside TDrive KERNAL,
+// alone or with the REU. A set must also fit the IO map (IOS_Fits on its running set), which with the Multi IO layout every listed
 // set does; the check stays so the table and the map can't drift apart.
 static const uint8_t IOSPossibleSets[] PROGMEM =
 {
@@ -319,7 +322,7 @@ static inline bool IOS_Possible(IOSMask Mask, IOSCfg Cfg)
    if (Mask & ~IOS_BoardBits) return false;
    bool Listed = false;
    for (uint8_t i = 0; i < sizeof IOSPossibleSets; i++) if (IOSPossibleSets[i] == (uint8_t)Mask) Listed = true;
-   if ((Mask & mioTeensyCPU) && IOS_Run(Mask, Cfg) != (iosTDriveKernal | mioTeensyCPU)) return false;
+   if ((Mask & mioTeensyCPU) && (IOS_Run(Mask, Cfg) & ~mioREU) != (iosTDriveKernal | mioTeensyCPU)) return false;
    return Listed && IOS_Fits(IOS_Run(Mask, Cfg), Cfg);
 }
 

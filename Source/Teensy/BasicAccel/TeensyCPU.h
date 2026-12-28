@@ -40,10 +40,13 @@ typedef struct {
 
 static TeensyCPUState TeensyCPU;
 
-// ---- The REU ($DF00-$DF7F) ----
-// A 17xx REU's registers, a transfer done as a copy at once. Its memory is Banks banks of
-// TEENSY_CPU_REU_BANK bytes, a power of 2, which Alloc sets up the first time a program touches the
-// registers, so a program that never does costs no memory; with none they read as nothing there.
+// ---- The REU ($DF00-$DF0A) ----
+// A 17xx REU's eleven registers, a transfer done as a copy at once, for a Multi IO set with the REU
+// in it. Its memory is the includer's: Size bytes (a power of 2, 0 for none) in pages of
+// TEENSY_CPU_REU_BANK bytes at Pages[n]. Prepare, where given, is called before each transfer with
+// the REU span it covers and whether it writes the REU: it pages in what is not in RAM, and a false
+// return faults the transfer. Only the eleven registers answer, not their repeats up to $DFFF, which
+// the Multi IO layout gives to other services.
 // Unlike a real one: a command that waits for a write to $FF00 runs at once instead, with the
 // port's map as it is then; no interrupt is raised; bytes the C64 side would take from $DE00-$DFFF
 // while I/O is mapped in read $FF and are not written. Each byte the C64 side reads or writes goes
@@ -55,10 +58,9 @@ enum { TCReuStatus, TCReuCmd, TCReuC64Lo, TCReuC64Hi, TCReuAdrLo, TCReuAdrMid, T
        TCReuLenHi, TCReuIrq, TCReuAcr, TCReuRegs };
 
 typedef struct {
-   uint8_t **Bank;
-   uint32_t Banks;
-   bool (*Alloc)(void);    // sets Bank and Banks; false (or NULL) for none
-   bool Tried;
+   uint8_t **Pages;
+   uint32_t Size;
+   bool (*Prepare)(uint32_t Start, uint32_t Len, bool FixReu, bool Writes);
    uint8_t Reg[TCReuRegs];
    uint8_t Shadow[TCReuRegs];   // the address and length as written, for autoload
    uint32_t Transfers, Bytes;
@@ -66,15 +68,7 @@ typedef struct {
 
 static TeensyCPUReuState TeensyCPUReu;
 
-CPU6502_INLINE bool TeensyCPUReuOn(void)
-{
-   if (!TeensyCPUReu.Banks && !TeensyCPUReu.Tried)
-   {
-      TeensyCPUReu.Tried = true;
-      if (TeensyCPUReu.Alloc) TeensyCPUReu.Alloc();
-   }
-   return TeensyCPUReu.Banks != 0;
-}
+CPU6502_INLINE bool TeensyCPUReuOn(void) { return TeensyCPUReu.Size != 0; }
 
 // The registers as after a reset
 static BASIC_EMU_FN __attribute__((unused)) void TeensyCPUReuReset(void)
@@ -106,19 +100,19 @@ static BASIC_EMU_FN void TeensyCPUReuPoke(uint16_t At, uint8_t Value)
 static BASIC_EMU_FN void TeensyCPUReuRun(void)
 {
    uint8_t *Reg = TeensyCPUReu.Reg;
-   const uint32_t Mask = TeensyCPUReu.Banks * TEENSY_CPU_REU_BANK - 1;
+   const uint32_t Mask = TeensyCPUReu.Size - 1;
    uint16_t C64 = (uint16_t)(Reg[TCReuC64Lo] | Reg[TCReuC64Hi] << 8);
    uint32_t Adr = Reg[TCReuAdrLo] | Reg[TCReuAdrMid] << 8 | (uint32_t)Reg[TCReuAdrHi] << 16;
    uint32_t Len = Reg[TCReuLenLo] | Reg[TCReuLenHi] << 8;
    if (!Len) Len = 0x10000;
    const bool FixC64 = Reg[TCReuAcr] & 0x80, FixReu = Reg[TCReuAcr] & 0x40;
    const uint8_t Type = Reg[TCReuCmd] & 3;
-   bool Fault = false;
+   bool Fault = TeensyCPUReu.Prepare && !TeensyCPUReu.Prepare(Adr & Mask, Len, FixReu, Type == 0 || Type == 2);
    uint32_t Done = 0;
    while (Done < Len && !Fault)
    {
       const uint32_t A = Adr & Mask;
-      uint8_t *P = &TeensyCPUReu.Bank[A / TEENSY_CPU_REU_BANK][A % TEENSY_CPU_REU_BANK];
+      uint8_t *P = &TeensyCPUReu.Pages[A / TEENSY_CPU_REU_BANK][A % TEENSY_CPU_REU_BANK];
       switch (Type)
       {
          case 0: *P = TeensyCPUReuPeek(C64); break;                  // stash
@@ -156,7 +150,7 @@ static BASIC_EMU_FN uint8_t TeensyCPUReuRead(uint8_t R)
    {
       case TCReuStatus:
       {
-         uint8_t Value = (uint8_t)(Reg[TCReuStatus] | (TeensyCPUReu.Banks * TEENSY_CPU_REU_BANK >= 0x40000 ? 0x10 : 0));
+         uint8_t Value = (uint8_t)(Reg[TCReuStatus] | (TeensyCPUReu.Size > 0x20000 ? 0x10 : 0));
          Reg[TCReuStatus] = 0;                // reading clears the flags
          return Value;
       }
@@ -209,7 +203,7 @@ CPU6502_INLINE bool TeensyCPURead(uint16_t Addr, uint8_t *Value)
       uint8_t Off = (uint8_t)(Addr - TEENSY_CPU_DESC);
       *Value = (Off == 1 && !TeensyCPU.Booted) ? 0xdf : TeensyCPU.Desc[Off];
    }
-   else if (Addr >= TEENSY_CPU_REU && Addr < TEENSY_CPU_WINDOW && TeensyCPUReuOn()) *Value = TeensyCPUReuRead(Addr & 0x1f);
+   else if ((uint16_t)(Addr - TEENSY_CPU_REU) < TCReuRegs && TeensyCPUReuOn()) *Value = TeensyCPUReuRead((uint8_t)(Addr - TEENSY_CPU_REU));
    else if (Addr >= TEENSY_CPU_WINDOW) *Value = vio_io2_read(TeensyCPU.V->h, (uint8_t)(Addr - TEENSY_CPU_WINDOW));
    else *Value = 0xde;
    return true;
@@ -229,7 +223,7 @@ CPU6502_INLINE int TeensyCPUWrite(uint16_t Addr, uint8_t Value)
       return 2;
    }
    if (Addr >= TEENSY_CPU_WINDOW) vio_io2_write(TeensyCPU.V->h, (uint8_t)(Addr - TEENSY_CPU_WINDOW), Value);
-   else if (Addr >= TEENSY_CPU_REU && TeensyCPUReuOn()) TeensyCPUReuWrite(Addr & 0x1f, Value);
+   else if ((uint16_t)(Addr - TEENSY_CPU_REU) < TCReuRegs && TeensyCPUReuOn()) TeensyCPUReuWrite((uint8_t)(Addr - TEENSY_CPU_REU), Value);
    return 1;
 }
 

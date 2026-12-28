@@ -183,9 +183,12 @@ test('only sets run on hardware are offered, unless untested ones are allowed', 
     'the allow bit sits in the top of the second cfg byte');
 });
 
-test('TeensyCPU runs only beside TDrive KERNAL alone, in place of the set', { skip }, () => {
+test('TeensyCPU runs only beside TDrive KERNAL, alone or with the REU, in place of the set', { skip }, () => {
   assert.ok(possible('tr-plus', TDRIVE | TCPU), 'with TDrive KERNAL');
-  for (const m of [TCPU, TDRIVE | TCPU | SWIFT, TDRIVE | TCPU | REU, TDRIVE | TCPU | MOUSE, TDRIVE | TCPU | DEBUG, TDRIVE | TCPU | KREPL])
+  assert.ok(possible('tr-plus', TDRIVE | TCPU | REU, ALLOW), 'and the REU, whose registers it answers itself');
+  assert.deepEqual(run('tr-plus', [`status ${TDRIVE | TCPU | REU} 0`]), ['1'], 'not yet run on hardware');
+  assert.deepEqual(steps('tr-plus', TDRIVE | REU, ALLOW, ROW.teensycpu, 2), [`${TDRIVE | REU | TCPU} ${ALLOW}`, `${TDRIVE | REU} ${ALLOW}`]);
+  for (const m of [TCPU, TDRIVE | TCPU | SWIFT, TDRIVE | TCPU | SWIFT | REU, TDRIVE | TCPU | MOUSE, TDRIVE | TCPU | DEBUG, TDRIVE | TCPU | KREPL])
     assert.ok(!possible('tr-plus', m, ALLOW), `not ${m}`);
   assert.ok(!possible('tr-plus', TDRIVE | TCPU, TAGENT), 'not beside the agent');
   assert.deepEqual(run('tr-plus', [`status ${TDRIVE | TCPU} 0`]), ['3'], 'the TeensyCPU Special IO ran this set');

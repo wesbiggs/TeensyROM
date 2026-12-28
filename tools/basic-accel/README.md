@@ -57,15 +57,16 @@ TR menu, as it does from TDrive.
   each the 6502 makes. A read-modify-write on I/O writes the old value first, as the NMOS part
   does (`INC $D019` relies on it). TDrive's mailbox (`$DE0A-$DE11`), Multi IO's descriptor (`$DF38-$DF3D`) and window (`$DF80-$DFFF`)
   are answered from C; nothing else answers IO1 or IO2.
-- **An REU** answers at `$DF00-$DF7F` (a 17xx's registers, every 32 bytes) once a program touches
-  them: TeensyCPU then takes up to 512K in 8K banks, as the REU handler does, and gives them back
-  when it stops. A transfer is a copy between those banks and the emulator's RAM, done before the
-  command register's write returns, so stashing or fetching a 6400-byte frame costs the 6502 next
-  to nothing; what it fetches into a shown buffer goes to the C64 in the next flush. Each byte on
-  the C64's side is read or written as the 6502 would, by the emulated `$01`. Unlike a real REU, a
-  command that waits for a write to `$FF00` runs at once, with the map as it is then, it raises no
-  interrupt, and it cannot reach IO1 or IO2. A program that never touches `$DF00` gets no REU and
-  costs no memory. `spirograph/spirorotate3reu.asm` uses it.
+- **An REU** answers at `$DF00-$DF0A` (a 17xx's eleven registers, not their repeats) when the
+  Multi IO set has the REU beside TeensyCPU and TDrive KERNAL (key j, then t; untested sets must be
+  allowed with p until that set has run on hardware). Its memory is the REU handler's, set up as
+  that handler does once the emulator's heap is taken, so the menu's REU size, pre-load image and
+  SD-backed REU apply. A transfer is a copy between that memory and the emulator's RAM, done before
+  the command register's write returns, so stashing or fetching a 6400-byte frame costs the 6502
+  next to nothing; what it fetches into a shown buffer goes to the C64 in the next flush. Each byte
+  on the C64's side is read or written as the 6502 would, by the emulated `$01`. Unlike a real REU,
+  a command that waits for a write to `$FF00` runs at once, with the map as it is then, it raises no
+  interrupt, and it cannot reach IO1 or IO2. `spirograph/spirorotate3reu.asm` uses it.
 - **The 6510's port** (`$00/$01`) is inside the CPU, where DMA cannot reach, so the banking is
   modeled.
 - **The jiffy IRQ** is timed on the Teensy from CIA1 timer A's latch, at the measured bus clock:
@@ -355,7 +356,7 @@ an interrupt only the real chips can deliver: `$D01A` with any enable bit, `$DC0
 anything but timer A, `$DD0D` enabling an NMI. The write has already reached the chip, so the
 6510 takes the interrupt once it runs. At the next stop between two instructions,
 `IOH_TeensyCPU.c` writes the emulator's RAM back by DMA (the RAM under I/O while the park loop has
-`$01` at `$34`), brings the parked 6510 to resume code served from IO2 at `$DF00`, restores the
+`$01` at `$34`), brings the parked 6510 to resume code served from IO2 at `$DF50-$DF6F` (a gap in the Multi IO layout), restores the
 park routine's bytes and the NMI vectors behind it, and lets it run into the program's registers
 (`TeensyCPUHandoff.h`). TDrive's handlers then answer the 6510's LOAD and SAVE.
 
@@ -397,10 +398,10 @@ the 6502 core.
 - **The ROMs are patched.** A PEEK of a hooked ROM address reads `$02`, the JAM in the copy.
 - **No cartridge, no ANE or LXA.** No cartridge is mapped, and ANE, LXA or a JAM in the program
   stops the run and goes back to the TR menu.
-- **Nothing else gets DMA.** TeensyCPU is the Special IO, so the REU handler is not there (its own
-  REU, above, is a copy, not DMA), and the remote protocol's memory commands reach the emulator's
-  RAM rather than the C64's ([How it runs the C64](#how-it-runs-the-c64)). A program that moves to
-  the 6510 leaves the REU behind.
+- **Nothing else gets DMA.** TeensyCPU runs in place of the Multi IO set, so the REU handler's
+  registers are not there (its REU, above, is a copy, not DMA), and the remote protocol's memory
+  commands reach the emulator's RAM rather than the C64's ([How it runs the C64](#how-it-runs-the-c64)).
+  A program that moves to the 6510 leaves the REU's registers behind, though not its memory.
 - **Probably no serial-bus drive.** Not tested: a real drive on the serial bus, a device TDrive
   does not answer, likely fails. The KERNAL drives the bus by toggling CIA2's lines in software,
   which on the Teensy's 6502 runs far faster than the drive's protocol allows.

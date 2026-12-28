@@ -9,7 +9,8 @@
 // PROGRAM.prg goes on a D64 held in memory as SINE, on device 8. At each READY. the next --line
 // is typed (a CR is added; ten keys at most, the size of the keyboard buffer); the default lines
 // are LOAD"SINE",8 and RUN. The run ends when the program writes 1 to $033C, as SinePlot.bas does.
-// --reu gives TeensyCPU.h's REU KB kilobytes (a power of 2, 8 to 16384) of the host's memory.
+// --reu gives TeensyCPU.h's REU KB kilobytes (a power of 2, 8 to 16384) of the host's memory, as a
+// Multi IO set with the REU in it does on the TR+.
 // --dma gives the drive a DMA host, which here writes the emulator's RAM directly. --put puts the
 // program in memory at the first READY. instead (as the firmware hands over the one the TR menu
 // launched), before the first line is typed.
@@ -214,9 +215,10 @@ int main(int argc, char **argv)
 
    if (ReuKB)
    {
-      TeensyCPUReu.Banks = ReuKB / (TEENSY_CPU_REU_BANK / 1024);
-      TeensyCPUReu.Bank = (uint8_t **)malloc(TeensyCPUReu.Banks * sizeof *TeensyCPUReu.Bank);
-      for (uint32_t b = 0; b < TeensyCPUReu.Banks; b++) TeensyCPUReu.Bank[b] = (uint8_t *)calloc(1, TEENSY_CPU_REU_BANK);
+      const uint32_t Pages = ReuKB / (TEENSY_CPU_REU_BANK / 1024);
+      TeensyCPUReu.Pages = (uint8_t **)malloc(Pages * sizeof *TeensyCPUReu.Pages);
+      for (uint32_t b = 0; b < Pages; b++) TeensyCPUReu.Pages[b] = (uint8_t *)calloc(1, TEENSY_CPU_REU_BANK);
+      TeensyCPUReu.Size = ReuKB * 1024u;
    }
 
    Cpu6502 Cpu;

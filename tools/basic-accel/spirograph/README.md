@@ -33,8 +33,8 @@ point counts share a factor that makes the loop fit: at a degree a frame in 512K
 5, a 72-frame loop. Keys: + and - change the turn and start a new pass, Q stops and prints the
 build and playback rates.
 
-Run it with an REU: on the TR+, the REU Special IO for the 6510, or TeensyCPU on a firmware with its
-REU (`../README.md`, How it runs the C64). `-DTEST=1` runs two passes without keys and writes the
+Run it with an REU: on the TR+, Multi IO with the REU (j) for the 6510, or with the REU, TDrive
+KERNAL and TeensyCPU (t) for TeensyCPU (`../README.md`, How it runs the C64). `-DTEST=1` runs two passes without keys and writes the
 figures to `$0340` for `spirorotate3reu.test.mjs`; `-DNOSYNC=1` shows each played frame without
 waiting for the bottom of the screen, to time the transfers alone.
 

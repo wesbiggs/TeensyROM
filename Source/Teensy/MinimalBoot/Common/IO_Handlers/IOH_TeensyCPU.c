@@ -63,7 +63,7 @@ stcIOHandlers IOHndlr_TeensyCPU =
   "TeensyCPU",       //Name of handler (IOHNameLength max)
   &InitHndlr_TeensyCPU,     //Called once at handler startup
   &IO1Hndlr_TeensyCPU,      //IO1 R/W handler: TDrive's mailbox, for the 6510 once a program is back on it
-  &IO2Hndlr_TeensyCPU,      //IO2 R/W handler: TDrive's window then; the resume code while a program moves to the 6510
+  &IO2Hndlr_TeensyCPU,      //IO2 R/W handler: TDrive's window then; the resume code ($DF50-$DF6F) while a program moves to the 6510
   NULL,                     //ROML Read handler, in addition to any ROM data sent
   NULL,                     //ROMH Read handler, in addition to any ROM data sent
   &PollingHndlr_TeensyCPU,  //Polled in main routine: runs the 6502
@@ -164,29 +164,53 @@ static struct {
 // by page. Not kept if there is no room for it.
 #define TCPU_PcRoms     0x1000                   // $A000-$BFFF, then $E000-$FFFF, by 4 bytes
 #define TCPU_PcBuckets  (TCPU_PcRoms + 0x100)
-// The REU TeensyCPU.h answers at $DF00: banks taken as the REU handler takes them, the first time
-// a program touches its registers, and given back at the stop. 512K at most, as that handler's.
-#define TCPU_ReuMaxBanks 64
-static uint8_t  *tcpuReuBank[TCPU_ReuMaxBanks];
-static uint8_t   tcpuReuBanks = 0;
+// The REU TeensyCPU.h answers at $DF00, for a Multi IO set with the REU in it: the REU handler's own
+// memory (IOH_REU.c), set up by its InitHndlr_REU once the emulator's heap is taken (TCPU_Start), so
+// the size, the pre-load image and an SD-backed REU larger than 512K are the menu's REU settings.
+// Its memory and SD write-back are the REU handler's (PollingHndlr_REU); its registers here are
+// TeensyCPU.h's, since the program's RAM is the emulator's copy and its stores to $DF01 never reach
+// the bus. The special button stays TeensyCPU's.
+static bool tcpuReu = false;
 
-FLASHMEM static bool TCPU_ReuAlloc()
+#ifdef Fab04_REU
+
+// TeensyCPU.h's Prepare: an SD-backed REU's pages in, and marked written where the transfer writes
+FLASHMEM static bool TCPU_ReuPrepare(uint32_t Start, uint32_t Len, bool FixReu, bool Writes)
 {
-   tcpuReuBanks = AllocRAMBanks(tcpuReuBank, TCPU_ReuMaxBanks, MIN_REU_BANKS);
-   TeensyCPUReu.Bank = tcpuReuBank;
-   TeensyCPUReu.Banks = tcpuReuBanks;
-   Serial.printf("TeensyCPU: REU of %uK\n", tcpuReuBanks * (TEENSY_CPU_REU_BANK / 1024));
-   return tcpuReuBanks != 0;
+   if (!REUSD_Dirty) return true;
+   return REUSDCachePages(Start, Len, FixReu) && REUSDPagesCached(Start, Len, FixReu, Writes);
 }
 
-FLASHMEM static void TCPU_ReuFree()
+FLASHMEM static void TCPU_ReuStart()
 {
-   TeensyCPUReu.Banks = 0;
-   TeensyCPUReu.Tried = false;
+   if (!(MultiIOMask & mioREU)) return;
+   void (*Btn)(bool) = fSpecialBtnChange;
+   bool (*Snoop)(uint16_t, bool) = PendingfBusSnoop;
+   REUMaxBanks = IOS_RAMBanks(MultiIOCfg, MAX_REU_BANKS);   // as InitHndlr_MultiIO leaves it
+   InitHndlr_REU();
+   PendingfBusSnoop = Snoop;   // InitHndlr_REU clears the staged snoop, long since promoted by now; left as it was
+   fSpecialBtnChange = Btn;
+   if (!NumREU_Banks) return;
+   TeensyCPUReu.Pages = REU_PageTbl;
+   TeensyCPUReu.Size = REU_Size;
+   TeensyCPUReu.Prepare = TCPU_ReuPrepare;
+   tcpuReu = true;
+   Serial.printf("TeensyCPU: REU of %luK at $DF00\n", REU_Size / 1024);
+}
+
+FLASHMEM static void TCPU_ReuStop()
+{
+   TeensyCPUReu.Size = 0;
+   if (!tcpuReu) return;
+   tcpuReu = false;
    if (TeensyCPUReu.Transfers) Serial.printf("TeensyCPU: REU did %lu transfers, %lu bytes\n", TeensyCPUReu.Transfers, TeensyCPUReu.Bytes);
    TeensyCPUReu.Transfers = TeensyCPUReu.Bytes = 0;
-   FreeRAMBanks(tcpuReuBank, &tcpuReuBanks);
+   FreeREU();
 }
+#else
+static void TCPU_ReuStart() {}
+static void TCPU_ReuStop() {}
+#endif
 
 static uint32_t *tcpuPcHist = NULL;
 static uint32_t  tcpuPcSamples, tcpuPcJitter;
@@ -366,8 +390,12 @@ FASTRUN void IO2Hndlr_TeensyCPU(uint8_t Address, bool R_Wn)
 {
    if (tcpuStubOn)
    {
-      if (R_Wn) DataPortWriteWaitLog(tcpuStub[Address]);
-      return;
+      const uint8_t At = (uint8_t)(Address - (TEENSY_CPU_STUB_AT & 0xff));
+      if (At < TEENSY_CPU_STUB_LEN)
+      {
+         if (R_Wn) DataPortWriteWaitLog(tcpuStub[At]);
+         return;
+      }
    }
    if (tcpuNative) IO2Hndlr_TDrive(Address, R_Wn);
 }
@@ -439,7 +467,7 @@ FLASHMEM __attribute__((noinline)) void TeensyCPU_Stop()  // noinline: BasicEmu.
    TCPULive = false;
    tcpuState = TCPU_Off;
    tcpuRunLen = 0;
-   TCPU_ReuFree();
+   TCPU_ReuStop();
    free(BasicEmuHeap);
    BasicEmuHeap = NULL;
    free(tcpuPcHist);
@@ -629,7 +657,7 @@ FLASHMEM static __attribute__((noinline)) void TCPU_Start()  // noinline: BasicE
    TeensyCPU.V = vio;
    TeensyCPU.Commands = 0;
    memcpy(TeensyCPU.Desc, IOSDesc, sizeof TeensyCPU.Desc);   // as InitHndlr_TeensyCPU filled it
-   TeensyCPUReu.Alloc = TCPU_ReuAlloc;
+   TCPU_ReuStart();   // after the heap and the program's copy: its banks start in RAM_Image, then take what RAM2 has left
    memset(tcpuCia, 0, sizeof tcpuCia);
    tcpuIcr = tcpuIcrMask = 0;
    tcpuFlushAtuS = micros();
@@ -1015,6 +1043,9 @@ FLASHMEM static void TCPU_NativePoll()
 FLASHMEM void PollingHndlr_TeensyCPU()
 {
    if (tcpuState == TCPU_Waiting && fBusSnoop != &HandshakeSnoop) TCPU_Start();
+#ifdef Fab04_REU
+   if (tcpuReu) PollingHndlr_REU();   // an SD-backed REU's write-back
+#endif
    if (tcpuState == TCPU_Native)
    {
       TCPU_NativePoll();
