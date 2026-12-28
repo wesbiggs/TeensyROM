@@ -772,6 +772,12 @@ CPU6502_INLINE bool Cpu6502CacheablePage(const Cpu6502Cache *C, unsigned Page)
    return Page >= 2 && Cpu6502Page(Page) && C->RewritesBy[Page] < CPU6502_REWRITES_MAX;
 }
 
+CPU6502_INLINE void Cpu6502BranchIn(Cpu6502Uop *Br, const Cpu6502Uop *To)
+{
+   Br->Val |= CPU6502_UOP_IN;
+   Br->Ea = (uint16_t)(int16_t)(To - Br);
+}
+
 CPU6502_INLINE unsigned Cpu6502BlockSlot(uint16_t Pc) { return (Pc ^ Pc >> 11) & (CPU6502_CACHE_BLOCKS - 1); }
 
 // The block at Pc into B, its slot
@@ -790,6 +796,11 @@ static CPU6502_EXEC_FN __attribute__((unused, noinline)) Cpu6502Block *Cpu6502Ca
    Cpu6502Uop *U = First;
    uint16_t At = Pc;
    unsigned Jumps = 0;
+   // A branch to an instruction in the block goes on in it rather than leave: loops, and the
+   // short forward branch around an instruction or two. Ahead holds the branches whose target
+   // may come later.
+   Cpu6502Uop *Ahead[4];
+   unsigned Aheads = 0;
    while (U - First < CPU6502_BLOCK_UOPS - 1)
    {
       const unsigned Pg = At >> 8;
@@ -826,6 +837,16 @@ static CPU6502_EXEC_FN __attribute__((unused, noinline)) Cpu6502Block *Cpu6502Ca
          U->Val = ((Next ^ U->Ea) & 0xff00) ? 2 : 1;
       }
       else if (I.Mode == Cpu6502M_Jsr) U->Ea = (uint16_t)(At + 2);
+      for (unsigned k = 0; k < Aheads;)
+         if (Ahead[k]->Ea == At) Cpu6502BranchIn(Ahead[k], U), Ahead[k] = Ahead[--Aheads];
+         else k++;
+      if (I.Mode == Cpu6502M_Rel)
+      {
+         Cpu6502Uop *To = First;
+         while (To <= U && To->Pc != U->Ea) To++;
+         if (To <= U) Cpu6502BranchIn(U, To);
+         else if (Aheads < 4) Ahead[Aheads++] = U;
+      }
       U++;
       if (I.Mode == Cpu6502M_End) goto Done;
       At = Next;
@@ -844,23 +865,6 @@ static CPU6502_EXEC_FN __attribute__((unused, noinline)) Cpu6502Block *Cpu6502Ca
    U->Pc = At;
    U++;
 Done:
-   // A branch to an instruction in the block goes on in it rather than leave: loops, and the
-   // short forward branch around an instruction or two. At, by the PC's low byte, is a uop that
-   // may be at it.
-   {
-      uint8_t At[256];
-      memset(At, 0xff, sizeof At);
-      for (Cpu6502Uop *To = First; To < U; To++)
-         if (To->Kind != Cpu6502U_End) At[To->Pc & 0xff] = (uint8_t)(To - First);
-      for (Cpu6502Uop *Br = First; Br < U; Br++)
-      {
-         if (Br->Kind < Cpu6502U_Bpl || Br->Kind > Cpu6502U_Beq || At[Br->Ea & 0xff] == 0xff) continue;
-         const Cpu6502Uop *To = First + At[Br->Ea & 0xff];
-         if (To->Pc != Br->Ea) continue;
-         Br->Val |= CPU6502_UOP_IN;
-         Br->Ea = (uint16_t)(int16_t)(To - Br);
-      }
-   }
    B->Start = C->Used;
    C->Used = (uint16_t)(C->Used + (U - First));
    return B;
