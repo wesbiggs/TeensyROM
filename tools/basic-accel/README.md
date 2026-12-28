@@ -56,7 +56,16 @@ TR menu, as it does from TDrive.
 - **I/O goes to the bus** (`$D000-$DFFF` while the emulated port maps it in), one DMA access for
   each the 6502 makes. A read-modify-write on I/O writes the old value first, as the NMOS part
   does (`INC $D019` relies on it). TDrive's mailbox (`$DE10-$DE1A`) and window (`$DF80-$DFFF`)
-  are answered from C; nothing else answers IO1 or IO2.
+  are answered from C, and so is an REU at `$DF00` (below); nothing else answers IO1 or IO2.
+- **An REU** answers at `$DF00-$DF7F` (a 17xx's registers, every 32 bytes) once a program touches
+  them: TeensyCPU then takes up to 512K in 8K banks, as the REU handler does, and gives them back
+  when it stops. A transfer is a copy between those banks and the emulator's RAM, done before the
+  command register's write returns, so stashing or fetching a 6400-byte frame costs the 6502 next
+  to nothing; what it fetches into a shown buffer goes to the C64 in the next flush. Each byte on
+  the C64's side is read or written as the 6502 would, by the emulated `$01`. Unlike a real REU, a
+  command that waits for a write to `$FF00` runs at once, with the map as it is then, it raises no
+  interrupt, and it cannot reach IO1 or IO2. A program that never touches `$DF00` gets no REU and
+  costs no memory. `spirograph/spirorotate3reu.asm` uses it.
 - **The 6510's port** (`$00/$01`) is inside the CPU, where DMA cannot reach, so the banking is
   modeled.
 - **The jiffy IRQ** is timed on the Teensy from CIA1 timer A's latch, at the measured bus clock:
@@ -388,9 +397,10 @@ the 6502 core.
 - **The ROMs are patched.** A PEEK of a hooked ROM address reads `$02`, the JAM in the copy.
 - **No cartridge, no ANE or LXA.** No cartridge is mapped, and ANE, LXA or a JAM in the program
   stops the run and goes back to the TR menu.
-- **Nothing else gets DMA.** TeensyCPU is the Special IO, so the REU is not there, and the remote
-  protocol's memory commands reach the emulator's RAM rather than the C64's
-  ([How it runs the C64](#how-it-runs-the-c64)).
+- **Nothing else gets DMA.** TeensyCPU is the Special IO, so the REU handler is not there (its own
+  REU, above, is a copy, not DMA), and the remote protocol's memory commands reach the emulator's
+  RAM rather than the C64's ([How it runs the C64](#how-it-runs-the-c64)). A program that moves to
+  the 6510 leaves the REU behind.
 - **Probably no serial-bus drive.** Not tested: a real drive on the serial bus, a device TDrive
   does not answer, likely fails. The KERNAL drives the bus by toggling CIA2's lines in software,
   which on the Teensy's 6502 runs far faster than the drive's protocol allows.
@@ -418,7 +428,8 @@ with the hooks. `CACHE_STATS=1` prints the run cache's hits and misses.
 
 `emu_teensycpu.c` runs TeensyCPU itself on the host: `TeensyCPU.h` boots the TDrive KERNAL on
 `BasicEmu.h`, and TDrive's drive answers the mailbox from C, with a D64 held in memory.
-`emu-teensycpu.test.mjs` loads and runs the sine plot from device 8 that way.
+`emu-teensycpu.test.mjs` loads and runs the sine plot from device 8 that way. `--reu KB` gives it
+the REU, and `spirograph/spirorotate3reu.test.mjs` runs the REU spirograph on it.
 
 ### On the board: the emulator benchmark
 
