@@ -1,5 +1,6 @@
 ; TDrive Config (ACME 0.97). The one source: this tree's tools/build-c64.mjs builds the menu's tdconfig.prg.h from it, and
-; teensyrom-tdrive's tools/make_util.py assembles it from this tree for its tests and the test disk. Until 0.9.0.77 it was util/tdconfig.s (ca65; util/vdconfig.s before 0.9.0.75); this port assembled to the same bytes.
+; tools/c64/tdconfig-run.test.mjs runs that header on the host 6502, and teensyrom-tdrive's tools/make_util.py assembles it from
+; this tree for its test disk. Until 0.9.0.77 it was util/tdconfig.s (ca65; util/vdconfig.s before 0.9.0.75); this port assembled to the same bytes.
 ; The ca65 macros are expanded at each use: PS is "jsr pstr" and a !pet line ending in 0, MSG wraps that in msgbeg/fpad, KEYS prints
 ; each key as 18, C_OPT, key, 146, C_SRC, text, and CMDS is cmdbeg plus pstr with a !tx string. MREG stays a macro (+mr, below).
 ; TDrive Config: edit the Alt-button disk lists (/tdrive-config.txt on each unit) and show / change the mounted images, entirely in machine code.
