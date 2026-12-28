@@ -49,6 +49,7 @@ What gets built, and how, is `tools/c64-projects.json`; the format is described 
 | `TRExtPortCheck` | External port check utility |
 | `ExpansionPortTest` | Expansion (cartridge) port test utility (TR+ only) |
 | `TDriveConfig` | TDrive Config: edits the Alt-button disk lists and the mounted images (TR menu, TDrive Special IOs). `tools/c64/tdconfig-run.test.mjs` runs it on the host 6502 |
+| `TDriveCopy` | TDrive Copy Utility (TDCOPY, TR menu Utilities): copies files or whole 1541 disks between any two units, real or TDrive ([user guide](../../docs/TDrive_Copy_Utility.md)). `tools/c64/tdcopy-run.test.mjs` runs it on the host 6502 against the TDrive engine |
 | `TDriveAgent` | TDrive's 6502 agent, served from IO1 when TDrive runs as the agent; `tools/build-tdrive-agent.mjs` writes the firmware's `tdrive/td_agent.h` from it |
 | `TDriveKernal` | TDrive's KERNAL patch, laid over a stock KERNAL when TDrive serves one; `tools/build-tdrive-kernal.mjs` writes the firmware's `tdrive/td_kpatch.h` from it |
 | `C128PrgBoot` | C128 function ROM that streams a $1C01 BASIC program in and runs it in C128 mode |

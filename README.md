@@ -95,6 +95,7 @@ Compatible with C64 and C128 machines/variants, NTSC and PAL supported.
     * **[GEOS 64](docs/GEOS64_Usage.md)**
     * **[GEOS 128](docs/GEOS128_Usage.md)**
     * **[Custom BASIC Commands](docs/Custom_BASIC_Commands.md)**
+    * **[TDrive Copy Utility](docs/TDrive_Copy_Utility.md)**
     * **[TR Host Extensions (TR+ only)](docs/TR_Host_Extensions.md)**
     * **[USB/Ethernet Remote Command Protocol](docs/ControlComms.md)**
   * **SW Release notes/development**
