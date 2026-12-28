@@ -248,6 +248,15 @@
         { "assembler": "acme", "source": "source/DMAHoldTest.asm", "output": "DMAHoldTest.prg", "format": "cbm", "labels": "DMAHoldTest.labels" }
       ],
       "headers": []
+    },
+    {
+      "name": "DMARaceTest",
+      "description": "Whether DMA from the cartridge lands one VIC register write in every bus cycle, each on its cycle: IOH_Debug's race routine draws bars or a checker in the border or background for 10 s, counting cycles from a $D012 turn, then the program prints what the TR counted. Run with the Special IO set to Debug (TR+). Not embedded in the firmware, so it has no header.",
+      "dir": "Source/C64/DMARaceTest",
+      "steps": [
+        { "assembler": "acme", "source": "source/DMARaceTest.asm", "output": "DMARaceTest.prg", "format": "cbm", "labels": "DMARaceTest.labels" }
+      ],
+      "headers": []
     }
   ]
 }

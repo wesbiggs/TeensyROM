@@ -1,0 +1,246 @@
+
+; ******** Source: source/DMARaceTest.asm
+     1                          ; DMARaceTest: whether the cartridge can write a VIC register on every bus cycle by DMA, each on
+     2                          ; the cycle it was meant for, as a 6502 running on the Teensy would have to in order to race the
+     3                          ; beam. A 6510 manages one register store in four cycles at best.
+     4                          ;
+     5                          ; Launch it with the Special IO set to Debug (TR+ only): IOH_Debug's routine FTRaceRoutine + mode
+     6                          ; holds the C64 for 10 s, counts bus cycles from the cycle $D012 turns 250, and writes the mode's
+     7                          ; register on every cycle BA leaves to it:
+     8                          ;   1 border bars     $D020, display blanked, so no badlines: color = cycle & 15
+     9                          ;   2 background bars $D021 over a screen of spaces: the same bars, with BA's badlines in them
+    10                          ;   3 border checker  $D020, display blanked: black and white, alternating each cycle and line
+    11                          ;   4 reads only      no writes: the count and its checks alone, the control
+    12                          ; Then it prints what the TR counted: the frame's shape, the frames run, sync slips (frames whose
+    13                          ; $D012 check was off), late cycles (a Phi2 edge the loop missed), and the last frame's writes and
+    14                          ; the cycles BA took. The TR prints the same line on Serial.
+    15                          
+    16                             !cpu 6510
+    17                          
+    18                          CHROUT   = $ffd2
+    19                          GETIN    = $ffe4
+    20                          LINPRT   = $bdcd       ; prints A (high) / X (low) as an unsigned decimal
+    21                          
+    22                          FTCommand = $def0      ; W: command, R: status
+    23                          FTRoutine = $def1
+    24                          FTIdent   = $deff
+    25                          
+    26                          CmdRoutine  = 3
+    27                          StBusy      = 1
+    28                          StDone      = 2
+    29                          StNoRaster  = 8
+    30                          RaceRoutine = 11       ; IOH_Debug's FTRaceRoutine
+    31                          Modes       = 4
+    32                          ModeBack    = 1        ; the one mode that leaves the display on
+    33                          Results     = $c000    ; IOH_Debug's FTRaceResults, 16 bytes
+    34                          ResultsLen  = 16
+    35                          ResLines    = 2        ; offsets of the words in Results
+    36                          NumFields   = 6
+    37                          
+    38                          Ptr      = $fb
+    39                          
+    40                             * = $0801
+    41  0801 0b08                  !word BasicEnd
+    42  0803 ea07                  !word 2026
+    43  0805 9e                    !byte $9e
+    44  0806 32                    !byte (SysAddress/1000)+$30
+    45  0807 30                    !byte ((SysAddress/100)%10)+$30
+    46  0808 36                    !byte ((SysAddress/10)%10)+$30
+    47  0809 31                    !byte SysAddress%10+$30
+    48  080a 00                    !byte $00
+    49                          BasicEnd
+    50  080b 0000                  !word $0000
+    51                          
+    52                          SysAddress
+    53  080d adffde                lda FTIdent
+    54  0810 c946                  cmp #'F'
+    55  0812 f007                  beq Menu
+    56  0814 a980                  lda #<MsgNoTR
+    57  0816 a009                  ldy #>MsgNoTR
+    58  0818 4c5509                jmp PrintMsg
+    59                          
+    60                          Menu
+    61  081b a9b6                  lda #<MsgMenu
+    62  081d a009                  ldy #>MsgMenu
+    63  081f 205509                jsr PrintMsg
+    64  0822 20e4ff             -  jsr GETIN
+    65  0825 f0fb                  beq -
+    66  0827 c951                  cmp #$51               ; Q
+    67  0829 d001                  bne +
+    68  082b 60                    rts
+    69  082c 38                 +  sec
+    70  082d e931                  sbc #'1'
+    71  082f c904                  cmp #Modes
+    72  0831 b0ef                  bcs -
+    73  0833 8d6e0b                sta Mode
+    74                          
+    75  0836 a20f                  ldx #ResultsLen - 1    ; nothing left over from a run that wrote none
+    76  0838 a900                  lda #0
+    77  083a 9d00c0             -  sta Results,x
+    78  083d ca                    dex
+    79  083e 10fa                  bpl -
+    80                          
+    81  0840 ad11d0                lda $d011
+    82  0843 8d710b                sta SaveD011
+    83  0846 ad15d0                lda $d015
+    84  0849 8d720b                sta SaveD015
+    85  084c ad20d0                lda $d020
+    86  084f 8d730b                sta SaveD020
+    87  0852 ad21d0                lda $d021
+    88  0855 8d740b                sta SaveD021
+    89  0858 a900                  lda #0                 ; sprites would take the bus for their fetches
+    90  085a 8d15d0                sta $d015
+    91  085d a993                  lda #147               ; a screen of spaces, so the background is all that shows
+    92  085f 20d2ff                jsr CHROUT
+    93  0862 ad6e0b                lda Mode
+    94  0865 c901                  cmp #ModeBack
+    95  0867 f00c                  beq +
+    96  0869 c903                  cmp #Modes - 1
+    97  086b f008                  beq +
+    98  086d ad11d0                lda $d011              ; blanked from the next frame: no badlines, the border everywhere
+    99  0870 29ef                  and #$ef
+   100  0872 8d11d0                sta $d011
+   101                          +
+   102  0875 a90b                  lda #RaceRoutine       ; the TR takes the bus on the command write and keeps it for the run
+   103  0877 18                    clc
+   104  0878 6d6e0b                adc Mode
+   105  087b 8df1de                sta FTRoutine
+   106  087e a903                  lda #CmdRoutine
+   107  0880 8df0de                sta FTCommand
+   108  0883 adf0de             -  lda FTCommand
+   109  0886 c901                  cmp #StBusy
+   110  0888 f0f9                  beq -
+   111  088a 8d6f0b                sta Status
+   112                          
+   113  088d ad710b                lda SaveD011
+   114  0890 8d11d0                sta $d011
+   115  0893 ad720b                lda SaveD015
+   116  0896 8d15d0                sta $d015
+   117  0899 ad730b                lda SaveD020
+   118  089c 8d20d0                sta $d020
+   119  089f ad740b                lda SaveD021
+   120  08a2 8d21d0                sta $d021
+   121                          
+   122  08a5 a967                  lda #<MsgMode
+   123  08a7 a00a                  ldy #>MsgMode
+   124  08a9 205509                jsr PrintMsg
+   125  08ac ad6e0b                lda Mode
+   126  08af 0a                    asl
+   127  08b0 aa                    tax
+   128  08b1 bd6609                lda ModeNames,x
+   129  08b4 bc6709                ldy ModeNames+1,x
+   130  08b7 205509                jsr PrintMsg
+   131  08ba ad6f0b                lda Status
+   132  08bd c902                  cmp #StDone
+   133  08bf f032                  beq Fields
+   134  08c1 c908                  cmp #StNoRaster
+   135  08c3 d01a                  bne +
+   136  08c5 a9a9                  lda #<MsgNoRaster
+   137  08c7 a00a                  ldy #>MsgNoRaster
+   138  08c9 205509                jsr PrintMsg
+   139  08cc ae02c0                ldx Results+ResLines
+   140  08cf ad03c0                lda Results+ResLines+1
+   141  08d2 20cdbd                jsr LINPRT
+   142  08d5 a9ba                  lda #<MsgNoRaster2
+   143  08d7 a00a                  ldy #>MsgNoRaster2
+   144  08d9 205509                jsr PrintMsg
+   145  08dc 4c4609                jmp Wait
+   146  08df a9cb               +  lda #<MsgStatus
+   147  08e1 a00a                  ldy #>MsgStatus
+   148  08e3 205509                jsr PrintMsg
+   149  08e6 ae6f0b                ldx Status
+   150  08e9 a900                  lda #0
+   151  08eb 20cdbd                jsr LINPRT
+   152  08ee a90d                  lda #13
+   153  08f0 20d2ff                jsr CHROUT
+   154                          
+   155                          Fields
+   156  08f3 a9d6                  lda #<MsgShape
+   157  08f5 a00a                  ldy #>MsgShape
+   158  08f7 205509                jsr PrintMsg
+   159  08fa ae02c0                ldx Results+ResLines
+   160  08fd ad03c0                lda Results+ResLines+1
+   161  0900 20cdbd                jsr LINPRT
+   162  0903 a9e8                  lda #<MsgBy
+   163  0905 a00a                  ldy #>MsgBy
+   164  0907 205509                jsr PrintMsg
+   165  090a ae01c0                ldx Results+1
+   166  090d a900                  lda #0
+   167  090f 20cdbd                jsr LINPRT
+   168  0912 a90d                  lda #13
+   169  0914 20d2ff                jsr CHROUT
+   170  0917 a900                  lda #0
+   171  0919 8d700b                sta Field
+   172  091c ae700b             -  ldx Field
+   173  091f bd7409                lda FieldMsgLo,x
+   174  0922 bc7a09                ldy FieldMsgHi,x
+   175  0925 205509                jsr PrintMsg
+   176  0928 ae700b                ldx Field
+   177  092b bc6e09                ldy FieldAt,x
+   178  092e be00c0                ldx Results,y
+   179  0931 b901c0                lda Results+1,y
+   180  0934 20cdbd                jsr LINPRT
+   181  0937 a90d                  lda #13
+   182  0939 20d2ff                jsr CHROUT
+   183  093c ee700b                inc Field
+   184  093f ad700b                lda Field
+   185  0942 c906                  cmp #NumFields
+   186  0944 d0d6                  bne -
+   187                          
+   188                          Wait
+   189  0946 a958                  lda #<MsgKey
+   190  0948 a00b                  ldy #>MsgKey
+   191  094a 205509                jsr PrintMsg
+   192  094d 20e4ff             -  jsr GETIN
+   193  0950 f0fb                  beq -
+   194  0952 4c1b08                jmp Menu
+   195                          
+   196                          PrintMsg
+   197  0955 85fb                  sta Ptr
+   198  0957 84fc                  sty Ptr+1
+   199  0959 a000                  ldy #0
+   200  095b b1fb               -  lda (Ptr),y
+   201  095d f006                  beq +
+   202  095f 20d2ff                jsr CHROUT
+   203  0962 c8                    iny
+   204  0963 d0f6                  bne -
+   205  0965 60                 +  rts
+   206                          
+   207  0966 6f0a7c0a8d0a9d0a   ModeNames  !word MsgBorderBars, MsgBackBars, MsgChecker, MsgReads
+   208  096e 0406080c0a0e       FieldAt    !byte 4, 6, 8, 12, 10, 14
+   209  0974 ecfe10223446       FieldMsgLo !byte <MsgFrames, <MsgSlips, <MsgLate, <MsgWritten, <MsgSkipped, <MsgNs
+   210  097a 0a0a0b0b0b0b       FieldMsgHi !byte >MsgFrames, >MsgSlips, >MsgLate, >MsgWritten, >MsgSkipped, >MsgNs
+   211                          
+   212  0980 4e4f205452204445...MsgNoTR    !pet "no tr debug io at $de00: set the special io to debug", 13, 0
+   213  09b6 93444d4120524143...MsgMenu    !pet 147, "dma race test: one vic write a cycle", 13, 13
+   214  09dd 3120424f52444552...           !pet "1 border bars", 13
+   215  09eb 32204241434b4752...           !pet "2 background bars (badlines in them)", 13
+   216  0a10 3320424f52444552...           !pet "3 border checker", 13
+   217  0a21 3420524541445320...           !pet "4 reads only (the control)", 13
+   218  0a3c 5120515549540d0d              !pet "q quit", 13, 13
+   219  0a44 454143482052554e...           !pet "each runs 10 s with the c64 held.", 13, 0
+   220  0a67 934d4f44453a2000   MsgMode    !pet 147, "mode: ", 0
+   221  0a6f 424f524445522042...MsgBorderBars !pet "border bars", 13, 0
+   222  0a7c 4241434b47524f55...MsgBackBars   !pet "background bars", 13, 0
+   223  0a8d 424f524445522043...MsgChecker    !pet "border checker", 13, 0
+   224  0a9d 5245414453204f4e...MsgReads      !pet "reads only", 13, 0
+   225  0aa9 4e4f205241535445...MsgNoRaster  !pet "no raster sync: ", 0
+   226  0aba 204359434c455320...MsgNoRaster2 !pet " cycles a frame", 13, 0
+   227  0acb 5452205354415455...MsgStatus  !pet "tr status ", 0
+   228  0ad6 4c494e4553205820...MsgShape   !pet "lines x cycles:  ", 0
+   229  0ae8 20582000           MsgBy      !pet " x ", 0
+   230  0aec 4652414d45533a20...MsgFrames  !pet "frames:          ", 0
+   231  0afe 53594e4320534c49...MsgSlips   !pet "sync slips:      ", 0
+   232  0b10 4c41544520435943...MsgLate    !pet "late cycles:     ", 0
+   233  0b22 5752495445532041...MsgWritten !pet "writes a frame:  ", 0
+   234  0b34 4241204359434c45...MsgSkipped !pet "ba cycles/frame: ", 0
+   235  0b46 4e53204120425553...MsgNs      !pet "ns a bus cycle:  ", 0
+   236  0b58 0d414e59204b4559...MsgKey     !pet 13, "any key for the menu", 0
+   237                          
+   238  0b6e 00                 Mode     !byte 0
+   239  0b6f 00                 Status   !byte 0
+   240  0b70 00                 Field    !byte 0
+   241  0b71 00                 SaveD011 !byte 0
+   242  0b72 00                 SaveD015 !byte 0
+   243  0b73 00                 SaveD020 !byte 0
+   244  0b74 00                 SaveD021 !byte 0
