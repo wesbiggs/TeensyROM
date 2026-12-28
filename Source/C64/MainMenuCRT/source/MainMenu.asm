@@ -1013,8 +1013,8 @@ PrgLoaderSize
 ;KERNAL back and asks (rwRegScratch nonzero) for a probe of the serial bus, done here with the C64's own KERNAL, so the
 ;program finds the right numbers in $DE16/$DE17 from its first instruction. Each number from 8 up that no drive answers
 ;is offered with another PreStart (rwRegScratch = the number); the answer is how many drives still wait. $ff: none left.
-;(teensyrom-tdrive's tests/menuprobe_vice.py runs this routine in VICE and tests/test_menuprobe.py in py65, from here, comment to
-;TDriveDataUp's rts; its docs/DESIGN.md 37 and 72)
+;(tools/c64/tdrive-menuprobe-run.test.mjs runs this routine on the host 6502, and teensyrom-tdrive's tests/menuprobe_vice.py in
+;VICE, from here, comment to TDriveDataUp's rts; teensyrom-tdrive's docs/DESIGN.md 37 and 72)
 ;A DATA line still low before the LISTEN is a stuck bus (docs/DESIGN.md 72): the KERNAL's LISTEN would wait for good, so the
 ;number is offered as free at once, with $40 added so the firmware can say why on its serial port.
 TDriveProbe:
