@@ -278,7 +278,7 @@ int main(int argc, char **argv)
    printf("},\"dmaBytes\":%llu,\"busReads\":%llu,\"busWrites\":%llu,", (unsigned long long)DmaBytes,
           (unsigned long long)EmuBenchC64.Reads, (unsigned long long)EmuBenchC64.Writes);
    printf("\"reuTransfers\":%u,\"reuBytes\":%u,\"results\":[", TeensyCPUReu.Transfers, TeensyCPUReu.Bytes);
-   for (int i = 0; i < 18; i++) printf("%s%u", i ? "," : "", BasicEmu.Ram[0x340 + i]);
+   for (int i = 0; i < 28; i++) printf("%s%u", i ? "," : "", BasicEmu.Ram[0x340 + i]);
    printf("],");
    printf("\"basicEnd\":%u,\"bitmap\":%u,\"hostSeconds\":%.3f}\n", BasicEmu.Ram[0x2d] | BasicEmu.Ram[0x2e] << 8,
           EmuBenchChecksum(0x2000, 0x3f3f), Host);

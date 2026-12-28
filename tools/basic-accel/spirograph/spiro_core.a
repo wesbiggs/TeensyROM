@@ -627,6 +627,12 @@ drawcurve:
         ora BITS,x
         sta (PTR),y
 }
+!ifdef POLLHOOK {   ; the includer sets POLLHOOK to 1 and POLLAT to the routine
+        dec POLLCNT         ; the includer's routine every so many points; it may use A X Y, and
+        bne +               ; set CNT to 1 to end the curve at this point
+        jsr POLLAT
++
+}
         clc
         lda PH1
         adc ST1
