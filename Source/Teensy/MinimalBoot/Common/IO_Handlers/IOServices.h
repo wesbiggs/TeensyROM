@@ -376,19 +376,19 @@ struct stcIOSRow
 static const stcIOSSetting IOSSettings[] =
 {
    { 0, 0, "Off" }, { mioMIDI, miocMIDIDatel, "Datel/Siel" }, { mioMIDI, miocMIDISequential, "Sequential" },
-      { mioMIDI, miocMIDIPassport, "Passport/Sent" }, { mioMIDI, miocMIDINamesoftIRQ, "Namesoft IRQ" },   //  0 h MIDI
-   { 0, 0, "Off" }, { mioSwiftLink, miocSwiftNoWeb, "On" }, { mioSwiftLink, 0, "Web" },                   //  5 i SwiftLink: On is
+      { mioMIDI, miocMIDIPassport, "Passport/Sent" }, { mioMIDI, miocMIDINamesoftIRQ, "Namesoft IRQ" },   //  0 b MIDI
+   { 0, 0, "Off" }, { mioSwiftLink, miocSwiftNoWeb, "On" }, { mioSwiftLink, 0, "Web" },                   //  5 c SwiftLink: On is
    //    a terminal without the browser (a 64 KB queue), Web adds ATBROWSE and its 320 KB queue
-   { 0, 0, "Off" }, { mioREU, 0, "On" },                                                                  //  8 j REU (no size: it
+   { 0, 0, "Off" }, { mioREU, 0, "On" },                                                                  //  8 d REU (no size: it
    //    takes what RAM the rest of the set leaves, up to 512 KB, and upstream PR 135's /reu.cfg can set it too)
-   { 0, 0, "Off" }, { mioGeoRAM, 0, "On" },                                                               // 10 k GeoRAM
-   { 0, 0, "Off" }, { mioKernalReplace, 0, "On" },                                                        // 12 l Kernal Replace
-   { 0, 0, "Off" },                                                                                       // 14 m TDrive: reserved
-   { 0, 0, "Off" }, { mioDebug, 0, "On" },                                                                // 15 n Debug
-   { 0, 0, "Off" }, { mioUSBMouse, 0, "On" },                                                             // 17 o USB Mouse In
-   { 0, 0, "Hide" }, { 0, miocAllowUntested, "Allow" },                                                   // 19 p untested sets
-   { 0, 0, "Off" }, { mioUSBKbdOut, 0, "On" },                                                            // 21 u USB Keyboard Out
-   { 0, 0, "Off" }, { mioLightPen, 0, "On" },                                                             // 23 s USB Light Pen
+   { 0, 0, "Off" }, { mioGeoRAM, 0, "On" },                                                               // 10 e GeoRAM
+   { 0, 0, "Off" }, { mioKernalReplace, 0, "On" },                                                        // 12 g Kernal Replace
+   { 0, 0, "Off" },                                                                                       // 14 h TDrive: reserved
+   { 0, 0, "Off" }, { mioDebug, 0, "On" },                                                                // 15 i Debug
+   { 0, 0, "Off" }, { mioUSBMouse, 0, "On" },                                                             // 17 f USB Mouse In
+   { 0, 0, "Hide" }, { 0, miocAllowUntested, "Allow" },                                                   // 19 r untested sets
+   { 0, 0, "Off" }, { mioUSBKbdOut, 0, "On" },                                                            // 21 q USB Keyboard Out
+   { 0, 0, "Off" }, { mioLightPen, 0, "On" },                                                             // 23 u USB Light Pen
 };
 
 static const stcIOSRow IOSRows[mrowNum] =   // in RegMultiIORows order
