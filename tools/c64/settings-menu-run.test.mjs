@@ -51,7 +51,7 @@ test('the TR+ page: Special IO Off greys the rows and keeps them, and b-i step t
   assert.deepEqual([sim.mask, field(sim, 14, 29)], [4 | 16 | 32 | 512 | 1024, 'On '], 'q: USB Keyboard Out joins the set');
   assert.equal(sim.press('q'), 'idle');
   assert.deepEqual([sim.mask, field(sim, 14, 29)], [4 | 16 | 32 | 512, 'Off'], 'and leaves it');
-  assert.match(sim.screen()[17], /^ {4}.t. {3}TDrive KERNAL DMA: Off$/);
+  assert.match(sim.screen()[17], /^ {4}.t. {10}TDrive DMA: Off$/);
   assert.equal(sim.press('t'), 'idle');
   assert.deepEqual([sim.mask, sim.cfg, field(sim, 17, 29)], [4 | 16 | 32 | 512, 0x8000 | 0x40, 'On '], 't: TDrive KERNAL by DMA');
   assert.equal(sim.press('A'), 'idle');
@@ -72,7 +72,7 @@ test('the TR page offers GeoRAM and the TDrive agent, not the REU, TDrive KERNAL
   for (const k of ['h', 'q']) assert.equal(sim.press(k), 'idle');
   assert.deepEqual([sim.mask, field(sim, 14, 29)], [1024, 'On '], 'USB Keyboard Out runs on the TR too');
   assert.equal(sim.press('t'), 'idle');
-  assert.deepEqual([sim.cfg, field(sim, 17, 29)], [0, '-- '], 'no TDrive KERNAL DMA on the TR');
+  assert.deepEqual([sim.cfg, field(sim, 17, 29)], [0, '-- '], 'no TDrive DMA on the TR');
 });
 
 // The User Interface/other settings have a page of their own, next after TeensyROM General.

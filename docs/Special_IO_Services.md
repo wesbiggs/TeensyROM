@@ -14,7 +14,7 @@ Prototype. Special IO is now **On** or **Off**. While it is On, the services pic
     ▐q▌    USB Keyboard Out: Off
     ▐r▌  Untested IO combos: Hide
   ▐s/S▌        TR+ REU Size: Auto
-    ▐t▌   TDrive KERNAL DMA: Off
+    ▐t▌          TDrive DMA: Off
 ```
 
 - **a** (or **A**) switches Special IO On or Off. Off runs no Special IO; the rows below turn dark grey but keep their settings, so On brings them back.
@@ -26,7 +26,7 @@ Prototype. Special IO is now **On** or **Off**. While it is On, the services pic
 - Debug logs the IO accesses as before and answers none, so it runs beside anything. Its USB MIDI monitor stays off while MIDI is on, since both use the USB MIDI ports.
 - **q** (USB Keyboard Out) is Off or On: the C64 types on whatever the TeensyROM's micro-USB port is plugged into ([USB_Keyboard.md](USB_Keyboard.md)). Its registers sit in the REU's repeats, so it goes beside any set, but beside another service it is an untested set until one has been run on hardware. An Arduino IDE build has no keyboard USB type, so there the row shows `--`.
 
-- **t** (TDrive KERNAL DMA, TR+) is Off or On. On, TDrive KERNAL writes each LOAD into C64 RAM by DMA, 2 KB at a time, and SAVE and VERIFY read it the same way. Off, every part goes through the 128-byte window, which is slower but never halts the CPU (a DMA part halts it for about 2.5 ms). It is a cfg bit, kept while TDrive is Off or runs as the agent, which keeps its own DMA as before. On a TR the row shows `--`.
+- **t** (TDrive DMA, TR+) is Off or On. On, TDrive (its KERNAL, or the agent) writes each LOAD into C64 RAM by DMA, 2 KB at a time, and SAVE and VERIFY read it the same way. Off, every part goes through the 128-byte window, which is slower but never halts the CPU (a DMA part halts it for about 2.5 ms). It is a cfg bit, kept while TDrive is Off. On a TR the row shows `--`.
 
 The firmware sends the twelve fields (`rsstMultiIO`); the page holds the keys and labels.
 

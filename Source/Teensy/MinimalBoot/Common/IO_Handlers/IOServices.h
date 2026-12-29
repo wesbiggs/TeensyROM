@@ -356,7 +356,7 @@ static inline bool IOS_Allowed(IOSMask Mask, IOSCfg Cfg)
 }
 
 // ---- The settings page's rows ------------------------------------------------------------------------------------------------
-// One row each (RegMultiIORows; keys b-i, q, r and t); r and t are rows of a cfg bit only (untested sets: Hide or Allow; TDrive KERNAL DMA). A row steps through its settings: Off, then each way of running its service. A
+// One row each (RegMultiIORows; keys b-i, q, r and t); r and t are rows of a cfg bit only (untested sets: Hide or Allow; TDrive DMA). A row steps through its settings: Off, then each way of running its service. A
 // setting is the row's bits in the set and its bits in the cfg byte (the MIDI type). A key steps to the next setting
 // that fits with the rest of the set (Off always does); the page shows "--" for a row that is Off with no other setting that fits.
 struct stcIOSSetting
@@ -397,7 +397,7 @@ static const stcIOSSetting IOSSettings[] =
    { 0, 0, "Hide" }, { 0, miocAllowUntested, "Allow" },                                                   // 21 r untested sets
    { 0, 0, "Off" }, { mioUSBKbdOut, 0, "On" },                                                            // 23 q USB Keyboard Out
 #ifdef Fab04_TDrive
-   { 0, 0, "Off" }, { 0, miocTDriveDMA, "On" },                                                           // 25 t TDrive KERNAL DMA:
+   { 0, 0, "Off" }, { 0, miocTDriveDMA, "On" },                                                           // 25 t TDrive DMA:
    //    a cfg bit only, kept while TDrive is Off or runs as the agent, which never uses it
 #else
    { 0, 0, "Off" },                                                                                       // 25 d: the TR has no

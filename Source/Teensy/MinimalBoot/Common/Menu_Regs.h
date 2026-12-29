@@ -212,7 +212,7 @@ enum RegMultiIOCfgMasks  // eepAdMultiIOCfg1 (bits 0-7) and eepAdMultiIOCfg2 (bi
    miocSwiftNoWeb      = 0x0008,     //    a terminal without the browser (ATBROWSE) and its 64 KB queue; clear: Turbo/Modem with it
    miocTDriveMask      = 0x00E0,     // TDrive (0x80 reserved):
    miocTDriveAgent     = 0x0020,     //    always run the agent on a C64; clear: its KERNAL where that can run
-   miocTDriveDMA       = 0x0040,     //    TDrive KERNAL LOADs, SAVEs and VERIFYs by DMA (TR+); clear: through its 128-byte window
+   miocTDriveDMA       = 0x0040,     //    TDrive LOADs, SAVEs and VERIFYs by DMA (TR+; its KERNAL and the agent); clear: through its 128-byte window
    miocRAMSizeMask     = 0x0F00,     // REU / GeoRAM size: 0 autosize (what RAM the rest of the set leaves), 7-14 (0x0700-0x0E00)
    miocRAMSizeShift    = 8,          //    128 KB-16 MB, 2^(10+value) bytes; 1-6 and 15 unused
    miocAllowUntested   = 0x8000,     // offer and run sets that fit but no one has tested on hardware (IOS_Allowed); Wes's layout
@@ -231,7 +231,7 @@ enum RegMultiIORows  // wRegMultiIOToggle: the rows of the settings page; its ke
    mrowUSBMouse        = 7,          // f  USB Mouse In: Off, On
    mrowUntested        = 8,          // r  Hide, Allow: sets that fit but aren't tested (miocAllowUntested)
    mrowUSBKbdOut       = 9,          // q  USB Keyboard Out: Off, On
-   mrowTDriveDMA       = 10,         // t  TDrive KERNAL DMA: Off, On (miocTDriveDMA; the TR: none)
+   mrowTDriveDMA       = 10,         // t  TDrive DMA: Off, On (miocTDriveDMA; the TR: none)
    mrowNum             = 11,
 };
 

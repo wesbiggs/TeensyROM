@@ -156,7 +156,7 @@ test('with untested sets allowed, each row steps through its settings, skipping 
     assert.deepEqual(stepsAny(board, SWIFT | MOUSE, NOWEB, ROW.kbdout, 1), [`${SWIFT | MOUSE | KBDOUT} ${NOWEB}`],
       'and runs beside a set: it takes IO2 $0B-$0E, in the REU\'s repeats');
   }
-  assert.deepEqual(stepsAny('tr-plus', 0, 0, ROW.dma, 2), [`0 ${TDMA}`, '0 0'], 'TDrive KERNAL DMA (t): a cfg bit, Off or On');
+  assert.deepEqual(stepsAny('tr-plus', 0, 0, ROW.dma, 2), [`0 ${TDMA}`, '0 0'], 'TDrive DMA (t): a cfg bit, Off or On');
   assert.deepEqual(stepsAny('tr-plus', TDRIVE | SWIFT, NOWEB, ROW.dma, 1), [`${TDRIVE | SWIFT} ${NOWEB | TDMA}`], 'and leaves the set alone');
   assert.deepEqual(stepsAny('tr', 0, 0, ROW.dma, 1), ['0 0'], 'the TR has no TDrive KERNAL');
   assert.deepEqual(run('tr-plus', [`saved ${TDRIVE} 0 ${TDMA} 0`]), [`${TDRIVE} ${TDMA}`], 'the DMA bit is saved in Cfg1');

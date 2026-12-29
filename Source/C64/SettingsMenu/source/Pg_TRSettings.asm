@@ -73,7 +73,7 @@ ShowTRSettings:
    +MultiIOField 5, 34  ;f USB Mouse In
    +MultiIOField 15, 29 ;r untested sets: Hide / Allow
    +MultiIOField 14, 29 ;q USB Keyboard Out
-   +MultiIOField 17, 29 ;t TDrive KERNAL DMA
+   +MultiIOField 17, 29 ;t TDrive DMA
    lda TblEscC+EscNameColor
    sta $0286  ;set text color back
 
@@ -133,7 +133,7 @@ StepMultiIORow
    lda #mrowUntested
    jmp StepMultiIORow
 
-+  cmp #'t'  ;t: step the TDrive KERNAL DMA row of the Multi IO set (a cfg bit: Off / On)
++  cmp #'t'  ;t: step the TDrive DMA row of the Multi IO set (a cfg bit: Off / On)
    bne +
    lda #mrowTDriveDMA
    jmp StepMultiIORow
@@ -216,7 +216,7 @@ MsgTRSettings:
    !tx EscC,EscArgSpaces+4, EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "q",   ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, "    USB Keyboard Out:", ChrReturn
    !tx EscC,EscArgSpaces+4, EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "r",   ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, "  Untested IO combos:", ChrReturn
    !tx EscC,EscArgSpaces+2, EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "s/S", ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, "        TR+ REU Size:", ChrReturn
-   !tx EscC,EscArgSpaces+4, EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "t",   ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, "   TDrive KERNAL DMA:", ChrReturn
+   !tx EscC,EscArgSpaces+4, EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "t",   ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, "          TDrive DMA:", ChrReturn
    ;User Interface/other settings: their own page (Pg_UserInterface.asm)
    !tx 0
 
