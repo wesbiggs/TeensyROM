@@ -378,26 +378,26 @@ struct stcIOSRow
 static const stcIOSSetting IOSSettings[] =
 {
    { 0, 0, "Off" }, { mioMIDI, miocMIDIDatel, "Datel/Siel" }, { mioMIDI, miocMIDISequential, "Sequential" },
-      { mioMIDI, miocMIDIPassport, "Passport/Sent" }, { mioMIDI, miocMIDINamesoftIRQ, "Namesoft IRQ" },   //  0 h MIDI
-   { 0, 0, "Off" }, { mioSwiftLink, miocSwiftNoWeb, "On" }, { mioSwiftLink, 0, "Web" },                   //  5 i SwiftLink: On is
+      { mioMIDI, miocMIDIPassport, "Passport/Sent" }, { mioMIDI, miocMIDINamesoftIRQ, "Namesoft IRQ" },   //  0 b MIDI
+   { 0, 0, "Off" }, { mioSwiftLink, miocSwiftNoWeb, "On" }, { mioSwiftLink, 0, "Web" },                   //  5 c SwiftLink: On is
    //    a terminal without the browser (a 64 KB queue), Web adds ATBROWSE and its 320 KB queue
-   { 0, 0, "Off" }, { mioREU, 0, "On" },                                                                  //  8 j REU (no size: it
+   { 0, 0, "Off" }, { mioREU, 0, "On" },                                                                  //  8 d REU (no size: it
    //    takes what RAM the rest of the set leaves, up to 512 KB, and upstream PR 135's /reu.cfg can set it too)
-   { 0, 0, "Off" }, { mioGeoRAM, 0, "On" },                                                               // 10 k GeoRAM
-   { 0, 0, "Off" }, { mioKernalReplace, 0, "On" },                                                        // 12 l Kernal Replace
+   { 0, 0, "Off" }, { mioGeoRAM, 0, "On" },                                                               // 10 e GeoRAM
+   { 0, 0, "Off" }, { mioKernalReplace, 0, "On" },                                                        // 12 g Kernal Replace
 #ifdef Fab04_TDrive
-   { 0, 0, "Off" }, { mioTDrive, 0, "Auto" }, { mioTDrive, miocTDriveAgent, "Agent" },                    // 14 m TDrive: Auto is
+   { 0, 0, "Off" }, { mioTDrive, 0, "Auto" }, { mioTDrive, miocTDriveAgent, "Agent" },                    // 14 h TDrive: Auto is
    //    its KERNAL, or the agent beside Kernal Replace or in a C128 launch (IOS_Run)
 #else
-   { 0, 0, "Off" }, { mioTDrive, 0, "Agent" }, { mioTDrive, miocTDriveAgent, "Agent" },                   // 14 m TDrive: the TR
+   { 0, 0, "Off" }, { mioTDrive, 0, "Agent" }, { mioTDrive, miocTDriveAgent, "Agent" },                   // 14 h TDrive: the TR
    //    runs the agent either way, and its row has the first two
 #endif
-   { 0, 0, "Off" }, { mioDebug, 0, "On" },                                                                // 17 n Debug
-   { 0, 0, "Off" }, { mioUSBMouse, 0, "On" },                                                             // 19 o USB Mouse In
-   { 0, 0, "Hide" }, { 0, miocAllowUntested, "Allow" },                                                   // 21 p untested sets
-   { 0, 0, "Off" }, { mioUSBKbdOut, 0, "On" },                                                            // 23 u USB Keyboard Out
+   { 0, 0, "Off" }, { mioDebug, 0, "On" },                                                                // 17 i Debug
+   { 0, 0, "Off" }, { mioUSBMouse, 0, "On" },                                                             // 19 f USB Mouse In
+   { 0, 0, "Hide" }, { 0, miocAllowUntested, "Allow" },                                                   // 21 r untested sets
+   { 0, 0, "Off" }, { mioUSBKbdOut, 0, "On" },                                                            // 23 q USB Keyboard Out
 #ifdef Fab04_TDrive
-   { 0, 0, "Off" }, { 0, miocTDriveDMA, "On" },                                                           // 25 d TDrive KERNAL DMA:
+   { 0, 0, "Off" }, { 0, miocTDriveDMA, "On" },                                                           // 25 t TDrive KERNAL DMA:
    //    a cfg bit only, kept while TDrive is Off or runs as the agent, which never uses it
 #else
    { 0, 0, "Off" },                                                                                       // 25 d: the TR has no
