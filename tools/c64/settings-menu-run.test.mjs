@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Runs the Settings menu from its committed header on the host 6502 with a mocked TeensyROM (settings-sim.mjs) and checks the
 // Special IO rows on the TeensyROM General page: each setting prints next to its key, a switches Special IO On and Off and Off
-// greys the rows but keeps them, h-p, u and d step a row, and the menu stays on its page, on the TR and the TR+.
+// greys the rows but keeps them, b-i, q, r and t step a row, and the menu stays on its page, on the TR and the TR+.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { commandExists } from '../lib/toolchain.mjs';
@@ -20,40 +20,40 @@ function page(board) {
   return sim;
 }
 
-// rows 5-9, the settings at columns 14 and 34, then u, p and d at column 29
+// rows 5-9, the settings at columns 14 and 34, then q, r and t at column 29
 const rows = (sim) => ({
   special: field(sim, 5, 14), midi: field(sim, 6, 14, 13), swift: field(sim, 7, 14), reu: field(sim, 8, 14),
   georam: field(sim, 9, 14), krepl: field(sim, 7, 34), tdrive: field(sim, 8, 34, 6), debug: field(sim, 9, 34), mouse: field(sim, 5, 34),
   kbdout: field(sim, 14, 29), untested: field(sim, 15, 29, 5), dma: field(sim, 17, 29),
 });
 
-test('the TR+ page: Special IO Off greys the rows and keeps them, and h-p step them while it is On', { skip }, () => {
+test('the TR+ page: Special IO Off greys the rows and keeps them, and b-i step them while it is On', { skip }, () => {
   const sim = page('tr-plus');
-  assert.match(sim.screen()[5], /^.a.Special IO:Off .o.USB Mouse In:Off$/);
-  assert.match(sim.screen()[7], /^.i. SwiftLink:Off .l. Kernal Repl:Off$/);
-  assert.match(sim.screen()[8], /^.j.       REU:Off .m.      TDrive:Off/);
-  assert.match(sim.screen()[14], /^ {4}.u. {4}USB Keyboard Out: Off$/);
-  assert.match(sim.screen()[15], /^ {4}.p.  Untested IO combos: Hide$/);
+  assert.match(sim.screen()[5], /^.a.Special IO:Off .f.USB Mouse In:Off$/);
+  assert.match(sim.screen()[7], /^.c. SwiftLink:Off .g. Kernal Repl:Off$/);
+  assert.match(sim.screen()[8], /^.d.       REU:Off .h.      TDrive:Off/);
+  assert.match(sim.screen()[14], /^ {4}.q. {4}USB Keyboard Out: Off$/);
+  assert.match(sim.screen()[15], /^ {4}.r.  Untested IO combos: Hide$/);
   assert.equal(sim.color(6, 14), DRKGREY);
-  assert.equal(sim.press('j'), 'idle');
+  assert.equal(sim.press('d'), 'idle');
   assert.equal(sim.mask, 0, 'nothing changes while Special IO is Off');
   assert.equal(sim.press('a'), 'idle');
   assert.ok(sim.on);
   assert.notEqual(sim.color(6, 14), DRKGREY);
-  for (const k of ['j', 'm', 'o', 'u']) assert.equal(sim.press(k), 'idle');
+  for (const k of ['d', 'h', 'f', 'q']) assert.equal(sim.press(k), 'idle');
   assert.deepEqual([sim.mask, sim.cfg, field(sim, 5, 34), field(sim, 14, 29)], [4 | 32, 0, '-- ', '-- '],
     'the REU, the KERNAL, and the mouse or USB Keyboard Out beside them, are untested');
-  for (const k of ['p', 'l', 'o', 'h']) assert.equal(sim.press(k), 'idle');
+  for (const k of ['r', 'g', 'f', 'b']) assert.equal(sim.press(k), 'idle');
   assert.deepEqual([sim.mask, sim.cfg], [4 | 16 | 32 | 512, 0x8000], 'untested sets allowed (the top bit of the second cfg byte): Kernal Replace and the mouse join');
   assert.deepEqual(rows(sim), { special: 'On ', midi: '--           ', swift: 'Off', reu: 'On ', georam: '-- ', krepl: 'On ',
     tdrive: 'Auto  ', debug: 'Off', mouse: 'On ', kbdout: 'Off', untested: 'Allow', dma: 'Off' });
-  assert.equal(sim.press('u'), 'idle');
-  assert.deepEqual([sim.mask, field(sim, 14, 29)], [4 | 16 | 32 | 512 | 1024, 'On '], 'u: USB Keyboard Out joins the set');
-  assert.equal(sim.press('u'), 'idle');
+  assert.equal(sim.press('q'), 'idle');
+  assert.deepEqual([sim.mask, field(sim, 14, 29)], [4 | 16 | 32 | 512 | 1024, 'On '], 'q: USB Keyboard Out joins the set');
+  assert.equal(sim.press('q'), 'idle');
   assert.deepEqual([sim.mask, field(sim, 14, 29)], [4 | 16 | 32 | 512, 'Off'], 'and leaves it');
-  assert.match(sim.screen()[17], /^ {4}.d. {3}TDrive KERNAL DMA: Off$/);
-  assert.equal(sim.press('d'), 'idle');
-  assert.deepEqual([sim.mask, sim.cfg, field(sim, 17, 29)], [4 | 16 | 32 | 512, 0x8000 | 0x40, 'On '], 'd: TDrive KERNAL by DMA');
+  assert.match(sim.screen()[17], /^ {4}.t. {3}TDrive KERNAL DMA: Off$/);
+  assert.equal(sim.press('t'), 'idle');
+  assert.deepEqual([sim.mask, sim.cfg, field(sim, 17, 29)], [4 | 16 | 32 | 512, 0x8000 | 0x40, 'On '], 't: TDrive KERNAL by DMA');
   assert.equal(sim.press('A'), 'idle');
   assert.ok(!sim.on);
   assert.deepEqual([sim.mask, field(sim, 8, 14), sim.color(8, 14)], [4 | 16 | 32 | 512, 'On ', DRKGREY]);
@@ -64,14 +64,14 @@ test('the TR page offers GeoRAM and the TDrive agent, not the REU, TDrive KERNAL
   const sim = page('tr');
   assert.equal(sim.press('a'), 'idle');
   assert.deepEqual([field(sim, 8, 14), field(sim, 9, 14), field(sim, 7, 34)], ['-- ', 'Off', '-- ']);
-  for (const k of ['j', 'l', 'k']) assert.equal(sim.press(k), 'idle');
+  for (const k of ['d', 'g', 'e']) assert.equal(sim.press(k), 'idle');
   assert.equal(sim.mask, 8);
   assert.equal(field(sim, 9, 14), 'On ');
-  for (const k of ['k', 'm']) assert.equal(sim.press(k), 'idle');
+  for (const k of ['e', 'h']) assert.equal(sim.press(k), 'idle');
   assert.deepEqual([sim.mask, field(sim, 8, 34, 6)], [32, 'Agent '], 'one TDrive bit, the agent on the TR');
-  for (const k of ['m', 'u']) assert.equal(sim.press(k), 'idle');
+  for (const k of ['h', 'q']) assert.equal(sim.press(k), 'idle');
   assert.deepEqual([sim.mask, field(sim, 14, 29)], [1024, 'On '], 'USB Keyboard Out runs on the TR too');
-  assert.equal(sim.press('d'), 'idle');
+  assert.equal(sim.press('t'), 'idle');
   assert.deepEqual([sim.cfg, field(sim, 17, 29)], [0, '-- '], 'no TDrive KERNAL DMA on the TR');
 });
 

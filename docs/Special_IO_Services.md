@@ -5,27 +5,28 @@ Prototype. Special IO is now **On** or **Off**. While it is On, the services pic
 ## On the settings page
 
 ```
-▐a▌Special IO:On  ▐o▌USB Mouse In:Off
-▐h▌      MIDI:Passport/Sent
-▐i▌ SwiftLink:On  ▐l▌ Kernal Repl:Off
-▐j▌       REU:--  ▐m▌      TDrive:Auto
-▐k▌    GeoRAM:--  ▐n▌       Debug:Off
+▐a▌Special IO:On  ▐f▌USB Mouse In:Off
+▐b▌      MIDI:Passport/Sent
+▐c▌ SwiftLink:On  ▐g▌ Kernal Repl:Off
+▐d▌       REU:--  ▐h▌      TDrive:Auto
+▐e▌    GeoRAM:--  ▐i▌       Debug:Off
 
-    ▐u▌    USB Keyboard Out: Off
-    ▐p▌  Untested IO combos: Hide
-  ▐q/Q▌        TR+ REU Size: Auto
-    ▐d▌   TDrive KERNAL DMA: Off
+    ▐q▌    USB Keyboard Out: Off
+    ▐r▌  Untested IO combos: Hide
+  ▐s/S▌        TR+ REU Size: Auto
+    ▐t▌   TDrive KERNAL DMA: Off
 ```
 
 - **a** (or **A**) switches Special IO On or Off. Off runs no Special IO; the rows below turn dark grey but keep their settings, so On brings them back.
-- **h-p**, **u** and **d** step one row to its next setting: MIDI Off, Datel/Siel, Sequential, Passport/Sent, Namesoft IRQ; SwiftLink Off, On (a terminal), Web (with the browser); the REU Off and On (its size is the saved one, autosize unless set otherwise, so the page names none); TDrive Off, Auto (its KERNAL, or the agent beside Kernal Replace), Agent (always the agent on a C64); the rest Off and On. A setting that can't run beside the rest, or that would leave a set no one has tested while untested sets are hidden, is skipped, and `--` marks a row with no setting but Off that is offered. Each step is saved. While Special IO is Off, h-p, u and d change nothing.
-- **p** (Untested IO combos) is Hide or Allow: whether sets that fit but haven't been run on hardware are offered (see Tested sets below). Hide while the set is an untested one clears it.
+- **b-i**, **q** and **t** step one row to its next setting: MIDI Off, Datel/Siel, Sequential, Passport/Sent, Namesoft IRQ; SwiftLink Off, On (a terminal), Web (with the browser); the REU Off and On (its size is the saved one, autosize unless set otherwise, so the page names none); TDrive Off, Auto (its KERNAL, or the agent beside Kernal Replace), Agent (always the agent on a C64); the rest Off and On. A setting that can't run beside the rest, or that would leave a set no one has tested while untested sets are hidden, is skipped, and `--` marks a row with no setting but Off that is offered. Each step is saved. While Special IO is Off, b-i, q, r and t change nothing.
+- The services at the top take b-i, down the left column and then the right. j-p are kept for services still to come, so the rows further down start at q.
+- **r** (Untested IO combos) is Hide or Allow: whether sets that fit but haven't been run on hardware are offered (see Tested sets below). Hide while the set is an untested one clears it.
 - On a TR the REU and Kernal Replace always show `--`, and TDrive steps Off, Agent.
 - Kernal Replace still loads the file picked with Shift-K below. It and TDrive KERNAL both serve the KERNAL from the bus snoop, so beside Kernal Replace TDrive runs as the agent.
 - Debug logs the IO accesses as before and answers none, so it runs beside anything. Its USB MIDI monitor stays off while MIDI is on, since both use the USB MIDI ports.
-- **u** (USB Keyboard Out) is Off or On: the C64 types on whatever the TeensyROM's micro-USB port is plugged into ([USB_Keyboard.md](USB_Keyboard.md)). Its registers sit in the REU's repeats, so it goes beside any set, but beside another service it is an untested set until one has been run on hardware. An Arduino IDE build has no keyboard USB type, so there the row shows `--`.
+- **q** (USB Keyboard Out) is Off or On: the C64 types on whatever the TeensyROM's micro-USB port is plugged into ([USB_Keyboard.md](USB_Keyboard.md)). Its registers sit in the REU's repeats, so it goes beside any set, but beside another service it is an untested set until one has been run on hardware. An Arduino IDE build has no keyboard USB type, so there the row shows `--`.
 
-- **d** (TDrive KERNAL DMA, TR+) is Off or On. On, TDrive KERNAL writes each LOAD into C64 RAM by DMA, 2 KB at a time, and SAVE and VERIFY read it the same way. Off, every part goes through the 128-byte window, which is slower but never halts the CPU (a DMA part halts it for about 2.5 ms). It is a cfg bit, kept while TDrive is Off or runs as the agent, which keeps its own DMA as before. On a TR the row shows `--`.
+- **t** (TDrive KERNAL DMA, TR+) is Off or On. On, TDrive KERNAL writes each LOAD into C64 RAM by DMA, 2 KB at a time, and SAVE and VERIFY read it the same way. Off, every part goes through the 128-byte window, which is slower but never halts the CPU (a DMA part halts it for about 2.5 ms). It is a cfg bit, kept while TDrive is Off or runs as the agent, which keeps its own DMA as before. On a TR the row shows `--`.
 
 The firmware sends the twelve fields (`rsstMultiIO`); the page holds the keys and labels.
 
@@ -43,8 +44,8 @@ Wes's layout (Dec 22 2026). EEPROM 4235-4240 belong to MPE.TRH.
 |---|---|---|
 | 4241 | `eepAdMultiIOMask1` | $01 MIDI, $02 SwiftLink, $04 REU (TR+), $08 GeoRAM, $10 USB Mouse In, $20 TDrive; $C0 reserved |
 | 4242 | `eepAdMultiIOMask2` | $01 Debug, $02 Kernal Replace (TR+), $04 USB Keyboard Out; $F8 reserved |
-| 4243 | `eepAdMultiIOCfg1` | $07 MIDI: 0 Datel/Siel, 1 Sequential, 2 Passport/Sent, 3 Namesoft IRQ, 4-7 reserved. $18 SwiftLink: 0 Turbo/Modem with the browser, $08 no browser, $10/$18 reserved. $E0 TDrive: $20 always use the agent on a C64, $40 TDrive KERNAL by DMA (key d), $80 reserved |
-| 4244 | `eepAdMultiIOCfg2` | $0F REU / GeoRAM size: 0 autosize, 7-14 = 128 KB-16 MB (2^(10+value) bytes), 1-6 and 15 unused. $80 untested sets allowed (key p) for now, since the layout gives it no bit yet. $70 reserved |
+| 4243 | `eepAdMultiIOCfg1` | $07 MIDI: 0 Datel/Siel, 1 Sequential, 2 Passport/Sent, 3 Namesoft IRQ, 4-7 reserved. $18 SwiftLink: 0 Turbo/Modem with the browser, $08 no browser, $10/$18 reserved. $E0 TDrive: $20 always use the agent on a C64, $40 TDrive KERNAL by DMA (key t), $80 reserved |
+| 4244 | `eepAdMultiIOCfg2` | $0F REU / GeoRAM size: 0 autosize, 7-14 = 128 KB-16 MB (2^(10+value) bytes), 1-6 and 15 unused. $80 untested sets allowed (key r) for now, since the layout gives it no bit yet. $70 reserved |
 | 4245 | `eepAdTDriveSD` | $1F device number of the SD unit, 0 automatic or 8-30; $E0 reserved |
 | 4246 | `eepAdTDriveUSB` | the same for the USB unit |
 
@@ -158,7 +159,7 @@ The commands run from Multi IO's polling, after every service's own (`MIO_MboxSe
 
 ## Tested sets
 
-What fits is what could run. Only sets someone has run on hardware are offered by default (`IOS_SetStatus`: bit 0 possible, bit 1 tested; `IOS_Allowed`): no service or one, and the sets in `IOSTestedSets` for each board. Debug only logs, so it doesn't count. The TR+ list starts with the three sets TDrive 0.9.0.80/81 shipped as Special IOs of their own: TDrive KERNAL + SwiftLink, TDrive KERNAL + SwiftLink + REU, and TDrive KERNAL + REU. The TR lists single services only. With key p at Allow (`miocAllowUntested`, the top bit of `eepAdMultiIOCfg2`) every possible set is offered. The tested list holds running sets, so TDrive + SwiftLink with TDrive set to Agent is untested. The settings page, the saved set and menu launches all go by it, so a set comes apart only in tested steps (with TDrive + SwiftLink + REU, SwiftLink or the REU goes before TDrive). Add a set to the list once it has run on that board.
+What fits is what could run. Only sets someone has run on hardware are offered by default (`IOS_SetStatus`: bit 0 possible, bit 1 tested; `IOS_Allowed`): no service or one, and the sets in `IOSTestedSets` for each board. Debug only logs, so it doesn't count. The TR+ list starts with the three sets TDrive 0.9.0.80/81 shipped as Special IOs of their own: TDrive KERNAL + SwiftLink, TDrive KERNAL + SwiftLink + REU, and TDrive KERNAL + REU. The TR lists single services only. With key r at Allow (`miocAllowUntested`, the top bit of `eepAdMultiIOCfg2`) every possible set is offered. The tested list holds running sets, so TDrive + SwiftLink with TDrive set to Agent is untested. The settings page, the saved set and menu launches all go by it, so a set comes apart only in tested steps (with TDrive + SwiftLink + REU, SwiftLink or the REU goes before TDrive). Add a set to the list once it has run on that board.
 
 ## How Multi IO runs
 

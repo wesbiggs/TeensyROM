@@ -155,9 +155,9 @@
     * `a/A` Cycle forward/backward through available Special IO to apply when launching a PRG/CRT (see [Selecting and associating Special IO](#selecting-and-associating-special-io))
       * Current Kernal Replace file is shown **(TR+ only)** — select via `<Shift-K>` from the file browser
       * Current REU Pre-load/save file is shown **(TR+ only)** — select via `<Shift-R>` from the file browser
-    * `q/Q` Cycle forward/backward through the REU sizes **(TR+ only)**: `Auto (RAM)` (default), `128K`, `256K` or `512K` in RAM, `1MB` to `16MB` on the SD card
+    * `s/S` Cycle forward/backward through the REU sizes **(TR+ only)**: `Auto (RAM)` (default), `128K`, `256K` or `512K` in RAM, `1MB` to `16MB` on the SD card
       * An REU on the SD card changes the REU file itself as the C64 runs, writes to the card, and is **not REU cycle compliant**: see [REU size, and REUs larger than RAM](REU_SD.md)
-  * Special IO: `p` shows or hides combinations of services that haven't been run on hardware (see [Special IO: services side by side](Special_IO_Services.md))
+  * Special IO: `b`-`i` and `q` set the services that run together while Special IO is On, `t` sets TDrive KERNAL DMA **(TR+ only)**, and `r` shows or hides combinations of services that haven't been run on hardware (see [Special IO: services side by side](Special_IO_Services.md))
 
 ### 3. Config: User Interface/other
   * `a` Cycle Serial device connected to USB Host Port: None, [NFC Reader](NFC_Loader.md), or [TR Controller](https://github.com/SensoriumEmbedded/TeensyROMControl)
