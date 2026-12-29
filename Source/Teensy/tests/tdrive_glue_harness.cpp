@@ -1370,15 +1370,17 @@ int main(int argc, char **argv)
     }
 
 #ifdef Fab04_TDriveDMALoad
-    // ---- TDrive KERNAL's DMA follows Multi IO's setting (key d, Cfg1 $40); the agent keeps it ----
+    // ---- TDrive's DMA, its KERNAL's and the agent's, follows Multi IO's setting (key d, Cfg1 $40) ----
     {
         const uint8_t cfg = EEPROM.read(eepAdMultiIOCfg1);
         EEPROM.write(eepAdMultiIOCfg1, (uint8_t)(cfg & ~miocTDriveDMA)); TDrive_PreStart(false);
-        check("TDrive KERNAL DMA Off: no DMA hook, every LOAD part / SAVE / VERIFY through the window", vio->dma_write == nullptr && vio->dma_read == nullptr);
+        check("TDrive DMA Off: no DMA hook, every LOAD part / SAVE / VERIFY through the window", vio->dma_write == nullptr && vio->dma_read == nullptr);
         TDrive_PreStart(true);
-        check("... the agent keeps its DMA hook", vio->dma_write != nullptr && vio->dma_read != nullptr);
+        check("... the agent has none either", vio->dma_write == nullptr && vio->dma_read == nullptr);
         EEPROM.write(eepAdMultiIOCfg1, (uint8_t)(cfg | miocTDriveDMA)); TDrive_PreStart(false);
-        check("TDrive KERNAL DMA On: the hook is set", vio->dma_write != nullptr && vio->dma_read != nullptr);
+        check("TDrive DMA On: the hook is set", vio->dma_write != nullptr && vio->dma_read != nullptr);
+        TDrive_PreStart(true);
+        check("... for the agent too", vio->dma_write != nullptr && vio->dma_read != nullptr);
         EEPROM.write(eepAdMultiIOCfg1, cfg);
     }
 #endif
