@@ -52,9 +52,10 @@ ShowTRSettings:
    sta $0286  ;set text color
 
    ;rows 5-9, 14, 15, 17 and 18: Special IO and the Multi IO set. rsstMultiIO holds thirteen fields, each ending in a 0: Special IO
-   ;On or Off (a), then the setting of each row h-p, then u, d and t (Off, On, a MIDI type, a TDrive, or -- where it can't fit beside
-   ;the rest; p: whether sets no one has tested are offered; d: TDrive KERNAL by DMA, -- on the TR; t: TeensyCPU, a TR+ service
-   ;beside TDrive KERNAL alone).
+   ;On or Off (a), then the setting of each RegMultiIORows row in order (Off, On, a MIDI type, a TDrive, or -- where it can't fit
+   ;beside the rest; r: whether sets no one has tested are offered; t: TDrive KERNAL by DMA, -- on the TR; v: TeensyCPU, a TR+
+   ;service beside TDrive KERNAL alone). The services at the top take b-i, and j-p are kept for services still to come, so the rows
+   ;further down start at q.
    ;Print each field next to its key in turn; while Special IO is Off the settings are kept, and shown in dark grey.
    lda #rsstMultiIO
    sta rwRegSerialString+IO1Port   ;selects message and resets to start of string
@@ -63,18 +64,18 @@ ShowTRSettings:
    bne +
    lda #PokeDrkGrey
    sta $0286  ;Special IO is Off: grey the settings
-+  +MultiIOField 6, 14  ;h MIDI
-   +MultiIOField 7, 14  ;i SwiftLink
-   +MultiIOField 8, 14  ;j REU
-   +MultiIOField 9, 14  ;k GeoRAM
-   +MultiIOField 7, 34  ;l Kernal Replace
-   +MultiIOField 8, 34  ;m TDrive
-   +MultiIOField 9, 34  ;n Debug
-   +MultiIOField 5, 34  ;o USB Mouse In
-   +MultiIOField 15, 29 ;p untested sets: Hide / Allow
-   +MultiIOField 14, 29 ;u USB Keyboard Out
-   +MultiIOField 17, 29 ;d TDrive KERNAL DMA
-   +MultiIOField 18, 29 ;t TeensyCPU
++  +MultiIOField 6, 14  ;b MIDI
+   +MultiIOField 7, 14  ;c SwiftLink
+   +MultiIOField 8, 14  ;d REU
+   +MultiIOField 9, 14  ;e GeoRAM
+   +MultiIOField 7, 34  ;g Kernal Replace
+   +MultiIOField 8, 34  ;h TDrive
+   +MultiIOField 9, 34  ;i Debug
+   +MultiIOField 5, 34  ;f USB Mouse In
+   +MultiIOField 15, 29 ;r untested sets: Hide / Allow
+   +MultiIOField 14, 29 ;q USB Keyboard Out
+   +MultiIOField 17, 29 ;t TDrive KERNAL DMA
+   +MultiIOField 18, 29 ;v TeensyCPU
    lda TblEscC+EscNameColor
    sta $0286  ;set text color back
 
@@ -113,38 +114,38 @@ WaitTRSettingsKey:
    jsr WaitForTRWaitMsg
    jmp ShowTRSettings  
 
-+  cmp #'h'  ;h-p: step a row of the Multi IO set (RegMultiIORows: MIDI ... USB Mouse In, untested sets; u is below) to its next setting that fits
++  cmp #'b'  ;b-i: step a service of the Multi IO set (MultiIOKeyRows) to its next setting that fits
    bcc +
-   cmp #'p'+1
+   cmp #'i'+1
    bcs +
-   sec
-   sbc #'h'
+   tax
+   lda MultiIOKeyRows-'b',x
+StepMultiIORow
    sta wRegMultiIOToggle+IO1Port ;TR code skips settings that can't fit, and changes nothing while Special IO is Off
    jsr WaitForTRWaitMsg
    jmp ShowTRSettings  
 
-+  cmp #'u'  ;u: step the USB Keyboard Out row of the Multi IO set, as h-p do theirs
++  cmp #'q'  ;q: step the USB Keyboard Out row of the Multi IO set, as b-i do theirs
    bne +
    lda #mrowUSBKbdOut
-   sta wRegMultiIOToggle+IO1Port
-   jsr WaitForTRWaitMsg
-   jmp ShowTRSettings  
+   jmp StepMultiIORow
 
-+  cmp #'d'  ;d: step the TDrive KERNAL DMA row of the Multi IO set (a cfg bit: Off / On)
++  cmp #'r'  ;r: untested sets Hide / Allow, a row of the Multi IO set too
+   bne +
+   lda #mrowUntested
+   jmp StepMultiIORow
+
++  cmp #'t'  ;t: step the TDrive KERNAL DMA row of the Multi IO set (a cfg bit: Off / On)
    bne +
    lda #mrowTDriveDMA
-   sta wRegMultiIOToggle+IO1Port
-   jsr WaitForTRWaitMsg
-   jmp ShowTRSettings  
+   jmp StepMultiIORow
 
-+  cmp #'t'  ;t: step the TeensyCPU row of the Multi IO set, as h-p do theirs
++  cmp #'v'  ;v: step the TeensyCPU row of the Multi IO set, as b-i do theirs
    bne +
    lda #mrowTeensyCPU
-   sta wRegMultiIOToggle+IO1Port
-   jsr WaitForTRWaitMsg
-   jmp ShowTRSettings  
+   jmp StepMultiIORow
 
-+  cmp #'q'  ;REU Size Increment
++  cmp #'s'  ;REU Size Increment
    bne +
    jsr GetREUSizeIdx
    tax
@@ -154,7 +155,7 @@ WaitTRSettingsKey:
    ldx #0
    jmp UpdREUSize
 
-+  cmp #'Q'  ;REU Size Decrement
++  cmp #'S'  ;REU Size Decrement
    bne +
    jsr GetREUSizeIdx
    tax
@@ -188,6 +189,9 @@ smcNewREUSize
    jmp WaitTRSettingsKey   
    
    
+MultiIOKeyRows:  ;keys b-i in the order the page shows them, down the left column and then the right
+   !byte mrowMIDI, mrowSwiftLink, mrowREU, mrowGeoRAM, mrowUSBMouse, mrowKernalReplace, mrowTDrive, mrowDebug
+
 GetREUSizeIdx:  ;A = the REU size setting's index in TblMsgREUSize
    lda rwRegMultiIOCfg2+IO1Port
    and #rmio2RAMSizeMask
@@ -206,21 +210,21 @@ MsgTRSettings:
    
    !tx EscC,EscTimeColor,  " Emulation Selections:", ChrReturn
    ;rows 5-9: Special IO and the Multi IO set; settings printed at cols 14 and 34 from rsstMultiIO
-   !tx EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "a", ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, "Special IO:", EscC,EscArgSpaces+4, EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "o", ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, "USB Mouse In:", ChrReturn
-   !tx EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "h", ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, "      MIDI:", ChrReturn
-   !tx EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "i", ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, " SwiftLink:", EscC,EscArgSpaces+4, EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "l", ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, " Kernal Repl:", ChrReturn
-   !tx EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "j", ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, "       REU:", EscC,EscArgSpaces+4, EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "m", ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, "      TDrive:", ChrReturn
-   !tx EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "k", ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, "    GeoRAM:", EscC,EscArgSpaces+4, EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "n", ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, "       Debug:", ChrReturn
+   !tx EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "a", ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, "Special IO:", EscC,EscArgSpaces+4, EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "f", ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, "USB Mouse In:", ChrReturn
+   !tx EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "b", ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, "      MIDI:", ChrReturn
+   !tx EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "c", ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, " SwiftLink:", EscC,EscArgSpaces+4, EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "g", ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, " Kernal Repl:", ChrReturn
+   !tx EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "d", ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, "       REU:", EscC,EscArgSpaces+4, EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "h", ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, "      TDrive:", ChrReturn
+   !tx EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "e", ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, "    GeoRAM:", EscC,EscArgSpaces+4, EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "i", ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, "       Debug:", ChrReturn
 
    !tx EscC,EscSourcesColor,  "  Kernal replace file: ('K' to sel)", ChrReturn, ChrReturn
    !tx EscC,EscSourcesColor,  "  REU Pre-load/save file: ('R' to sel)", ChrReturn, ChrReturn
    ;                           1234567890123456789012345678901234567890
 
-   !tx EscC,EscArgSpaces+4, EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "u",   ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, "    USB Keyboard Out:", ChrReturn
-   !tx EscC,EscArgSpaces+4, EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "p",   ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, "  Untested IO combos:", ChrReturn
-   !tx EscC,EscArgSpaces+2, EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "q/Q", ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, "        TR+ REU Size:", ChrReturn
-   !tx EscC,EscArgSpaces+4, EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "d",   ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, "   TDrive KERNAL DMA:", ChrReturn
-   !tx EscC,EscArgSpaces+4, EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "t",   ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, "           TeensyCPU:", ChrReturn
+   !tx EscC,EscArgSpaces+4, EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "q",   ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, "    USB Keyboard Out:", ChrReturn
+   !tx EscC,EscArgSpaces+4, EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "r",   ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, "  Untested IO combos:", ChrReturn
+   !tx EscC,EscArgSpaces+2, EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "s/S", ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, "        TR+ REU Size:", ChrReturn
+   !tx EscC,EscArgSpaces+4, EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "t",   ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, "   TDrive KERNAL DMA:", ChrReturn
+   !tx EscC,EscArgSpaces+4, EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "v",   ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, "           TeensyCPU:", ChrReturn
    ;User Interface/other settings: their own page (Pg_UserInterface.asm)
    !tx 0
 

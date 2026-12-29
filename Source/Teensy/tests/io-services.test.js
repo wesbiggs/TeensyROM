@@ -153,11 +153,11 @@ test('with untested sets allowed, each row steps through its settings, skipping 
   assert.deepEqual(stepsAny('tr', 0, 0, ROW.reu, 1), ['0 0'], 'the TR: no REU');
   assert.deepEqual(stepsAny('tr-plus', MIDI | TDRIVE, DATEL, ROW.debug, 2), [`${MIDI | TDRIVE | DEBUG} ${DATEL}`, `${MIDI | TDRIVE} ${DATEL}`]);
   for (const board of ['tr', 'tr-plus']) {
-    assert.deepEqual(stepsAny(board, 0, 0, ROW.kbdout, 2), [`${KBDOUT} 0`, '0 0'], 'USB Keyboard Out (u) is On or Off');
+    assert.deepEqual(stepsAny(board, 0, 0, ROW.kbdout, 2), [`${KBDOUT} 0`, '0 0'], 'USB Keyboard Out (q) is On or Off');
     assert.deepEqual(stepsAny(board, SWIFT | MOUSE, NOWEB, ROW.kbdout, 1), [`${SWIFT | MOUSE | KBDOUT} ${NOWEB}`],
       'and runs beside a set: it takes IO2 $0B-$0E, in the REU\'s repeats');
   }
-  assert.deepEqual(stepsAny('tr-plus', 0, 0, ROW.dma, 2), [`0 ${TDMA}`, '0 0'], 'TDrive KERNAL DMA (d): a cfg bit, Off or On');
+  assert.deepEqual(stepsAny('tr-plus', 0, 0, ROW.dma, 2), [`0 ${TDMA}`, '0 0'], 'TDrive KERNAL DMA (t): a cfg bit, Off or On');
   assert.deepEqual(stepsAny('tr-plus', TDRIVE | SWIFT, NOWEB, ROW.dma, 1), [`${TDRIVE | SWIFT} ${NOWEB | TDMA}`], 'and leaves the set alone');
   assert.deepEqual(stepsAny('tr', 0, 0, ROW.dma, 1), ['0 0'], 'the TR has no TDrive KERNAL');
   assert.deepEqual(run('tr-plus', [`saved ${TDRIVE} 0 ${TDMA} 0`]), [`${TDRIVE} ${TDMA}`], 'the DMA bit is saved in Cfg1');
@@ -200,7 +200,7 @@ test('TeensyCPU runs only beside TDrive KERNAL, alone or with the REU, in place 
   assert.deepEqual(run('tr-plus', [`desc ${KERNAL | TCPU} 0`]), ['54 52 20 20 00 00'], 'the descriptor shows it in Mask2');
 });
 
-test('the settings fields: Special IO On / Off, then each row in key order, each a fixed width', { skip }, () => {
+test('the settings fields: Special IO On / Off, then each row in row order, each a fixed width', { skip }, () => {
   const size = Number(run('tr-plus', ['describesize'])[0]);
   const widths = [3, 13, 3, 3, 3, 3, 6, 3, 3, 5, 3, 3, 3];
   const parse = (line) => {
@@ -209,7 +209,7 @@ test('the settings fields: Special IO On / Off, then each row in key order, each
     assert.deepEqual(fields.map((f) => f.length), widths);
     return fields.map((f) => f.trimEnd());
   };
-  //                                                          a      h MIDI          i SwiftLink  j REU  k GeoRAM  l KRepl  m TDrive  n Debug  o Mouse  p untested  u KbdOut  d DMA  t TeensyCPU
+  //                                                          a      b MIDI          c SwiftLink  d REU  e GeoRAM  g KRepl  h TDrive  i Debug  f Mouse  r untested  q KbdOut  t DMA  v TeensyCPU
   assert.deepEqual(parse(run('tr-plus', [`describe 1 ${TDRIVE | SWIFT} ${PASSPORT}`])[0]),
     ['On', '--', 'Web', 'Off', '--', '--', 'Auto', 'Off', '--', 'Hide', '--', 'Off', '--'], 'beside a tested pair, only the REU and Debug keep it tested');
   assert.deepEqual(parse(run('tr-plus', [`describe 1 ${TDRIVE | SWIFT} ${PASSPORT | ALLOW}`])[0]),

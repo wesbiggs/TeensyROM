@@ -75,7 +75,7 @@ enum IO1_Registers  //offset from 0xDE00
    wRegGameExROMCtl    = 51 , // Allows Exp Port test app to control Game and ExROM signals
    rwRegPwrUpDefaults3 = 52 , // EEPROM stored: power up default reg#3, see RegPowerUpDefaultMasks3
    rwRegMultiIOCfg2    = 53 , // EEPROM stored: Special IO config reg#2, see RegMultiIOCfg2Masks
-   wRegMultiIOToggle   = 54 , // write a RegMultiIORows row (keys h-p, u, d): step that row of the Multi IO set to its next setting that fits (IOServices.h), and save it; nothing while Special IO is Off
+   wRegMultiIOToggle   = 54 , // write a RegMultiIORows row (keys b-i, q, r, t, v): step that row of the Multi IO set to its next setting that fits (IOServices.h), and save it; nothing while Special IO is Off
    rRegCharRomCopy     = 55 , // Nonzero: XferCopyRun copies the character ROM to $C000 before the launch (TeensyCPU reads it there)
   
    // These are used for the MIDI2SID app, keep in synch or make separate handler
@@ -222,20 +222,20 @@ enum RegMultiIOCfgMasks  // eepAdMultiIOCfg1 (bits 0-7) and eepAdMultiIOCfg2 (bi
    //                                   leaves this no bit yet, so it sits in the top bit of eepAdMultiIOCfg2 for now
 };
 
-enum RegMultiIORows  // wRegMultiIOToggle: the rows of the settings page, keys h-p, u, d, then t (IOServices.h IOSRows)
+enum RegMultiIORows  // wRegMultiIOToggle: the rows of the settings page; its keys are in Pg_TRSettings.asm MultiIOKeyRows (IOServices.h IOSRows)
 {
-   mrowMIDI            = 0,          // h  Off, Datel/Siel, Sequential, Passport/Sent, Namesoft IRQ
-   mrowSwiftLink       = 1,          // i  Off, On (no browser), Web (with the browser)
-   mrowREU             = 2,          // j  Off, On
-   mrowGeoRAM          = 3,          // k  Off, On
-   mrowKernalReplace   = 4,          // l  Off, On
-   mrowTDrive          = 5,          // m  Off, Auto (KERNAL where it can run), Agent; the TR: Off, Agent
-   mrowDebug           = 6,          // n  Off, On
-   mrowUSBMouse        = 7,          // o  USB Mouse In: Off, On
-   mrowUntested        = 8,          // p  Hide, Allow: sets that fit but aren't tested (miocAllowUntested)
-   mrowUSBKbdOut       = 9,          // u  USB Keyboard Out: Off, On
-   mrowTDriveDMA       = 10,         // d  TDrive KERNAL DMA: Off, On (miocTDriveDMA; the TR: none)
-   mrowTeensyCPU       = 11,         // t  Off, On (TR+, beside TDrive KERNAL alone; -- on a TR)
+   mrowMIDI            = 0,          // b  Off, Datel/Siel, Sequential, Passport/Sent, Namesoft IRQ
+   mrowSwiftLink       = 1,          // c  Off, On (no browser), Web (with the browser)
+   mrowREU             = 2,          // d  Off, On
+   mrowGeoRAM          = 3,          // e  Off, On
+   mrowKernalReplace   = 4,          // g  Off, On
+   mrowTDrive          = 5,          // h  Off, Auto (KERNAL where it can run), Agent; the TR: Off, Agent
+   mrowDebug           = 6,          // i  Off, On
+   mrowUSBMouse        = 7,          // f  USB Mouse In: Off, On
+   mrowUntested        = 8,          // r  Hide, Allow: sets that fit but aren't tested (miocAllowUntested)
+   mrowUSBKbdOut       = 9,          // q  USB Keyboard Out: Off, On
+   mrowTDriveDMA       = 10,         // t  TDrive KERNAL DMA: Off, On (miocTDriveDMA; the TR: none)
+   mrowTeensyCPU       = 11,         // v  Off, On (TR+, beside TDrive KERNAL alone; -- on a TR)
    mrowNum             = 12,
 };
 
