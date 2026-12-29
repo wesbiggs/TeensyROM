@@ -76,7 +76,7 @@
    wRegGameExROMCtl = 51 ; Allows Exp Port test app to control Game and ExROM signals
    rwRegPwrUpDefaults3 = 52 ; EEPROM stored: power up default reg#3, see RegPowerUpDefaultMasks3
    rwRegMultiIOCfg2 = 53 ; EEPROM stored: Special IO config reg#2, see RegMultiIOCfg2Masks
-   wRegMultiIOToggle = 54 ; write a RegMultiIORows row (keys h-p, u): step that row of the Multi IO set to its next setting that fits (IOServices.h), and save it; nothing while Special IO is Off
+   wRegMultiIOToggle = 54 ; write a RegMultiIORows row (keys b-i, q, r): step that row of the Multi IO set to its next setting that fits (IOServices.h), and save it; nothing while Special IO is Off
 
 ; These are used for the MIDI2SID app, keep in synch or make separate handler
    StartSIDRegs = 64 ; start of SID Regs, matching SID Reg order ($D400)
@@ -218,18 +218,18 @@
 ;                                   leaves this no bit yet, so it sits in the top bit of eepAdMultiIOCfg2 for now
 
 
-;enum RegMultiIORows  // wRegMultiIOToggle: the rows of the settings page, keys h-p then u and s (IOServices.h IOSRows)
-   mrowMIDI = 0 ; h  Off, Datel/Siel, Sequential, Passport/Sent, Namesoft IRQ
-   mrowSwiftLink = 1 ; i  Off, On (no browser), Web (with the browser)
-   mrowREU = 2 ; j  Off, On
-   mrowGeoRAM = 3 ; k  Off, On
-   mrowKernalReplace = 4 ; l  Off, On
-   mrowTDrive = 5 ; m  reserved for TDrive: no row on the page yet
-   mrowDebug = 6 ; n  Off, On
-   mrowUSBMouse = 7 ; o  USB Mouse In: Off, On
-   mrowUntested = 8 ; p  Hide, Allow: sets that fit but aren't tested (miocAllowUntested)
-   mrowUSBKbdOut = 9 ; u  USB Keyboard Out: Off, On
-   mrowLightPen = 10 ; s  USB Light Pen: Off, On (TR+; -- on a TR)
+;enum RegMultiIORows  // wRegMultiIOToggle: the rows of the settings page; its keys are in Pg_TRSettings.asm MultiIOKeyRows (IOServices.h IOSRows)
+   mrowMIDI = 0 ; b  Off, Datel/Siel, Sequential, Passport/Sent, Namesoft IRQ
+   mrowSwiftLink = 1 ; c  Off, On (no browser), Web (with the browser)
+   mrowREU = 2 ; d  Off, On
+   mrowGeoRAM = 3 ; e  Off, On
+   mrowKernalReplace = 4 ; g  Off, On
+   mrowTDrive = 5 ; h  reserved for TDrive: no row on the page yet
+   mrowDebug = 6 ; i  Off, On
+   mrowUSBMouse = 7 ; f  USB Mouse In: Off, On
+   mrowUntested = 8 ; r  Hide, Allow: sets that fit but aren't tested (miocAllowUntested)
+   mrowUSBKbdOut = 9 ; q  USB Keyboard Out: Off, On
+   mrowLightPen = 10 ; u  USB Light Pen: Off, On (TR+; -- on a TR)
    mrowNum = 11
 
 

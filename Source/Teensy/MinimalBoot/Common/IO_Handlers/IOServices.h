@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: MIT
 // The "Multi IO" Special IO: the services the TeensyROM emulates beside the menu (MIDI, SwiftLink, the REU, GeoRAM, Kernal
 // Replace, Debug, the USB mouse), run together as one set. With None it is all the Special IO list holds, so the settings
-// page shows it as Special IO On / Off (key a), and keys h-p set each service. The set is two bytes in EEPROM (eepAdMultiIOMask1
+// page shows it as Special IO On / Off (key a), and keys b-i and q set each service. The set is two bytes in EEPROM (eepAdMultiIOMask1
 // and eepAdMultiIOMask2, RegMultiIOBits in Menu_Regs.h), its settings two more (eepAdMultiIOCfg1 and eepAdMultiIOCfg2,
 // RegMultiIOCfgMasks: the MIDI type, whether SwiftLink has the browser, the REU / GeoRAM size, whether untested sets are allowed).
 //
 // TDrive (teensyrom-tdrive) is not on this branch: its bit in the set (mioTDrive), its cfg bits (miocTDriveMask) and its IO
 // registers stay reserved for it, so it can be added as a service without moving anything. No board runs it here, so no set with
-// it is offered and the settings page has no row for it (key m).
+// it is offered and the settings page has no row for it (key h).
 //
 // Two kinds of set: what the user picks (IOSMask in the EEPROM layout, with one TDrive bit) and what runs (IOS_Run: the TDrive bit
 // becomes TDrive KERNAL or the agent). The compatibility list (IOSPossibleSets) and the settings page go by the first; the IO map,
@@ -324,7 +324,7 @@ static inline bool IOS_Possible(IOSMask Mask, IOSCfg Cfg)
 
 // ---- Tested sets -------------------------------------------------------------------------------------------------------------
 // IOS_Possible says a set can run. Only sets someone has run on real hardware are offered unless the user allows untested ones
-// (key p, miocAllowUntested): none or one service, and the running sets listed here for each board. Debug only logs beside a
+// (key r, miocAllowUntested): none or one service, and the running sets listed here for each board. Debug only logs beside a
 // set, so it doesn't count. No set of two or more has been run yet. Add a set once it has been run on that board.
 enum enumIOSSetStatus
 {
@@ -354,7 +354,7 @@ static inline bool IOS_Allowed(IOSMask Mask, IOSCfg Cfg)
 }
 
 // ---- The settings page's rows ------------------------------------------------------------------------------------------------
-// Keys h-p and u, one row each (RegMultiIORows); p is a row of a cfg bit only (untested sets: Hide or Allow). A row steps through its settings: Off, then each way of running its service. A
+// One row each (RegMultiIORows; keys b-i, q and r); untested sets (r) is a row of a cfg bit only (untested sets: Hide or Allow). A row steps through its settings: Off, then each way of running its service. A
 // setting is the row's bits in the set and its bits in the cfg byte (the MIDI type). A key steps to the next setting
 // that fits with the rest of the set (Off always does); the page shows "--" for a row that is Off with no other setting that fits.
 struct stcIOSSetting
@@ -560,8 +560,8 @@ static inline uint8_t IOS_Step(uint8_t Old, uint8_t Written, uint8_t LastSelecta
 
 // ---- The page's fields -------------------------------------------------------------------------------------------------------
 // rsstMultiIO: eleven fields, each ending in a 0, that the settings page prints one at a time at its own place next to its key
-// (PrintSerialStringLoaded stops at each 0 and carries on from there): Special IO On / Off (a), then each row's setting in key
-// order (h-p then u, but no field for a reserved row of width 0: TDrive's m), "--" for a row that is Off and can't be switched on. Fields
+// (PrintSerialStringLoaded stops at each 0 and carries on from there): Special IO On / Off (a), then each row's setting in row
+// order (RegMultiIORows, but no field for a reserved row of width 0: TDrive's), "--" for a row that is Off and can't be switched on. Fields
 // are padded to the row's width so they overwrite the last ones on the C64 screen. The key letters and labels live in the settings page, since the TR's PETSCII conversion drops
 // reverse-video codes. a/A changes the first field without changing the set, so it is rewritten with each read (IOS_PutOnOff).
 // Buf takes IOS_DescribeSize bytes.

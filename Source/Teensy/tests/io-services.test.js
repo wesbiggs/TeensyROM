@@ -130,7 +130,7 @@ test('with untested sets allowed, each row steps through its settings, skipping 
   assert.deepEqual(stepsAny('tr', MOUSE, PASSPORT, ROW.swift, 2), [`${MOUSE | SWIFT} ${PASSPORT | NOWEB}`, `${MOUSE | SWIFT} ${PASSPORT}`],
     'the browser bit leaves the MIDI type alone');
   for (const board of ['tr', 'tr-plus']) {
-    assert.deepEqual(stepsAny(board, 0, 0, ROW.tdrive, 1), ['0 0'], 'TDrive\'s row (m) is reserved: it steps nowhere');
+    assert.deepEqual(stepsAny(board, 0, 0, ROW.tdrive, 1), ['0 0'], 'TDrive\'s row (h) is reserved: it steps nowhere');
     assert.deepEqual(stepsAny(board, SWIFT, TAGENT, ROW.tdrive, 1), [`${SWIFT} ${TAGENT}`], 'and leaves the set and cfg alone');
   }
   assert.deepEqual(stepsAny('tr-plus', REU, 0, ROW.krepl, 1), [`${REU | KREPL} 0`], 'Kernal Replace beside the REU');
@@ -139,11 +139,11 @@ test('with untested sets allowed, each row steps through its settings, skipping 
   assert.deepEqual(stepsAny('tr', 0, 0, ROW.reu, 1), ['0 0'], 'the TR: no REU');
   assert.deepEqual(stepsAny('tr-plus', MIDI | MOUSE, DATEL, ROW.debug, 2), [`${MIDI | MOUSE | DEBUG} ${DATEL}`, `${MIDI | MOUSE} ${DATEL}`]);
   for (const board of ['tr', 'tr-plus']) {
-    assert.deepEqual(stepsAny(board, 0, 0, ROW.kbdout, 2), [`${KBDOUT} 0`, '0 0'], 'USB Keyboard Out (u) is On or Off');
+    assert.deepEqual(stepsAny(board, 0, 0, ROW.kbdout, 2), [`${KBDOUT} 0`, '0 0'], 'USB Keyboard Out (q) is On or Off');
     assert.deepEqual(stepsAny(board, SWIFT | MOUSE, NOWEB, ROW.kbdout, 1), [`${SWIFT | MOUSE | KBDOUT} ${NOWEB}`],
       'and runs beside a set: it takes IO2 $0B-$0E, in the REU\'s repeats');
   }
-  assert.deepEqual(stepsAny('tr-plus', 0, 0, 11, 1), ['0 0'], 'no row past s');
+  assert.deepEqual(stepsAny('tr-plus', 0, 0, 11, 1), ['0 0'], 'no row past u');
 });
 
 test('only sets run on hardware are offered, unless untested ones are allowed', { skip }, () => {
@@ -172,7 +172,7 @@ test('the USB Light Pen runs beside any set but SwiftLink, the mouse and GeoRAM,
   assert.deepEqual(run('tr', [`saved 0 ${LPEN >> 8} 0 0`]), ['0 0'], 'the TR: no light pen');
 });
 
-test('the settings fields: Special IO On / Off, then each row in key order but TDrive\'s, each a fixed width', { skip }, () => {
+test('the settings fields: Special IO On / Off, then each row in row order but TDrive\'s, each a fixed width', { skip }, () => {
   const size = Number(run('tr-plus', ['describesize'])[0]);
   const widths = [3, 13, 3, 3, 3, 3, 3, 3, 5, 3, 3];
   const parse = (line) => {
@@ -181,7 +181,7 @@ test('the settings fields: Special IO On / Off, then each row in key order but T
     assert.deepEqual(fields.map((f) => f.length), widths);
     return fields.map((f) => f.trimEnd());
   };
-  //                                                          a      h MIDI          i SwiftLink  j REU  k GeoRAM  l KRepl  n Debug  o Mouse  p untested  u KbdOut  s Light Pen
+  //                                                          a      b MIDI          c SwiftLink  d REU  e GeoRAM  g KRepl  i Debug  f Mouse  r untested  q KbdOut  u Light Pen
   assert.deepEqual(parse(run('tr-plus', [`describe 1 ${SWIFT} ${PASSPORT}`])[0]),
     ['On', '--', 'Web', '--', '--', '--', 'Off', '--', 'Hide', '--', '--'], 'beside one service, only Debug keeps the set tested');
   assert.deepEqual(parse(run('tr-plus', [`describe 1 ${SWIFT} ${PASSPORT | ALLOW}`])[0]),

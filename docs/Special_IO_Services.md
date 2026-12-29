@@ -7,24 +7,27 @@ TDrive isn't on this branch. A mask bit, cfg bits, EEPROM bytes and IO registers
 ## On the settings page
 
 ```
-▐a▌Special IO:On  ▐o▌USB Mouse In:Off
-▐h▌      MIDI:Passport/Sent
-▐i▌ SwiftLink:On  ▐l▌ Kernal Repl:Off
-▐j▌       REU:--
-▐k▌    GeoRAM:--  ▐n▌       Debug:Off
+▐a▌Special IO:On  ▐f▌USB Mouse In:Off
+▐b▌      MIDI:Passport/Sent
+▐c▌ SwiftLink:On  ▐g▌ Kernal Repl:Off
+▐d▌       REU:--
+▐e▌    GeoRAM:--  ▐i▌       Debug:Off
 
-    ▐u▌    USB Keyboard Out: Off
-    ▐p▌  Untested IO combos: Hide
+    ▐q▌    USB Keyboard Out: Off
+    ▐r▌  Untested IO combos: Hide
+  ▐s/S▌        TR+ REU Size: Auto (RAM)
+    ▐u▌       USB Light Pen: Off
 ```
 
 - **a** (or **A**) switches Special IO On or Off. Off runs no Special IO; the rows below turn dark grey but keep their settings, so On brings them back.
-- **h-p** and **u** step one row to its next setting (m is kept for TDrive and does nothing yet): MIDI Off, Datel/Siel, Sequential, Passport/Sent, Namesoft IRQ; SwiftLink Off, On (a terminal), Web (with the browser); the REU Off and On (its size is the saved one, autosize unless set otherwise, so the page names none); the rest Off and On. A setting that can't run beside the rest, or that would leave a set no one has tested while untested sets are hidden, is skipped, and `--` marks a row with no setting but Off that is offered. Each step is saved. While Special IO is Off, h-p and u change nothing.
-- **s** (USB Light Pen, TR+ only) is Off or On: the light pen job ([TR_Light_Pen.md](TR_Light_Pen.md)) beside the rest of the set. It counts its way to the beam in the cycle callback, which SwiftLink also needs, and reads the USB mouse and touch screen, which the mouse and GeoRAM read too, so it shows `--` beside any of those three. Alone it is tested; beside anything else it is an untested set until one has been run on hardware. Light Pen Setup and the light pen games still start the USB Light Pen handler on its own, for its test registers.
-- **p** (Untested IO combos) is Hide or Allow: whether sets that fit but haven't been run on hardware are offered (see Tested sets below). Hide while the set is an untested one clears it.
+- **b-i** and **q** step one row to its next setting (h is kept for TDrive and does nothing yet): MIDI Off, Datel/Siel, Sequential, Passport/Sent, Namesoft IRQ; SwiftLink Off, On (a terminal), Web (with the browser); the REU Off and On (its size is the saved one, autosize unless set otherwise, so the page names none); the rest Off and On. A setting that can't run beside the rest, or that would leave a set no one has tested while untested sets are hidden, is skipped, and `--` marks a row with no setting but Off that is offered. Each step is saved. While Special IO is Off, b-i, q and r change nothing.
+- The services at the top take b-i, down the left column and then the right. j-p are kept for services still to come, so the rows further down start at q.
+- **u** (USB Light Pen, TR+ only) is Off or On: the light pen job ([TR_Light_Pen.md](TR_Light_Pen.md)) beside the rest of the set. It counts its way to the beam in the cycle callback, which SwiftLink also needs, and reads the USB mouse and touch screen, which the mouse and GeoRAM read too, so it shows `--` beside any of those three. Alone it is tested; beside anything else it is an untested set until one has been run on hardware. Light Pen Setup and the light pen games still start the USB Light Pen handler on its own, for its test registers.
+- **r** (Untested IO combos) is Hide or Allow: whether sets that fit but haven't been run on hardware are offered (see Tested sets below). Hide while the set is an untested one clears it.
 - On a TR the REU and Kernal Replace always show `--`.
 - Kernal Replace still loads the file picked with Shift-K below.
 - Debug logs the IO accesses as before and answers none, so it runs beside anything. Its USB MIDI monitor stays off while MIDI is on, since both use the USB MIDI ports.
-- **u** (USB Keyboard Out) is Off or On: the C64 types on whatever the TeensyROM's micro-USB port is plugged into ([USB_Keyboard.md](USB_Keyboard.md)). Its registers sit in the REU's repeats, so it goes beside any set, but beside another service it is an untested set until one has been run on hardware. An Arduino IDE build has no keyboard USB type, so there the row shows `--`.
+- **q** (USB Keyboard Out) is Off or On: the C64 types on whatever the TeensyROM's micro-USB port is plugged into ([USB_Keyboard.md](USB_Keyboard.md)). Its registers sit in the REU's repeats, so it goes beside any set, but beside another service it is an untested set until one has been run on hardware. An Arduino IDE build has no keyboard USB type, so there the row shows `--`.
 
 The firmware sends the ten fields (`rsstMultiIO`); the page holds the keys and labels.
 
@@ -43,7 +46,7 @@ Wes's layout (Dec 22 2026). EEPROM 4235-4240 belong to MPE.TRH.
 | 4241 | `eepAdMultiIOMask1` | $01 MIDI, $02 SwiftLink, $04 REU (TR+), $08 GeoRAM, $10 USB Mouse In; $20 TDrive (reserved for it); $C0 reserved |
 | 4242 | `eepAdMultiIOMask2` | $01 Debug, $02 Kernal Replace (TR+), $04 USB Keyboard Out, $10 USB Light Pen (TR+); $08 and $20 held for Task Switching and TeensyCPU (their own branches); $C0 reserved |
 | 4243 | `eepAdMultiIOCfg1` | $07 MIDI: 0 Datel/Siel, 1 Sequential, 2 Passport/Sent, 3 Namesoft IRQ, 4-7 reserved. $18 SwiftLink: 0 Turbo/Modem with the browser, $08 no browser, $10/$18 reserved. $E0 reserved for TDrive |
-| 4244 | `eepAdMultiIOCfg2` | $0F REU / GeoRAM size: 0 autosize, 7-14 = 128 KB-16 MB (2^(10+value) bytes), 1-6 and 15 unused. $80 untested sets allowed (key p) for now, since the layout gives it no bit yet. $70 reserved |
+| 4244 | `eepAdMultiIOCfg2` | $0F REU / GeoRAM size: 0 autosize, 7-14 = 128 KB-16 MB (2^(10+value) bytes), 1-6 and 15 unused. $80 untested sets allowed (key r) for now, since the layout gives it no bit yet. $70 reserved |
 | 4245 | `eepAdTDriveSD` | reserved for TDrive |
 | 4246 | `eepAdTDriveUSB` | reserved for TDrive |
 
@@ -154,7 +157,7 @@ The commands run from Multi IO's polling, after every service's own (`MIO_MboxSe
 
 ## Tested sets
 
-What fits is what could run. Only sets someone has run on hardware are offered by default (`IOS_SetStatus`: bit 0 possible, bit 1 tested; `IOS_Allowed`): no service or one, and the sets in `IOSTestedSets` for each board. Debug only logs, so it doesn't count. No set of two or more services has been run on hardware yet, so both lists are empty for now. With key p at Allow (`miocAllowUntested`, the top bit of `eepAdMultiIOCfg2`) every possible set is offered. The settings page, the saved set and menu launches all go by it, so a set comes apart only in tested steps. Add a set to the list once it has run on that board.
+What fits is what could run. Only sets someone has run on hardware are offered by default (`IOS_SetStatus`: bit 0 possible, bit 1 tested; `IOS_Allowed`): no service or one, and the sets in `IOSTestedSets` for each board. Debug only logs, so it doesn't count. No set of two or more services has been run on hardware yet, so both lists are empty for now. With key r at Allow (`miocAllowUntested`, the top bit of `eepAdMultiIOCfg2`) every possible set is offered. The settings page, the saved set and menu launches all go by it, so a set comes apart only in tested steps. Add a set to the list once it has run on that board.
 
 ## How Multi IO runs
 
