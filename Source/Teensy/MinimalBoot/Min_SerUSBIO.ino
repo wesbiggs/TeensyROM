@@ -55,6 +55,12 @@ FLASHMEM void ServiceSerial(Stream *ThisCmdChannel)
          //left unread, the time bytes would each run as a command of their own: a 0x64 can reset or launch
          uint32_t RefusedTime;
          if (inVal == SetRTCToken) GetUInt(&RefusedTime, 4);
+         //a sender waits for the first AckToken before it sends its 7 bytes of input, as the main image takes them
+         else if (inVal == MouseInputToken)
+         {
+            SendU16(AckToken);
+            if (!GetUInt(&RefusedTime, 4) || !GetUInt(&RefusedTime, 3)) return;
+         }
          SendU16(FailToken);
          CmdChannel->print("Busy!\n");
          return;

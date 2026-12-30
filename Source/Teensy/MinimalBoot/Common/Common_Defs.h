@@ -96,6 +96,7 @@ static_assert(sizeof(strVersionNumber) <= 41, "strVersionNumber must fit the 40-
 #define WriteREUToken     0x64FA
 #define SampleWatchToken  0x64F9
 #define SnoopTapToken     0x64F8  // DbgSnoopTap builds only
+#define MouseInputToken   0x64F7
 #define ReadC64MemToken   0x64FD
 #define RetryToken        0x9B7E
 #define FailToken         0x9B7F
