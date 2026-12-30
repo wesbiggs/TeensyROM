@@ -181,9 +181,11 @@ static const char tcpuHookNames[BasicEmuHook_Count][10] PROGMEM = {
    "FIN", "QINT", "AYINT", "POLY1", "POLY2", "LOG", "SIN", "COS", "VarSearch", "AryScan", "UMULT", "MOVFM", "MOVMF", "PTRGET", "CHRGET",
 };
 
+#ifdef BASIC_EMU_CC65
 static const char tcpuCc65Names[Cc65Rt_Count][10] PROGMEM = {
    "", "decsp4", "pusheax", "ldeaxysp", "ldeaxi", "steaxysp", "addysp1", "addysp", "tosaddeax", "tosandeax", "tosoreax", "tosxoreax",
 };
+#endif
 
 FLASHMEM static void TCPU_Fail(const char *Why)
 {
@@ -788,8 +790,10 @@ FLASHMEM static void TCPU_ProfBegin()
    BasicEmu.HookTicks = 0;
    BasicEmu.FinMemo.Hits = 0;
    BasicEmu.VarHits = 0;
+#ifdef BASIC_EMU_CC65
    memset(BasicEmu.Cc65.Calls, 0, sizeof BasicEmu.Cc65.Calls);
    memset(BasicEmu.Cc65.Declined, 0, sizeof BasicEmu.Cc65.Declined);
+#endif
    tcpuProf.Decodes = BasicEmu.Cache.Decodes;
    tcpuProf.Flushes = BasicEmu.Cache.Flushes;
    if (tcpuPcHist) memset(tcpuPcHist, 0, TCPU_PcBuckets * sizeof *tcpuPcHist);
@@ -857,9 +861,11 @@ FLASHMEM static void TCPU_ProfEnd()
       Serial.printf(PSTR("  FIN remembered: %lu of %lu calls\n"), BasicEmu.FinMemo.Hits, BasicEmu.HookCalls[BasicEmuHook_Fin]);
    const uint32_t Searches = BasicEmu.HookCalls[BasicEmuHook_PtrGet] + BasicEmu.HookCalls[BasicEmuHook_VarSearch];
    if (Searches) Serial.printf(PSTR("  variables remembered: %lu of %lu searches\n"), BasicEmu.VarHits, Searches);
+#ifdef BASIC_EMU_CC65
    for (int i = 1; i < Cc65Rt_Count; i++)
       if (BasicEmu.Cc65.Calls[i])
          Serial.printf(PSTR("  cc65 %-9s %8lu calls %6lu declined\n"), tcpuCc65Names[i], BasicEmu.Cc65.Calls[i], BasicEmu.Cc65.Declined[i]);
+#endif
    Serial.printf(PSTR("  run cache: %lu blocks decoded, %lu flushes\n"), BasicEmu.Cache.Decodes - tcpuProf.Decodes,
                  BasicEmu.Cache.Flushes - tcpuProf.Flushes);
    if (!tcpuPcHist || !tcpuPcSamples) return;
