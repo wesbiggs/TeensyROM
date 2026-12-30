@@ -5,6 +5,8 @@
 //   unplug, plug   the mouse leaves or returns
 //   poll           the main loop's PollUSBMouse
 //   init           InitUSBMouse, as the handler starts
+//   host F B X Y W the remote protocol's MouseInputCommand delivers flags F, buttons B (both hex),
+//                  X and Y (decimal, the 16-bit values sent) and wheel W
 //   divider N      the USB mouse divider setting, which init reads
 //   r OFFSET       an IO read, printing the byte driven or "open"
 //   io1 r|w OFFSET a read or write through IOH_USBMouse's IO1 handler, printing as r does
@@ -126,7 +128,7 @@ int main()
    while (fgets(Line, sizeof Line, stdin))
    {
       int X, Y, Wheel = 0;
-      unsigned Value;
+      unsigned Value, Flags;
       char Dir;
       if (sscanf(Line, "report %d %d %x %d", &X, &Y, &Value, &Wheel) >= 3)
       {
@@ -136,6 +138,8 @@ int main()
          usbHostMouse.Buttons = Value;
          usbHostMouse.Available = true;
       }
+      else if (sscanf(Line, "host %x %x %d %d %d", &Flags, &Value, &X, &Y, &Wheel) == 5)
+         USBMouse_HostInput(Flags, Value, (uint16_t)X, (uint16_t)Y, (int8_t)Wheel);
       else if (!strncmp(Line, "unplug", 6)) usbHostMouse.Plugged = false;
       else if (!strncmp(Line, "plug", 4)) usbHostMouse.Plugged = true;
       else if (!strncmp(Line, "poll", 4)) PollUSBMouse();

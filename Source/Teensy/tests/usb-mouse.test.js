@@ -158,3 +158,55 @@ test('a report the controller held when the mouse was unplugged is not delivered
   const got = run(['unplug', `report ${10 * COUNTS_PER_STEP} 0 1 5`, 'poll', 'plug', 'poll', read(X), read(BUTTONS), read(WHEEL)]);
   assert.deepEqual(got, ['00', '80', '00']);
 });
+
+// The remote protocol's MouseInputCommand: a virtual mouse or touch surface on the host.
+const ABSOLUTE = 0x01, CONTACT = 0x02;
+const host = (flags, buttons, x, y, wheel = 0) => `host ${flags.toString(16)} ${buttons.toString(16)} ${x} ${y} ${wheel}`;
+
+test('host relative input is in USB counts, through the divider, and adds to the USB mouse', { skip }, () => {
+  const got = run([host(0, 0, 10 * COUNTS_PER_STEP, -3 * COUNTS_PER_STEP, 2), ...report(2 * COUNTS_PER_STEP, 0, 0, 1), read(X), read(Y), read(WHEEL)]).map(signed);
+  assert.deepEqual(got, [12, -3, 3]);
+});
+
+test('host relative X and Y are signed 16-bit, and a large move arrives over several reads', { skip }, () => {
+  // 65535 is -1 as sent: the harness passes the 16 bits through as the command reads them
+  const got = run(['divider 1', 'init', host(0, 0, 300, 65535), ...Array(3).fill(read(X)), read(Y)]).map(signed);
+  assert.deepEqual(got, [MAX_STEP, MAX_STEP, 300 - 2 * MAX_STEP, -1]);
+});
+
+test('host buttons are ORed with the USB mouse\'s, survive an unplug, and the handler starting clears them', { skip }, () => {
+  const got = run([host(0, 0b100, 0, 0), ...report(0, 0, 0b001), read(BUTTONS), 'unplug', 'poll', read(BUTTONS), host(0, 0, 0, 0), read(BUTTONS), host(0, 0b010, 0, 0), 'init', read(BUTTONS)]);
+  assert.deepEqual(got, ['85', '84', '80', '80']);
+});
+
+test('a host touch moves nothing on contact, then the pointer follows the contact, 320 x 200 steps across the surface', { skip }, () => {
+  const got = run([
+    host(ABSOLUTE | CONTACT, 0, 32768, 32768), read(X), read(Y),
+    host(ABSOLUTE | CONTACT, 0, 32768 + 8192, 32768 - 16384), read(X), read(Y),
+  ]).map(signed);
+  assert.deepEqual(got, [0, 0, 40, -50]);
+});
+
+test('a host touch ignores the divider, carries fractions of a step, and a drag back leaves no drift', { skip }, () => {
+  const lines = ['divider 31', 'init', host(ABSOLUTE | CONTACT, 0, 1000, 1000)];
+  for (let i = 1; i <= 10; i++) lines.push(host(ABSOLUTE | CONTACT, 0, 1000 + i * 100, 1000));   // 0.49 steps each
+  lines.push(read(X));
+  for (let i = 9; i >= 0; i--) lines.push(host(ABSOLUTE | CONTACT, 0, 1000 + i * 100, 1000));
+  lines.push(read(X));
+  assert.deepEqual(run(lines).map(signed), [Math.floor(1000 * 320 / 65536), -Math.floor(1000 * 320 / 65536)]);
+});
+
+test('lifting the host contact stops tracking, and the next contact starts where it lands', { skip }, () => {
+  const got = run([
+    host(ABSOLUTE | CONTACT, 0, 0, 0), host(ABSOLUTE | CONTACT, 0, 2048, 0),
+    host(ABSOLUTE, 0, 60000, 60000), host(ABSOLUTE | CONTACT, 0, 50000, 50000), host(ABSOLUTE | CONTACT, 0, 50000 + 2048, 50000),
+    read(X), read(Y),
+  ]).map(signed);
+  // 2048 is 10 steps: only the two drags count, not the jumps between the points of different contacts
+  assert.deepEqual(got, [20, 0]);
+});
+
+test('the handler starting forgets a host contact held before it', { skip }, () => {
+  const got = run([host(ABSOLUTE | CONTACT, 0, 0, 0), 'init', host(ABSOLUTE | CONTACT, 0, 20480, 0), read(X)]).map(signed);
+  assert.deepEqual(got, [0]);
+});
