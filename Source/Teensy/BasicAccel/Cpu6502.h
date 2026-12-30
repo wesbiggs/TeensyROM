@@ -51,6 +51,11 @@
 #ifndef CPU6502_EXEC_FN
 #define CPU6502_EXEC_FN CPU6502_FN
 #endif
+// The run cache's decoder and flush, which a program with more code than the cache holds runs
+// again and again; Exec's section unless the includer says otherwise
+#ifndef CPU6502_DECODE_FN
+#define CPU6502_DECODE_FN CPU6502_EXEC_FN
+#endif
 // Cpu6502Undoc, the undocumented opcodes, which BASIC and the KERNAL never run, likewise
 #ifndef CPU6502_UNDOC_FN
 #define CPU6502_UNDOC_FN CPU6502_FN
@@ -600,7 +605,7 @@ CPU6502_INLINE unsigned Cpu6502HookAt(uint16_t Target);
 static __attribute__((noinline)) uint32_t Cpu6502HookRun(Cpu6502 *R, uint16_t Target, unsigned Id, uint16_t Pc);
 #endif
 
-static CPU6502_EXEC_FN __attribute__((unused, noinline)) void Cpu6502CacheFlush(Cpu6502Cache *C)
+static CPU6502_DECODE_FN __attribute__((unused, noinline)) void Cpu6502CacheFlush(Cpu6502Cache *C)
 {
    if (++C->Gen == 0)
    {
@@ -620,7 +625,7 @@ static CPU6502_EXEC_FN __attribute__((unused, noinline)) void Cpu6502CacheReset(
    C->Gen = 1;
 }
 
-static CPU6502_EXEC_FN __attribute__((unused, noinline)) void Cpu6502CacheRewrite(uint16_t Addr)
+static CPU6502_DECODE_FN __attribute__((unused, noinline)) void Cpu6502CacheRewrite(uint16_t Addr)
 {
    Cpu6502Cache *C = Cpu6502CacheOf();
    C->Rewrites++;
@@ -669,7 +674,7 @@ typedef struct {
    uint8_t Kind, Mode, Len, Cy;
 } Cpu6502UopInfo;
 
-static CPU6502_EXEC_FN __attribute__((unused)) Cpu6502UopInfo Cpu6502UopFor(uint8_t Op)
+static CPU6502_DECODE_FN __attribute__((unused)) Cpu6502UopInfo Cpu6502UopFor(uint8_t Op)
 {
    Cpu6502UopInfo I = { Cpu6502U_None, Cpu6502M_Imp, 1, 2 };
    if ((Op & 3) == 1)  // ORA AND EOR ADC STA LDA CMP SBC
@@ -778,7 +783,7 @@ CPU6502_INLINE bool Cpu6502CacheablePage(const Cpu6502Cache *C, unsigned Page)
 CPU6502_INLINE unsigned Cpu6502BlockSlot(uint16_t Pc) { return (Pc ^ Pc >> 11) & (CPU6502_CACHE_BLOCKS - 1); }
 
 // The block at Pc into B, its slot
-static CPU6502_EXEC_FN __attribute__((unused, noinline)) Cpu6502Block *Cpu6502CacheDecode(Cpu6502Cache *C, uint16_t Pc, Cpu6502Block *B)
+static CPU6502_DECODE_FN __attribute__((unused, noinline)) Cpu6502Block *Cpu6502CacheDecode(Cpu6502Cache *C, uint16_t Pc, Cpu6502Block *B)
 {
    const unsigned P0 = Pc >> 8;
    if (C->Used > CPU6502_CACHE_UOPS - CPU6502_BLOCK_UOPS) Cpu6502CacheFlush(C);

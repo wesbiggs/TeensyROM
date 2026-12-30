@@ -519,6 +519,7 @@ namespace FTBenchItcm
 #undef CBM_FLOAT_DATA
 #undef CPU6502_FN
 #undef CPU6502_EXEC_FN
+#undef CPU6502_DECODE_FN
 #undef CPU6502_UNDOC_FN
 #undef BASIC_EMU_FN
 #undef BASIC_EMU_CONST
@@ -537,12 +538,13 @@ namespace FTBenchItcm
 // some flash fetches for the model's side of the bus.
 #define EMU_BENCH_FN     FLASHMEM
 #define EMU_BENCH_OWN_BUS
-// cc65's runtime routines for longs in C (Cc65Rt.h): the ports in ITCM, as from flash a call cost
-// about as long as the 6502 code it replaced; finding them runs as the run cache decodes, from
-// flash like the decoder
+// cc65's runtime routines for longs in C (Cc65Rt.h), in ITCM: from flash a call cost about as long
+// as the 6502 code it replaced. The run cache's decoder, and finding the routines as it decodes,
+// are in ITCM too: the miner decoded 2.4 million blocks at 2.7 uS each from flash, 15% of its run.
 #define BASIC_EMU_CC65
 #define CC65_RT_FN       FASTRUN
-#define CC65_RT_FIND_FN  FLASHMEM
+#define CC65_RT_FIND_FN  FASTRUN
+#define CPU6502_DECODE_FN FASTRUN
 #define CPU6502_CLOCK()  ARM_DWT_CYCCNT  // the run cache's decode time, for the profile
 #define CC65_RT_CONST    PROGMEM
 #else
