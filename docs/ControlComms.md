@@ -610,15 +610,19 @@ Moves the C64's mouse pointer and presses its buttons from the host: a virtual m
 **Flags:**
   * `0x00`, relative: X and Y are signed (-32768 to 32767), in the USB mouse's counts, right and down positive. They go through the Settings menu's USB mouse divider as a USB mouse's counts do, so a Bluetooth mouse's report can be passed on as it is and moves the pointer as the same mouse in the USB port would.
   * `0x01`, absolute, no contact: X and Y are a point on the surface, 0 to 65535 left to right and top to bottom. Nothing moves; a finger lifted, or a pen hovering, reports this way.
-  * `0x03`, absolute, with contact: a finger or pen on the surface. While contact is held, the pointer follows it as on a trackpad: moving across the whole surface moves it 320 steps across and 200 down, a 40-column screen's width and height for the TR's drivers, which move one pixel a step, whatever the divider. The first point of each contact moves nothing, so lifting and touching down elsewhere does not jump the pointer.
+  * `0x03`, absolute, with contact: a finger or pen on the surface.
   * Any other value is refused.
 
-**Buttons:** the buttons register's bits, 1 = pressed: bit 0 left, bit 1 right, bit 2 middle, bits 3-6 further buttons. Bit 7 must be 0. They are a state, not an event: a press holds until a command with the bit clear, ORed with the USB mouse's own. A driver reads the buttons a frame or so apart, so hold a click for 50 mS or more. A touch is not a press by itself: a host that wants a tap to click sends bit 0 with the tap.
+**Absolute reports on the TR+** are a USB touch screen's ([TR_Light_Pen.md](TR_Light_Pen.md#touch-screen)), under any Special IO: the surface is a panel whose range is 0 to 65535 each way, through the saved touch calibration if there is one, or else standing for the whole visible frame, borders included. So a touch holds the USB Light Pen to the screen where it lands, reaches the touch registers at `$DE80`/`$DE81` under USB Mouse In and REU+USB Mouse/Disk, taps and swipes in the TR menu, and a swipe up from the bottom border goes back to the TR menu from anything, as a panel's does.
+
+**Absolute reports as a trackpad**, on the TR, and on the TR+ where the mouse registers have no touch registers beside them (GeoRAM, the USB mouse in Multi IO): while contact is held, the pointer follows it: moving across the whole surface moves it 320 steps across and 200 down, a 40-column screen's width and height for the TR's drivers, which move one pixel a step, whatever the divider. The first point of each contact moves nothing, so lifting and touching down elsewhere does not jump the pointer.
+
+**Buttons:** the buttons register's bits, 1 = pressed: bit 0 left, bit 1 right, bit 2 middle, bits 3-6 further buttons. Bit 7 must be 0, and where the touch registers are, bit 6 is the finger's and a host's is dropped. Buttons and the wheel reach only the mouse registers, not the light pen. They are a state, not an event: a press holds until a command with the bit clear, ORed with the USB mouse's own. A driver reads the buttons a frame or so apart, so hold a click for 50 mS or more. A touch is not a press by itself: a host that wants a tap to click sends bit 0 with the tap.
 
 **Wheel:** signed notches, away from the user positive, as the wheel register counts them.
 
 **Refusals**, each after the input bytes have been read:
-  * `No USB mouse under this Special IO`: the running Special IO is not USB Mouse In, GeoRAM or REU+USB Mouse/Disk (TR+), the ones that carry the registers ([where the registers are](TR_USB_Mouse.md#where-the-registers-are)). At the TR menu it is always refused. Movement and presses from before one of them starts are not kept.
+  * `No USB mouse under this Special IO`: the running Special IO is not USB Mouse In, GeoRAM, REU+USB Mouse/Disk (TR+) or Multi IO with the USB mouse or GeoRAM, the ones that carry the registers ([where the registers are](TR_USB_Mouse.md#where-the-registers-are)), and the report is relative, or on the TR. On the TR+ an absolute report is never refused for this. Movement and presses from before one of them starts are not kept.
   * `Flags must be 0, 1 or 3`, `Button bit 7 must be 0`.
   * `Timeout!`, when 500 mS pass with an input byte still to come.
 
