@@ -208,11 +208,14 @@ miner's demo on his NTSC C64, at maximum speed:
 | Build | Jiffies | Each cc65 call | Each block decoded |
 |---|---|---|---|
 | Before the hooks (the README's earlier run) | 2734 | | |
+| Same base, hooks off (`firmware/teensycpu-cc65-off`, 5a80a549) | 2773 | | |
 | Ports in flash | 3733 | about 1.5 µs | 2.7 µs |
 | Ports in ITCM | 2505 | 295 ns | 2.7 µs |
 | Ports and decoder in ITCM | 2475 | 295 ns | 2.6 µs |
 
-So 67× the C64 against VICE's 167952 jiffies, up from 61×. The run of 2475 spent 3.8 s of its 41 s
+So 67× the C64 against VICE's 167952 jiffies, up from 61× with the hooks off: the hooks cut the
+miner's time by about 11%. Wes judged that too small a gain, for cc65 programs only, to justify the
+code and the ITCM it takes, so this branch is kept as a record and the hooks are not carried forward. The run of 2475 spent 3.8 s of its 41 s
 in the ports and 6.2 s decoding 2.4 million blocks: the miner's code does not fit the run cache,
 which fills and starts over about 2,400 times. On the host, doubling `CPU6502_CACHE_UOPS` cut its
 decodes 42%, at 128 KB more of RAM2 than TeensyCPU's state, about 340 KB of the 506 KB, already
