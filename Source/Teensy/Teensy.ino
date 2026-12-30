@@ -81,6 +81,9 @@ bool RemoteChangedLoadedDir = false; //a remote file command wrote in the direct
 uint8_t nfcState = nfcStateBitDisabled; //default disabled unless set in eeprom and passes init
 Stream *CmdChannel  = &Serial; 
 bool isFrozen = false;
+#ifdef Fab04_FullDMACapable
+   #include "KeyboardGrab.h"
+#endif
 void (*fSpecialBtnChange)(bool Up_nDn);    //Pointer to function called when Special Button Changes
 
 #ifdef Fab04_SpecialButton
@@ -376,7 +379,9 @@ void loop()
          if ((FrozenLEDState = !FrozenLEDState)) SetLEDOn;
          else SetLEDOff;
       }
-      
+      #ifdef Fab04_FullDMACapable
+      KeyGrabCheckHost();
+      #endif
    }
    
    if (Serial.available()) ServiceSerial(&Serial);
@@ -496,6 +501,9 @@ FLASHMEM void SetUpMainMenuROM()
    }
    
    isFrozen = false;
+   #ifdef Fab04_FullDMACapable
+   KeyGrabForget();
+   #endif
    doReset = true;
    //Every return to the menu calls this. Clear after setting doReset: the old menu keeps running until the loop
    //  asserts /RESET, and rCtlBootComplete is ignored while doReset is set, so the old menu can't set it again.
@@ -751,6 +759,9 @@ FLASHMEM void SpecialBtn_Pause(bool Up_nDn)
 {
    if (!Up_nDn) //button pressed down
    {
+      #ifdef Fab04_FullDMACapable
+      if (KeyGrabTakesPause(!KeyGrab.WasFrozen)) return;
+      #endif
       if ((isFrozen = !isFrozen))
       {
          DMA_State = DMA_S_StartAsynch; 

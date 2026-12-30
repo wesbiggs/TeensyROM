@@ -252,13 +252,18 @@ FLASHMEM bool FinishDMA()
    return true;
 }
 
+// The keyboard grab (KeyboardGrab.h) keeps the 6510 parked between its transfers, and through any other
+// command's: with this set PerformDMA goes on from the transfer before, and CloseDMA doesn't let go.
+bool KeepC64Parked = false;
+
 // false means the transfer did not happen and *Buffer is not what the C64 holds.  Callers
 // that only drive the bus may ignore it; a caller that reports a value to someone else has
 // to check, or it reports the stale contents of its own buffer as C64 memory.
 FLASHMEM bool PerformDMA(DMA_Trans_RnW RnW, uint16_t StartAddr, uint8_t *Buffer, uint32_t Length, DMA_Addr_Mode FixC64Addr)
 {
    SetUpDMA(RnW, StartAddr, Buffer, Length, FixC64Addr);
-   DMA_State = DMA_S_StartAsynch;
+   if (KeepC64Parked && DMA_State == DMA_S_TransferComplete) DMA_State = DMA_S_TransferReady;
+   else if (!KeepC64Parked || DMA_State != DMA_S_TransferReady) DMA_State = DMA_S_StartAsynch;
    return FinishDMA();
 }
 
@@ -292,6 +297,7 @@ FLASHMEM bool CloseDMA()
 {
    bool (*Held)(uint16_t, bool) = fBusSnoop;
    const uint8_t State = DMA_State;
+   if (KeepC64Parked) return State == DMA_S_TransferComplete || State == DMA_S_TransferReady;
    const bool Asserted = (State == DMA_S_TransferComplete || State == DMA_S_TransferReady || State == DMA_S_ActiveReady);
    const bool Swap = Asserted && Held != NULL && Held != &CloseDMASnoop;
    if (Swap)

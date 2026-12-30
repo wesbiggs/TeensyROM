@@ -48,7 +48,7 @@ The TeensyROM divides commands into two availability tiers:
 #### Always-Available Commands
 These commands are processed regardless of what handler is active, even if the TeensyROM is "busy":
   * Core control (LaunchFile, ResetC64, VersionInfo, FWCheck)
-  * DMA memory access (WriteC64Mem, WriteC64Spans, ReadC64Mem) and SampleWatch — TR+ only
+  * DMA memory access (WriteC64Mem, WriteC64Spans, ReadC64Mem), SampleWatch and KeyboardGrab — TR+ only
   * REU memory access (WriteREU) — TR+ only
   * C64 pause control (C64PauseOn, C64PauseOff)
 
@@ -131,6 +131,7 @@ A C64 reset the TeensyROM doesn't see (reset detect disabled in Settings) doesn'
 |*ReadC64MemToken   | 0x64FD  | Read sequential C64 memory segment via DMA (TR+ Only)|
 |*WriteREUToken     | 0x64FA  | Write REU emulation's memory, off the C64 bus (TR+ Only)|
 |*SampleWatchToken  | 0x64F9  | Count the C64's writes to one address (TR+ Only)|
+|*KeyboardGrabToken | 0x64F6  | Park the C64 and read its keyboard for the host (TR+ Only)|
 |*SnoopTapToken     | 0x64F8  | Record bus cycles on chosen pages and send them back (TR+ Only, `DbgSnoopTap` builds only)|
 |DebugToken        | 0x6467  | Internal debug use only |
 
@@ -509,6 +510,30 @@ Counts the C64's writes to one address, timing each against the one before it, a
 Each call resets the counts. Watching again keeps the last store's time unless the address changes, so no interval is lost between two reads.
 
 **Handler:** `SampleWatchCommand()`
+
+---
+
+### Keyboard Grab (TR+ Only)
+Lends the C64's keyboard to the host, for a menu that the host shows over whatever the C64 is running. The 6510 is parked as for a pause, CIA 1's port registers are saved and set up for a scan, and each request scans the keyboard matrix by DMA. The running program sees none of the keys, and goes on where it was once the host gives the keyboard back.
+
+**Workflow:**
+| Direction | Data |
+|---|---|
+| Receive | `KeyboardGrabToken` — `0x64F6` |
+| Send | `AckToken 0x64CC` |
+| Receive | Mode (`0` = give the keyboard back, `1` = want the keyboard, or its keys once more) |
+| Send | `AckToken 0x64CC`; `FailToken 0x9B7F` and a line of text on failure |
+| Send | Mode `1` only: the keys pressed (8), matrix columns PA0 to PA7 with row PB*n* in bit *n*, `1` = pressed |
+
+The sender waits for the first `AckToken` before it sends the mode. The host asks again for each scan, 50 times a second for example. Each one takes about 0.2 mS. If it hasn't asked for 3 seconds, the C64 goes on by itself.
+
+* A program that has I/O banked out at that moment is retried for about 20 mS, then the command fails and the program goes on.
+* `$DC00` can't be read back, only its pins. A bit that a joystick in port 2 holds low at the moment of the grab is restored as `1`.
+* The CIA timers and the SID keep running, as during a pause: a sounding note goes on, and an interrupt that came due is taken on release.
+* Rows that a joystick in port 1 holds low are left out. RESTORE isn't in the matrix: pressing it interrupts the program on release.
+* During the grab, C64PauseOn and C64PauseOff only decide whether the C64 stays paused after it. WriteC64Mem and ReadC64Mem work, and leave the 6510 parked. WriteC64Spans is refused, as during a pause.
+
+**Handler:** `KeyboardGrabCommand()`
 
 ---
 
