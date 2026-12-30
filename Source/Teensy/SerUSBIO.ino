@@ -1361,7 +1361,8 @@ FLASHMEM void PrintSDError(const char *What)
 
 // Command:
 // A virtual mouse or touch surface on the host, added to the USB mouse's registers at $DF30
-// (USBMouse.c, docs/TR_USB_Mouse.md)
+// (USBMouse.c, docs/TR_USB_Mouse.md).  On the TR+ a touch is also a USB touch screen's report
+// (LightPenTouch.h), for the light pen, the touch registers and the TR menu, whatever runs.
 //
 // Workflow:
 // Receive <-- MouseInputToken (0x64F7)
@@ -1380,18 +1381,34 @@ FLASHMEM void MouseInputCommand()
    // bit 0 absolute, bit 1 contact, which only an absolute point has
    if (Flags > 3 || Flags == 2) Refused = PSTR("Flags must be 0, 1 or 3");
    else if (Buttons & 0x80) Refused = PSTR("Button bit 7 must be 0");
-   else if (CurrentIOHandler != IOH_USBMouse && CurrentIOHandler != IOH_GeoRAM
+   const bool MouseRegs = CurrentIOHandler == IOH_USBMouse || CurrentIOHandler == IOH_GeoRAM ||
    #ifdef Fab04_REU
-            && CurrentIOHandler != IOH_REU_TRPage
+                          CurrentIOHandler == IOH_REU_TRPage ||
    #endif
-           ) Refused = PSTR("No USB mouse under this Special IO");
+                          (CurrentIOHandler == IOH_MultiIO && (MultiIO_Running() & (mioUSBMouse | mioGeoRAM)));
+   #ifdef Fab04_FullDMACapable
+   const bool Touch = Flags & 1;
+   #else
+   const bool Touch = false;
+   #endif
+   if (!Refused && !MouseRegs && !Touch) Refused = PSTR("No USB mouse under this Special IO");
    if (Refused)
    {
       SendU16(FailToken);
       CmdChannel->println(Refused);
       return;
    }
-   USBMouse_HostInput(Flags, Buttons, X, Y, (int8_t)Wheel);
+   #ifdef Fab04_FullDMACapable
+   if (Touch)
+   {  // the panel's reports land from the USB interrupt into the same fields
+      NVIC_DISABLE_IRQ(IRQ_USBHS);
+      asm volatile("dsb\n\tisb" ::: "memory");
+      usbHostTouch.HostReport(Flags & 2, X, Y);
+      asm volatile("" ::: "memory");
+      NVIC_ENABLE_IRQ(IRQ_USBHS);
+   }
+   #endif
+   if (MouseRegs) USBMouse_HostInput(Flags, Buttons, X, Y, (int8_t)Wheel);
    SendAckNow();
 }
 

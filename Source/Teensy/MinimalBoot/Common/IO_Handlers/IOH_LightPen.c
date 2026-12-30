@@ -598,6 +598,7 @@ FLASHMEM static void LightPen_FromPanel(bool &Down, int32_t &X, int32_t &Y)
 {
    Down = LightPen_TouchDown;
    const bool Connected = static_cast<USBHIDInput &>(usbHostTouch);
+   const bool Present = usbHostTouch.Present();   // the host's touches too (MouseInputCommand)
    if (usbHostTouch.Available())
    {
       NVIC_DISABLE_IRQ(IRQ_USBHS);
@@ -626,7 +627,7 @@ FLASHMEM static void LightPen_FromPanel(bool &Down, int32_t &X, int32_t &Y)
          LightPen_PublishCal();
       }
    }
-   if (!Connected) Down = false;
+   if (!Present) Down = false;
    LightPen_TouchDown = Down;
    LightPen_PanelSeen = Connected;
 

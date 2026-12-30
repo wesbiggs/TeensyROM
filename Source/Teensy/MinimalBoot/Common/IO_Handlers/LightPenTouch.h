@@ -89,18 +89,39 @@ protected:
             MinX = NewMinX; MaxX = NewMaxX;
             MinY = NewMinY; MaxY = NewMaxY;
          }
-         Event = true;
-         const uint8_t G = TouchGesture_Report(Gesture, Down, X, Y, millis(), MinX, MaxX, MinY, MaxY);
-         if (G == TouchGesture_UpFromBottom) SwipeUp = true;
-         else if (G != TouchGesture_None)
-         {
-            MenuGestureX = Gesture.X0;
-            MenuGestureY = Gesture.Y0;
-            MenuGesture = G;
-         }
+         Deliver();
       }
       GotTip = GotCount = GotX = GotY = false;
    }
+
+   void Deliver()
+   {
+      Event = true;
+      const uint8_t G = TouchGesture_Report(Gesture, Down, X, Y, millis(), MinX, MaxX, MinY, MaxY);
+      if (G == TouchGesture_UpFromBottom) SwipeUp = true;
+      else if (G != TouchGesture_None)
+      {
+         MenuGestureX = Gesture.X0;
+         MenuGestureY = Gesture.Y0;
+         MenuGesture = G;
+      }
+   }
+
+public:
+   // A touch from the host (MouseInputCommand), as a report from a panel whose range is 0-65535 each way:
+   //  through the same calibration and gestures as the panel's own.  Main loop, with IRQ_USBHS masked.
+   void HostReport(bool HostTip, uint16_t HostX, uint16_t HostY)
+   {
+      HostDown = HostTip;
+      Down = HostTip;
+      X = HostX;
+      Y = HostY;
+      MinX = MinY = 0;
+      MaxX = MaxY = 0xffff;
+      Deliver();
+   }
+   // a panel plugged in, or the host's finger down: what may hold the pen to the screen
+   bool Present() { return static_cast<USBHIDInput &>(*this) || HostDown; }
 
 public:
    // Gestures (TouchGesture.h), each kept until taken: a swipe up from the bottom border, and the last
@@ -118,6 +139,7 @@ public:
 private:
    volatile bool Event = false;
    volatile bool SwipeUp = false;
+   bool HostDown = false;
    volatile uint8_t MenuGesture = TouchGesture_None;
    volatile int32_t MenuGestureX = 0, MenuGestureY = 0;
    TouchGestureState Gesture;
