@@ -47,6 +47,11 @@ class Framing(unittest.TestCase):
             mouse.MouseInput(link).send(x=0x65)
         self.assertEqual(link.sent, [to_board(MOUSE_INPUT)])
 
+    def test_the_boards_own_lines_are_read_past(self):
+        link = FakeLink(b'Loading IO handler: USB Mouse In\r\n' + le(ACK) + b'GeoRAM Size: 512K bytes\n' + le(ACK))
+        mouse.MouseInput(link).send(0, 0, 1, 1)
+        self.assertEqual(len(link.sent), 2)
+
     def test_out_of_range_values_are_refused_before_anything_is_sent(self):
         link = FakeLink(b'')
         with self.assertRaises(ValueError):
