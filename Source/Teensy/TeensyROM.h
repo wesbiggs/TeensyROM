@@ -23,7 +23,10 @@
 #define DefSIDPath          "/Featured SIDs" 
 #define DefSIDName          "DivertigO:   Death Is No Evil" 
 
-#define MaxRAM_ImageSize  (128)  // RAM1 space (in kB) used for CRT & Transfer buffer
+#define MaxRAM_ImageSize  (72)   // RAM1 space (in kB) used for CRT & Transfer buffer
+// firmware/teensycpu-cc65: 72, not 128, as on personal/all-in. TeensyCPU as a Multi IO service
+//    left the TR+ main image ~10.9k for the stack with 128, and it would not boot. 72 leaves about
+//    66k. A PRG still fits whole; a CRT's chips past 72k are malloc'd in RAM2, as larger CRTs' always were.
 // Test case: Random(?) NFC tag with large directory, crash when tapped
 //    20000 free got further, but still crashes.  Less always crashes
 //    *Need >24000 RAM1 free for local
