@@ -250,5 +250,19 @@ int main()
    r = Touch(false, 100, 9000, 0);        Parse(Dig, r.data(), r.size()); Show(Touchy, "lift");
    r = Mouse(true, 16383, 0);             Parse(PanelMouse, r.data(), r.size()); Show(Touchy, "mousedown");
    r = Mouse(false, 16383, 0);            Parse(PanelMouse, r.data(), r.size()); Show(Touchy, "mouseup");
+
+   // the host's touches (MouseInputCommand), on a reader no panel has claimed
+   LightPenTouchInput Hosted(Host);
+   printf("host present %d\n", Hosted.Present() ? 1 : 0);
+   Hosted.HostReport(true, 32768, 49152);  Show(Hosted, "hostdown");
+   printf("host present %d\n", Hosted.Present() ? 1 : 0);
+   Hosted.HostReport(false, 32768, 49152); Show(Hosted, "hostup");
+   printf("host present %d\n", Hosted.Present() ? 1 : 0);
+   // a swipe up from the bottom border, as a panel's: back to the TR menu
+   Hosted.HostReport(true, 32768, 65535);
+   Hosted.HostReport(true, 32768, 40000);
+   Hosted.HostReport(true, 32768, 16000);
+   Hosted.HostReport(false, 32768, 16000);
+   printf("host swipe up %d\n", Hosted.TakeSwipeUp() ? 1 : 0);
    return 0;
 }

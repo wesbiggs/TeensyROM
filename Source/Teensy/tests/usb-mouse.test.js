@@ -286,3 +286,11 @@ test('the handler starting forgets a host contact held before it', { skip }, () 
   const got = run([host(ABSOLUTE | CONTACT, 0, 0, 0), 'init', host(ABSOLUTE | CONTACT, 0, 20480, 0), read(X)]).map(signed);
   assert.deepEqual(got, [0]);
 });
+
+test('on the TR+, with the touch registers, a host touch moves nothing as a trackpad, and host bit 6 is the finger\'s', { skip }, () => {
+  // the touch itself reaches $DE80/$DE81 as a panel's report (LightPenTouch.h), outside this harness
+  const got = runTouch(['hinit', host(ABSOLUTE | CONTACT, 0, 0, 0), host(ABSOLUTE | CONTACT, 0x41, 20480, 0), read(X), read(BUTTONS)]);
+  assert.deepEqual(got, ['00', '81']);
+  // without them (Multi IO, GeoRAM) the trackpad moves the pointer
+  assert.deepEqual(runTouch(['init', host(ABSOLUTE | CONTACT, 0, 0, 0), host(ABSOLUTE | CONTACT, 0, 20480, 0), read(X)]).map(signed), [100]);
+});

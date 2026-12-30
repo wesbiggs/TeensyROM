@@ -316,5 +316,12 @@ test('the touch reader takes a HAMTYSAN panel\'s touch screen and its own mouse,
     // a panel in mouse mode: button 1 is the tip, at the same ranges
     'after mousedown: down 1 x 16383 y 0 range 0-16383 0-9599',
     'after mouseup: down 0 x 16383 y 0 range 0-16383 0-9599',
+    // the host's touches: a panel's reports at 0-65535, present only while its finger is down
+    'host present 0',
+    'after hostdown: down 1 x 32768 y 49152 range 0-65535 0-65535',
+    'host present 1',
+    'after hostup: down 0 x 32768 y 49152 range 0-65535 0-65535',
+    'host present 0',
+    'host swipe up 1',
   ]);
 });
