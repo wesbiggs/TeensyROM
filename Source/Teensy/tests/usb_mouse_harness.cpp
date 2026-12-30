@@ -7,6 +7,8 @@
 //   init           InitUSBMouse, as a handler with the mouse in IO2 only starts (Multi IO, GeoRAM)
 //   hinit          IOH_USBMouse's own start (InitUSBMouseTouchIO1): the touch registers at IO1 $80 on the TR+
 //   settings BYTE  the Settings menu's power-up defaults byte 3, which init reads the divider from
+//   host F B X Y W the remote protocol's MouseInputCommand delivers flags F, buttons B (both hex),
+//                  X and Y (decimal, the 16-bit values sent) and wheel W
 //   r OFFSET       an IO read, printing the byte driven or "open"
 //   io1 r|w OFFSET a read or write through IOH_USBMouse's IO1 handler, printing as r does
 //   io2 r|w OFFSET the same through its IO2 handler
@@ -146,7 +148,7 @@ int main()
    while (fgets(Line, sizeof Line, stdin))
    {
       int X, Y, Wheel = 0;
-      unsigned Value;
+      unsigned Value, Flags;
       char Dir;
       if (sscanf(Line, "report %d %d %x %d", &X, &Y, &Value, &Wheel) >= 3)
       {
@@ -166,6 +168,8 @@ int main()
          usbHostTouch.Event = true;
       }
 #endif
+      else if (sscanf(Line, "host %x %x %d %d %d", &Flags, &Value, &X, &Y, &Wheel) == 5)
+         USBMouse_HostInput(Flags, Value, (uint16_t)X, (uint16_t)Y, (int8_t)Wheel);
       else if (!strncmp(Line, "unplug", 6)) usbHostMouse.Plugged = false;
       else if (!strncmp(Line, "plug", 4)) usbHostMouse.Plugged = true;
       else if (!strncmp(Line, "poll", 4)) PollUSBMouse();
