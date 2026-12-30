@@ -626,6 +626,6 @@ The minimal image sends the first `AckToken`, reads the input bytes and answers 
 
 Each command is two round trips, a millisecond or two over USB serial. A host whose input comes faster, such as a 1,000 Hz mouse, adds the movement up while it waits and sends the sum.
 
-`tools/bench/mouse.py` is a host-side example, over USB serial or TCP.
+`tools/bench/mouse.py` is a host-side example, over USB serial or TCP, and [`tools/macmouse`](../tools/macmouse/README.md) a Mac app that captures the Mac's mouse in a C64-shaped window and sends it.
 
 **Handler:** `MouseInputCommand()`
