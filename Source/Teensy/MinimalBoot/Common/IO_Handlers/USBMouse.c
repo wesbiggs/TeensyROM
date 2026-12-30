@@ -14,6 +14,10 @@
 //    +6     wheel notches since the last read of +6, signed, away from the user is positive
 //    +7     feature bits, all 0: each is kept for a later addition that a driver needs to detect
 //  X and Y count steps of the Settings menu's USB mouse divider; the wheel counts notches.
+//
+// A host can add to them over the remote protocol (MouseInputCommand, docs/ControlComms.md): a virtual
+//  mouse, in the USB mouse's counts, or a touch surface, whose absolute points move the pointer as a
+//  trackpad does while a contact is held.  Its buttons are ORed with the USB mouse's.
 
 #define USBMouse_RegButtons  2
 #define USBMouse_RegID       3
@@ -36,6 +40,7 @@ static int32_t USBMouse_Counts[USBMouse_Axes];   // USB counts, main loop only
 static volatile int32_t USBMouse_Steps[USBMouse_Axes];  // Counts over the divider, written only by the main loop
 static volatile int32_t USBMouse_StepsRead[USBMouse_Axes];  // written only by the IO ISR, after InitUSBMouse
 static volatile uint8_t USBMouse_Buttons = USBMouse_NewRegsFlag;
+static uint8_t USBMouse_USBButtons, USBMouse_HostButtons;   // main loop only
 // The next read's byte, kept ready so a read drives the bus before any arithmetic. The bits
 //  above it count reads, so the main loop can tell that a read slipped in while it computed.
 static volatile uint32_t USBMouse_Ready[USBMouse_Axes];
@@ -61,7 +66,8 @@ static uint8_t USBMouse_NextStep(uint8_t Axis)
    return (uint8_t)Step;
 }
 
-static void USBMouse_UpdateReady()
+// main loop only: with two callers the compiler may outline it, and without FLASHMEM it would land in ITCM
+FLASHMEM static void USBMouse_UpdateReady()
 {
    for (uint8_t Axis = 0; Axis < USBMouse_Axes; Axis++)
    {
@@ -79,7 +85,8 @@ FLASHMEM void PollUSBMouse()
    {
       // unplugging leaves the library's last report in place, for a replug to deliver
       usbHostMouse.mouseDataClear();
-      USBMouse_Buttons = USBMouse_NewRegsFlag;
+      USBMouse_USBButtons = 0;
+      USBMouse_Buttons = USBMouse_HostButtons | USBMouse_NewRegsFlag;
       return;
    }
    if (!usbHostMouse.available()) return;
@@ -98,7 +105,53 @@ FLASHMEM void PollUSBMouse()
    USBMouse_Counts[0] += X;
    USBMouse_Counts[1] += Y;
    USBMouse_Counts[USBMouse_Wheel] += Wheel;
-   USBMouse_Buttons = Buttons | USBMouse_NewRegsFlag;
+   USBMouse_USBButtons = Buttons;
+   USBMouse_Buttons = Buttons | USBMouse_HostButtons | USBMouse_NewRegsFlag;
+   USBMouse_UpdateSteps();
+   USBMouse_UpdateReady();
+}
+
+#define USBMouse_HostAbsolute 0x01
+#define USBMouse_HostContact  0x02
+#define USBMouse_HostAbsBits  16   // an absolute point runs 0 to 65535 across the surface
+// steps a contact moved across the whole surface makes: a 40-column screen's width and height,
+//  where the TR's drivers move the pointer one pixel a step
+static const int32_t USBMouse_HostAbsSteps[2] = {320, 200};
+static bool USBMouse_HostTracking;
+static uint16_t USBMouse_HostLast[2];
+static int32_t USBMouse_HostFraction[2];   // of a step, in 1/65536ths
+
+// Relative: X and Y in the USB mouse's counts, signed.  Absolute: X and Y unsigned, a point on the surface.
+FLASHMEM void USBMouse_HostInput(uint8_t Flags, uint8_t Buttons, uint16_t X, uint16_t Y, int8_t Wheel)
+{
+   if (Flags & USBMouse_HostAbsolute)
+   {
+      const bool Contact = Flags & USBMouse_HostContact;
+      const uint16_t At[2] = {X, Y};
+      for (uint8_t Axis = 0; Axis < 2; Axis++)
+      {
+         if (Contact && USBMouse_HostTracking)
+         {
+            USBMouse_HostFraction[Axis] += ((int32_t)At[Axis] - USBMouse_HostLast[Axis]) * USBMouse_HostAbsSteps[Axis];
+            // floored, as USBMouse_UpdateSteps floors, so a drag back to its start leaves the pointer there
+            int32_t Steps = USBMouse_HostFraction[Axis] / (1 << USBMouse_HostAbsBits);
+            if (USBMouse_HostFraction[Axis] % (1 << USBMouse_HostAbsBits) < 0) Steps--;
+            USBMouse_HostFraction[Axis] -= Steps * (1 << USBMouse_HostAbsBits);
+            USBMouse_Counts[Axis] += Steps * USBMouse_Divider;   // whole steps: the divider is for a mouse's counts
+         }
+         else USBMouse_HostFraction[Axis] = 0;
+         USBMouse_HostLast[Axis] = At[Axis];
+      }
+      USBMouse_HostTracking = Contact;
+   }
+   else
+   {
+      USBMouse_Counts[0] += (int16_t)X;
+      USBMouse_Counts[1] += (int16_t)Y;
+   }
+   USBMouse_Counts[USBMouse_Wheel] += Wheel;
+   USBMouse_HostButtons = Buttons;
+   USBMouse_Buttons = USBMouse_USBButtons | Buttons | USBMouse_NewRegsFlag;
    USBMouse_UpdateSteps();
    USBMouse_UpdateReady();
 }
@@ -107,6 +160,8 @@ FLASHMEM void PollUSBMouse()
 FLASHMEM void InitUSBMouse()
 {
    usbHostMouse.mouseDataClear();
+   USBMouse_USBButtons = USBMouse_HostButtons = 0;
+   USBMouse_HostTracking = false;
    USBMouse_Buttons = USBMouse_NewRegsFlag;
    USBMouse_Divider = SettingGet(stgMouseDivider);
    USBMouse_UpdateSteps();
