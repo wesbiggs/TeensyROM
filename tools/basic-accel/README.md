@@ -197,9 +197,27 @@ over, and one BASIC's ROM is banked over.
 
 On the host model the miner's demo reaches its winning nonce in the same cycle count, with the
 same RAM, with 42% fewer 6502 instructions: about 10 million calls at 16 instructions each.
-It runs about 1.25 to 1.35 times as fast there; the TR+ is yet to be measured. On the TR+ the ports
-run from flash (`CC65_RT_FN`): in ITCM their 5 KB crossed a bank. A command's profile on USB serial
-lists the calls and declines of each routine, and the run cache's decodes and flushes.
+It runs about 1.25 to 1.35 times as fast there.
+
+On the TR+ the ports and the run cache's decoder (`CC65_RT_FN`, `CC65_RT_FIND_FN`,
+`CPU6502_DECODE_FN`) are in ITCM. The ports' 5 KB took a ninth 32 KB bank, which this branch pays
+for by cutting the main image's RAM1 file buffer to 72 KB (`MaxRAM_ImageSize`, as the personal
+all-in build does): that leaves 35.5 KB of stack. Wes's runs of the jiffy-printing build of the
+miner's demo on his NTSC C64, at maximum speed:
+
+| Build | Jiffies | Each cc65 call | Each block decoded |
+|---|---|---|---|
+| Before the hooks (the README's earlier run) | 2734 | | |
+| Ports in flash | 3733 | about 1.5 µs | 2.7 µs |
+| Ports in ITCM | 2505 | 295 ns | 2.7 µs |
+| Ports and decoder in ITCM | 2475 | 295 ns | 2.6 µs |
+
+So 67× the C64 against VICE's 167952 jiffies, up from 61×. The run of 2475 spent 3.8 s of its 41 s
+in the ports and 6.2 s decoding 2.4 million blocks: the miner's code does not fit the run cache,
+which fills and starts over about 2,400 times. On the host, doubling `CPU6502_CACHE_UOPS` cut its
+decodes 42%, at 128 KB more of RAM2 than TeensyCPU's state, about 340 KB of the 506 KB, already
+takes. A command's profile on USB serial lists the calls and declines of each routine, the time in
+the ports, and the run cache's decodes, their time and its flushes.
 
 ## Results
 
