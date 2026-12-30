@@ -131,18 +131,35 @@ final class MouseInputClient {
     let link: FDLink
     init(link: FDLink) { self.link = link }
 
+    // The board also prints lines of its own over the same link (a handler starting, a file loading), so
+    //  a reply is the first AckToken or FailToken in what arrives, past any text: neither token's bytes
+    //  are printable. Without one, the text that came instead.
     private func reply() -> (UInt16?, String) {
-        let r = link.read(2, timeout: 2)
-        guard r.count == 2 else { return (nil, "") }
-        let value = UInt16(r[0]) | (UInt16(r[1]) << 8)
-        guard value == failToken else { return (value, "") }
+        var prev: UInt8?
+        var text = [UInt8]()
+        let end = Date().addingTimeInterval(2)
+        while end.timeIntervalSinceNow > 0 {
+            guard let byte = link.read(1, timeout: end.timeIntervalSinceNow).first else { break }
+            if let p = prev {
+                let value = UInt16(p) | (UInt16(byte) << 8)
+                if value == ackToken { return (value, "") }
+                if value == failToken { return (value, line()) }
+            }
+            prev = byte
+            text.append(byte)
+            if byte == 0x0A && String(decoding: text, as: UTF8.self).contains("Unk cmd") { break }
+        }
+        return (nil, String(decoding: text, as: UTF8.self))
+    }
+
+    private func line() -> String {
         var text = [UInt8]()
         while text.last != 0x0A {
             let b = link.read(1, timeout: 1)
             if b.isEmpty { break }
             text += b
         }
-        return (value, String(decoding: text, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines))
+        return String(decoding: text, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     // Two round trips: nothing past the token goes until the board's first AckToken, so firmware without
@@ -150,19 +167,14 @@ final class MouseInputClient {
     func send(flags: UInt8, buttons: UInt8, x: UInt16, y: UInt16, wheel: Int8) -> SendResult {
         guard link.write([0x64, 0xF7]) else { return .noReply }
         let (first, firstText) = reply()
-        guard let v1 = first else { return .noReply }
+        guard let v1 = first else { return firstText.contains("Unk cmd") ? .unknownCommand : .noReply }
         if v1 == failToken { return .refused(firstText) }
-        if v1 != ackToken {
-            link.drain(0.3)   // "Unk cmd: 0x64f7"
-            return .unknownCommand
-        }
         let payload: [UInt8] = [flags, buttons, UInt8(x >> 8), UInt8(x & 0xff), UInt8(y >> 8), UInt8(y & 0xff),
                                 UInt8(bitPattern: wheel)]
         guard link.write(payload) else { return .noReply }
         let (second, secondText) = reply()
         guard let v2 = second else { return .noReply }
-        if v2 == ackToken { return .ok }
-        return .refused(v2 == failToken ? secondText : String(format: "unexpected reply 0x%04X", v2))
+        return v2 == ackToken ? .ok : .refused(secondText)
     }
 }
 
@@ -259,7 +271,7 @@ final class Sender {
                 Thread.sleep(forTimeInterval: 0.25)   // the board said no: don't press it again at once
             case .noReply:
                 report("No reply from the board")
-                Thread.sleep(forTimeInterval: 1)
+                link.drain(1)   // and a late reply with it, so the next command's reply is its own
             case .unknownCommand:
                 report("This firmware has no MouseInput command")
                 link.close()

@@ -87,22 +87,36 @@ class MouseInput:
         self.link = link
 
     def _reply(self, what):
-        reply = self.link.rd(2, REPLY_TIMEOUT)
-        if len(reply) < 2:
-            raise Refused(f'{what}: no reply')
-        value = from_board(reply)
-        if value == ACK:
-            return
+        """The board also prints lines of its own over the same link (a handler starting,
+        a file loading), so a reply is the first ACK or FAIL in what arrives, past any
+        text: neither token's bytes are printable."""
+        prev, text = None, b''
+        end = time.time() + REPLY_TIMEOUT
+        while time.time() < end:
+            byte = self.link.rd(1, max(0.01, end - time.time()))
+            if not byte:
+                break
+            if prev is not None:
+                value = from_board(prev + byte)
+                if value == ACK:
+                    return
+                if value == FAIL:
+                    raise Refused(f'{what}: {self._line()}')
+            prev, text = byte, text + byte
+            if byte == b'\n' and b'Unk cmd' in text:
+                break
+        if b'Unk cmd' in text:
+            raise Refused(f'{what}: {text.decode("latin1").strip()}; firmware without the command')
+        raise Refused(f'{what}: no reply')
+
+    def _line(self):
         text = b''
-        while value == FAIL and not text.endswith(b'\n'):
+        while not text.endswith(b'\n'):
             byte = self.link.rd(1, 1)
             if not byte:
                 break
             text += byte
-        if value == FAIL:
-            raise Refused(f'{what}: {text.decode("latin1").strip()}')
-        # firmware without the command answers "Unk cmd: 0x64f7", whose first two bytes land here
-        raise Refused(f'{what}: unexpected reply {reply!r}; firmware without the command?')
+        return text.decode('latin1').strip()
 
     def send(self, flags=0, buttons=0, x=0, y=0, wheel=0):
         data = payload(flags, buttons, x, y, wheel)
