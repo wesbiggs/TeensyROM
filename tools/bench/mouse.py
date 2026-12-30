@@ -12,7 +12,10 @@
 The input lands in the TR USB mouse's registers at $DF30 (docs/TR_USB_Mouse.md),
 added to a USB mouse's if one is plugged in, so software with a TeensyROM mouse
 driver sees it: GEOS, Minesweeper, the TR menu's USB Mouse Test. The board refuses
-it unless the Special IO running is USB Mouse In, GeoRAM or REU+USB Mouse/Disk.
+it unless the Special IO running carries those registers, except that on a TR+ a
+touch (drag, abs) is a USB touch screen's report under any Special IO: it holds
+the USB Light Pen down, taps the TR menu, and a swipe up from the bottom edge
+resets to the menu (docs/ControlComms.md, Mouse Input).
 
 stdin lines, for a program that reads a Bluetooth mouse or an iPad's touches:
     rel DX DY [BUTTONS [WHEEL]]     a mouse's movement, buttons as a bit mask (1 left, 2 right, 4 middle)
