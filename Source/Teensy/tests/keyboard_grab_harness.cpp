@@ -7,7 +7,8 @@
 //   busy 0|1       another DMA user holds the bus
 //   dead 0|1       PHI2 stopped
 //   pause 0|1      the pause command
-//   wait MS / peek (another command's read) / reset
+//   wait MS / peek (another command's read)
+//   reset          what loop() does to the bus for doReset, with Teensy.ino's own ReleaseC64ForReset
 //   grab / scan / end / state
 #include <cstdint>
 #include <cstdio>
@@ -22,12 +23,14 @@ enum { DMA_S_DisableReady, DMA_S_ActiveReady, DMA_S_TransferReady, DMA_S_Transfe
 static uint8_t DMA_State, Keys[8], Joy1, Joy2, Ram[65536];
 static uint8_t PRA = 0x7F, DDRA = 0xFF, DDRB;
 static int IOOut, Starts;
-static bool isFrozen, KeepC64Parked, Dead;
+static bool isFrozen, KeepC64Parked, Dead, DMALine;
 static uint32_t Now, Cycle;
 
 static uint32_t millis() { return Now; }
 static void delay(uint32_t mS) { Now += mS; }
 #define SetLEDOn (void)0
+#define SetDMADeassert DMALine = false
+#define Fab04_FullDMACapable
 
 static uint8_t PinsA() { return (PRA | ~DDRA) & ~Joy2; }
 static uint8_t PinsB()
@@ -41,13 +44,14 @@ static bool HoldC64()
 {
    if (Dead) return false;
    Starts++;
+   DMALine = true;
    DMA_State = DMA_S_TransferReady;
    return true;
 }
 
 static bool PerformDMA(DMA_Trans_RnW RnW, uint16_t Addr, uint8_t *Buf, uint32_t Len, DMA_Addr_Mode Fixed)
 {
-   if (Dead) { DMA_State = DMA_S_DisableReady; return false; }
+   if (Dead) { DMALine = false; DMA_State = DMA_S_DisableReady; return false; }
    if (!KeepC64Parked || (DMA_State != DMA_S_TransferReady && DMA_State != DMA_S_TransferComplete)) Starts++;
    for (uint32_t i = 0; i < Len; i++, Cycle++)
    {
@@ -59,6 +63,7 @@ static bool PerformDMA(DMA_Trans_RnW RnW, uint16_t Addr, uint8_t *Buf, uint32_t 
       else *(Reg ? Reg : &Ram[A]) = Buf[i];
    }
    if (IOOut > 0) IOOut--;
+   DMALine = true;
    DMA_State = DMA_S_TransferComplete;
    return true;
 }
@@ -66,11 +71,13 @@ static bool PerformDMA(DMA_Trans_RnW RnW, uint16_t Addr, uint8_t *Buf, uint32_t 
 static bool CloseDMA()
 {
    if (KeepC64Parked) return DMA_State == DMA_S_TransferComplete || DMA_State == DMA_S_TransferReady;
+   DMALine = false;
    DMA_State = DMA_S_DisableReady;
    return !Dead;
 }
 
 #include "../KeyboardGrab.h"
+#include "ReleaseC64ForReset.inc"   // cut from Teensy.ino by the test
 
 int main()
 {
@@ -84,17 +91,18 @@ int main()
       else if (!strcmp(Cmd, "joy2") && scanf("%x", &A) == 1) Joy2 = A;
       else if (!strcmp(Cmd, "cia") && scanf("%x %x %x", &A, &B, &C) == 3) { PRA = A; DDRA = B; DDRB = C; }
       else if (!strcmp(Cmd, "io") && scanf("%d", &N) == 1) IOOut = N;
-      else if (!strcmp(Cmd, "busy") && scanf("%u", &A) == 1) DMA_State = A ? DMA_S_ActiveReady : DMA_S_DisableReady;
+      else if (!strcmp(Cmd, "busy") && scanf("%u", &A) == 1) { DMALine = A; DMA_State = A ? DMA_S_ActiveReady : DMA_S_DisableReady; }
       else if (!strcmp(Cmd, "dead") && scanf("%u", &A) == 1) Dead = A;
       else if (!strcmp(Cmd, "wait") && scanf("%u", &A) == 1) { Now += A; KeyGrabCheckHost(); }
       else if (!strcmp(Cmd, "pause") && scanf("%u", &A) == 1)
       {  // as SerUSBIO.ino has it
          if (KeyGrabTakesPause(A)) continue;
          isFrozen = A;
+         DMALine = A;
          DMA_State = A ? DMA_S_TransferReady : DMA_S_DisableReady;
       }
       else if (!strcmp(Cmd, "peek")) { uint8_t V; PerformDMA(DMA_READ, 0x0400, &V, 1, DMA_ADDR_INCREMENT); CloseDMA(); }
-      else if (!strcmp(Cmd, "reset")) { isFrozen = false; KeyGrabForget(); }
+      else if (!strcmp(Cmd, "reset")) { PRA = DDRA = DDRB = 0; ReleaseC64ForReset(); }
       else if (!strcmp(Cmd, "grab"))
       {
          const char *Why = KeyGrabStart();
@@ -113,7 +121,7 @@ int main()
       {
          int Dirty = 0;
          for (uint8_t V : Ram) Dirty += V != 0;
-         printf("%s%s cia %02x %02x %02x ram %d starts %d\n", DMA_State == DMA_S_DisableReady ? "running" : "parked",
+         printf("%s%s cia %02x %02x %02x ram %d starts %d\n", DMALine ? "parked" : "running",
                 isFrozen ? " frozen" : "", PRA, DDRA, DDRB, Dirty, Starts);
       }
       else return 1;

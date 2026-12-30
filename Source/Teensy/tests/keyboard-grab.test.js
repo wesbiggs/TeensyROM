@@ -7,9 +7,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 
+import { blankComments } from '../../../tools/lib/source-text.mjs';
 import { commandExists } from '../../../tools/lib/toolchain.mjs';
 
 const HARNESS_SOURCE = path.join(import.meta.dirname, 'keyboard_grab_harness.cpp');
+const SKETCH = blankComments(fs.readFileSync(path.join(import.meta.dirname, '..', 'Teensy.ino'), 'utf8'));
 const NOT_CI = ['', '0', 'false'];
 const inCi = !NOT_CI.includes(process.env.CI ?? '');
 const skip = !commandExists('c++') && !inCi && 'c++ is not on PATH';
@@ -19,7 +21,10 @@ function harness() {
   if (harnessPath) return harnessPath;
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'keyboard-grab-'));
   harnessPath = path.join(dir, 'harness');
-  const built = spawnSync('c++', ['-std=gnu++17', '-Wall', '-Wextra', '-Werror', '-o', harnessPath, HARNESS_SOURCE], { encoding: 'utf8' });
+  const release = SKETCH.match(/^FLASHMEM void ReleaseC64ForReset\(\)\s*^\{.*?^\}/ms);
+  assert.ok(release, 'Teensy.ino has no ReleaseC64ForReset');
+  fs.writeFileSync(path.join(dir, 'ReleaseC64ForReset.inc'), release[0] + '\n');
+  const built = spawnSync('c++', ['-std=gnu++17', '-Wall', '-Wextra', '-Werror', '-I', dir, '-o', harnessPath, HARNESS_SOURCE], { encoding: 'utf8' });
   assert.equal(built.status, 0, built.stderr);
   return harnessPath;
 }
@@ -85,6 +90,17 @@ test('PHI2 stopping during a grab is reported', { skip }, () => {
 
 test('after a reset the keyboard can be had again', { skip }, () => {
   assert.deepEqual(run('grab', 'reset', 'state', 'grab', 'scan'),
-    ['ok', 'running cia 7f ff 00 ram 0 starts 1', 'ok', NONE]);
-  assert.deepEqual(run('pause 1', 'reset', 'grab'), ['ok']);
+    ['ok', 'running cia 00 00 00 ram 0 starts 1', 'ok', NONE]);
+  assert.deepEqual(run('pause 1', 'reset', 'state', 'grab'), ['running cia 00 00 00 ram 0 starts 0', 'ok']);
+});
+
+test('a reset ends the grab: the next program gets neither a parked C64 nor the last one\'s CIA 1', { skip }, () => {
+  assert.deepEqual(run('grab', 'reset', 'wait 3001', 'end', 'state'),
+    ['ok', 'ok', 'running cia 00 00 00 ram 0 starts 1']);
+});
+
+test('every reset lets the C64 go, a directly launched cartridge\'s too', () => {
+  // HandleExecution sets doReset itself, so SetUpMainMenuROM alone would miss an autolaunch button's CRT.
+  assert.match(SKETCH, /\bif \(doReset\)\s*\{(?:(?!\bdelay\b)[^])*?\bSetResetAssert;\s*ReleaseC64ForReset\(\);/);
+  assert.match(SKETCH, /^FLASHMEM void SetUpMainMenuROM\(\)(?:(?!^\})[^])*?\bReleaseC64ForReset\(\);\s*doReset = true;/m);
 });

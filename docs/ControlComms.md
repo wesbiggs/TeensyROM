@@ -531,6 +531,7 @@ The sender waits for the first `AckToken` before it sends the mode. The host ask
 * `$DC00` can't be read back, only its pins. A bit that a joystick in port 2 holds low at the moment of the grab is restored as `1`.
 * The CIA timers and the SID keep running, as during a pause: a sounding note goes on, and an interrupt that came due is taken on release.
 * Rows that a joystick in port 1 holds low are left out. RESTORE isn't in the matrix: pressing it interrupts the program on release.
+* A reset or a launch that resets the C64 ends the grab, and a pause: CIA 1 isn't put back. The next mode `1` takes the keyboard from whatever runs then.
 * During the grab, C64PauseOn and C64PauseOff only decide whether the C64 stays paused after it. WriteC64Mem and ReadC64Mem work, and leave the 6510 parked. WriteC64Spans is refused, as during a pause.
 
 **Handler:** `KeyboardGrabCommand()`

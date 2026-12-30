@@ -120,12 +120,10 @@ FLASHMEM void KeyGrabCheckHost()
    if (KeyGrab.Held && millis() - KeyGrab.AskedmS > KeyGrabTimeoutmS) KeyGrabEnd();
 }
 
-// From SetUpMainMenuROM, which has taken /DMA down and resets the C64, CIA 1 with it.  After a pause or a
-// grab DMA_State still says that the C64 is parked, and the next grab would find the bus in use.
+// From ReleaseC64ForReset: the reset sets CIA 1 up anew, so what was saved is not put back.
 FLASHMEM void KeyGrabForget()
 {
    KeyGrab.Held = KeepC64Parked = false;
-   if (C64IsParked()) DMA_State = DMA_S_DisableReady;
 }
 
 // A pause or its end from elsewhere, during a grab: what the C64 does on release.  False without a grab.

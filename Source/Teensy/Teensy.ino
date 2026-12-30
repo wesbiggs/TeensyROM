@@ -306,6 +306,7 @@ void loop()
       detachInterrupt( digitalPinToInterrupt(DotClk_Debug_PIN) );
 #endif
       SetResetAssert;
+      ReleaseC64ForReset();
 #ifdef DbgIOTraceLog
       TraceLogMarker(IOTLMrkResetAssert);
 #endif
@@ -439,6 +440,22 @@ FLASHMEM void FnetLoopPollService()
 }
 #endif
 
+// Ends a pause or a keyboard grab.  Also from loop() with /RESET down: a cartridge launched directly
+// doesn't come through SetUpMainMenuROM, and a host command can park the C64 after it has.
+FLASHMEM void ReleaseC64ForReset()
+{
+   #ifdef Fab04_FullDMACapable
+   KeyGrabForget();
+   #endif
+   if (isFrozen) SetLEDOn;   // the pause flashes it
+   isFrozen = false;
+   if (DMA_State != DMA_S_DisableReady)
+   {  // the state first: a start still pending in isrPHI2 would take /DMA again
+      DMA_State = DMA_S_DisableReady;
+      SetDMADeassert;
+   }
+}
+
 FLASHMEM void SetUpMainMenuROM()
 {
    PendingfBusSnoop = fBusSnoop = NULL;
@@ -500,10 +517,7 @@ FLASHMEM void SetUpMainMenuROM()
          break;
    }
    
-   isFrozen = false;
-   #ifdef Fab04_FullDMACapable
-   KeyGrabForget();
-   #endif
+   ReleaseC64ForReset();
    doReset = true;
    //Every return to the menu calls this. Clear after setting doReset: the old menu keeps running until the loop
    //  asserts /RESET, and rCtlBootComplete is ignored while doReset is set, so the old menu can't set it again.
