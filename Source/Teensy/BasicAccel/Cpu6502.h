@@ -578,6 +578,7 @@ typedef struct {
    uint16_t Gen, Used;
    uint32_t Decodes, Flushes, Rewrites;
    uint64_t Ran;   // instructions run from blocks
+   uint64_t DecodeTicks;  // CPU6502_CLOCK's ticks in Cpu6502CacheDecode, where the includer defines it
    uint8_t RewritesBy[256];
    uint8_t Code[0x10000 / 8];  // a bit per RAM byte some block was decoded from
    Cpu6502Block Blocks[CPU6502_CACHE_BLOCKS];
@@ -904,7 +905,15 @@ static CPU6502_FN __attribute__((unused, noinline)) Cpu6502Stop Cpu6502Run(Cpu65
             Cpu6502Block *B = &C->Blocks[Cpu6502BlockSlot(R.PC)];
             if (B->Pc != R.PC || B->Gen != C->Gen || Cpu6502Page(B->PageNo[0]) != B->Page[0] ||
                 Cpu6502Page(B->PageNo[1]) != B->Page[1])
+            {
+#ifdef CPU6502_CLOCK
+               const uint32_t Began = CPU6502_CLOCK();
+#endif
                B = Cpu6502CacheDecode(C, R.PC, B);
+#ifdef CPU6502_CLOCK
+               C->DecodeTicks += (uint32_t)(CPU6502_CLOCK() - Began);
+#endif
+            }
             if (B->Start != CPU6502_BLOCK_NONE && Cy < Budget)
             {
                const Cpu6502Uop *U = &C->Uops[B->Start];

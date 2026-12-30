@@ -156,6 +156,7 @@ static struct {
    uint64_t Dma[3];                    // in DMA, by In
    uint32_t Reads, Writes, Batches, BatchBytes, Irqs, IrqsLate;
    uint32_t Decodes, Flushes;          // the run cache's, at the start
+   uint64_t DecodeTicks;
 } tcpuProf;
 
 // Where the 6502's cycles go, by PC: a sample at each stop on the run budget, every TCPU_RunCycles
@@ -790,6 +791,8 @@ FLASHMEM static void TCPU_ProfBegin()
    BasicEmu.VarHits = 0;
    memset(BasicEmu.Cc65.Calls, 0, sizeof BasicEmu.Cc65.Calls);
    memset(BasicEmu.Cc65.Declined, 0, sizeof BasicEmu.Cc65.Declined);
+   BasicEmu.Cc65.Ticks = 0;
+   tcpuProf.DecodeTicks = BasicEmu.Cache.DecodeTicks;
    tcpuProf.Decodes = BasicEmu.Cache.Decodes;
    tcpuProf.Flushes = BasicEmu.Cache.Flushes;
    if (tcpuPcHist) memset(tcpuPcHist, 0, TCPU_PcBuckets * sizeof *tcpuPcHist);
@@ -860,8 +863,16 @@ FLASHMEM static void TCPU_ProfEnd()
    for (int i = 1; i < Cc65Rt_Count; i++)
       if (BasicEmu.Cc65.Calls[i])
          Serial.printf(PSTR("  cc65 %-9s %8lu calls %6lu declined\n"), tcpuCc65Names[i], BasicEmu.Cc65.Calls[i], BasicEmu.Cc65.Declined[i]);
-   Serial.printf(PSTR("  run cache: %lu blocks decoded, %lu flushes\n"), BasicEmu.Cache.Decodes - tcpuProf.Decodes,
-                 BasicEmu.Cache.Flushes - tcpuProf.Flushes);
+   uint32_t Cc65Calls = 0;
+   for (int i = 1; i < Cc65Rt_Count; i++) Cc65Calls += BasicEmu.Cc65.Calls[i];
+   if (Cc65Calls)
+      Serial.printf(PSTR("  cc65 hooks: %lu.%01lu ms, %lu ns a call\n"), TCPU_ProfuS(BasicEmu.Cc65.Ticks) / 1000,
+                    TCPU_ProfuS(BasicEmu.Cc65.Ticks) / 100 % 10,
+                    (uint32_t)(BasicEmu.Cc65.Ticks * 1000 / (F_CPU_ACTUAL / 1000000) / Cc65Calls));
+   const uint32_t Decodes = BasicEmu.Cache.Decodes - tcpuProf.Decodes;
+   const uint64_t DecodeTicks = BasicEmu.Cache.DecodeTicks - tcpuProf.DecodeTicks;
+   Serial.printf(PSTR("  run cache: %lu blocks decoded in %lu ms, %lu ns each; %lu flushes\n"), Decodes, TCPU_ProfuS(DecodeTicks) / 1000,
+                 Decodes ? (uint32_t)(DecodeTicks * 1000 / (F_CPU_ACTUAL / 1000000) / Decodes) : 0, BasicEmu.Cache.Flushes - tcpuProf.Flushes);
    if (!tcpuPcHist || !tcpuPcSamples) return;
    // each PC with 0.1% of the samples or more; the rest summed
    uint32_t Rest = tcpuPcSamples;
