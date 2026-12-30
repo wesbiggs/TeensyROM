@@ -51,6 +51,7 @@ These commands are processed regardless of what handler is active, even if the T
   * DMA memory access (WriteC64Mem, WriteC64Spans, ReadC64Mem) and SampleWatch — TR+ only
   * REU memory access (WriteREU) — TR+ only
   * C64 pause control (C64PauseOn, C64PauseOff)
+  * Mouse and touch input (MouseInput), refused unless the Special IO running carries the USB mouse
 
 #### Conditionally-Available Commands
 These commands return `FailToken` (`0x9B7F`) followed by `"Busy!\n"` if the TeensyROM is not idle:
@@ -131,6 +132,7 @@ A C64 reset the TeensyROM doesn't see (reset detect disabled in Settings) doesn'
 |*ReadC64MemToken   | 0x64FD  | Read sequential C64 memory segment via DMA (TR+ Only)|
 |*WriteREUToken     | 0x64FA  | Write REU emulation's memory, off the C64 bus (TR+ Only)|
 |*SampleWatchToken  | 0x64F9  | Count the C64's writes to one address (TR+ Only)|
+|*MouseInputToken   | 0x64F7  | Mouse or touch input from the host, into the USB mouse's registers |
 |*SnoopTapToken     | 0x64F8  | Record bus cycles on chosen pages and send them back (TR+ Only, `DbgSnoopTap` builds only)|
 |DebugToken        | 0x6467  | Internal debug use only |
 
@@ -591,3 +593,39 @@ The C64 can start an REU transfer at any time, including part way through a writ
 Firmware that predates this command answers the token with `Unk cmd: 0x64fa`, or with `FailToken` and `Busy!`, rather than an `AckToken`. So does the minimal image, and a TeensyROM without the REU (Fab 0.2/0.3) answers `FailToken` and `No REU on this board`. A sender that waits for the first `AckToken` stops there.
 
 **Handler:** `WriteREUCommand()`
+
+---
+
+### Mouse Input
+Moves the C64's mouse pointer and presses its buttons from the host: a virtual mouse, such as a program passing on a Bluetooth mouse's movement, or a touch surface, such as an iPad. The input lands in the [TeensyROM USB mouse registers](TR_USB_Mouse.md) at `$DF30`, added to what a USB mouse in the TR's host port reports, so any program with a TeensyROM mouse driver sees it: GEOS, Minesweeper and the TR menu's USB Mouse Test. It is not a 1351, for the same reason the USB mouse is not.
+
+**Workflow:**
+| Direction | Data |
+|---|---|
+| Receive | `MouseInputToken` — `0x64F7` |
+| Send | `AckToken 0x64CC` — send nothing more until it arrives |
+| Receive | Flags (1), buttons (1), X (Hi, Low), Y (Hi, Low), wheel (1) |
+| Send | `AckToken 0x64CC`; `FailToken 0x9B7F` and a line of text if refused |
+
+**Flags:**
+  * `0x00`, relative: X and Y are signed (-32768 to 32767), in the USB mouse's counts, right and down positive. They go through the Settings menu's USB mouse divider as a USB mouse's counts do, so a Bluetooth mouse's report can be passed on as it is and moves the pointer as the same mouse in the USB port would.
+  * `0x01`, absolute, no contact: X and Y are a point on the surface, 0 to 65535 left to right and top to bottom. Nothing moves; a finger lifted, or a pen hovering, reports this way.
+  * `0x03`, absolute, with contact: a finger or pen on the surface. While contact is held, the pointer follows it as on a trackpad: moving across the whole surface moves it 320 steps across and 200 down, a 40-column screen's width and height for the TR's drivers, which move one pixel a step, whatever the divider. The first point of each contact moves nothing, so lifting and touching down elsewhere does not jump the pointer.
+  * Any other value is refused.
+
+**Buttons:** the buttons register's bits, 1 = pressed: bit 0 left, bit 1 right, bit 2 middle, bits 3-6 further buttons. Bit 7 must be 0. They are a state, not an event: a press holds until a command with the bit clear, ORed with the USB mouse's own. A driver reads the buttons a frame or so apart, so hold a click for 50 mS or more. A touch is not a press by itself: a host that wants a tap to click sends bit 0 with the tap.
+
+**Wheel:** signed notches, away from the user positive, as the wheel register counts them.
+
+**Refusals**, each after the input bytes have been read:
+  * `No USB mouse under this Special IO`: the running Special IO is not USB Mouse In, GeoRAM or REU+USB Mouse/Disk (TR+), the ones that carry the registers ([where the registers are](TR_USB_Mouse.md#where-the-registers-are)). At the TR menu it is always refused. Movement and presses from before one of them starts are not kept.
+  * `Flags must be 0, 1 or 3`, `Button bit 7 must be 0`.
+  * `Timeout!`, when 500 mS pass with an input byte still to come.
+
+The minimal image sends the first `AckToken`, reads the input bytes and answers `FailToken` and `Busy!`. Firmware that predates this command answers the token with `Unk cmd: 0x64f7`, rather than an `AckToken`, and would read the input bytes as commands of its own: a sender that waits for the first `AckToken` stops there.
+
+Each command is two round trips, a millisecond or two over USB serial. A host whose input comes faster, such as a 1,000 Hz mouse, adds the movement up while it waits and sends the sum.
+
+`tools/bench/mouse.py` is a host-side example, over USB serial or TCP.
+
+**Handler:** `MouseInputCommand()`

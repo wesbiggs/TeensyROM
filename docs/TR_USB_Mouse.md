@@ -4,6 +4,8 @@ A USB mouse plugged into the TeensyROM's USB host port is read by the C64 or C12
 
 The firmware side is [`USBMouse.c`](../Source/Teensy/MinimalBoot/Common/IO_Handlers/USBMouse.c).
 
+A host computer can drive the same registers over USB serial or TCP, as a virtual mouse or a touch surface, with the remote protocol's [Mouse Input](ControlComms.md#mouse-input) command. What it sends is added to the USB mouse's movement and its buttons are ORed with the USB mouse's, so a driver sees one mouse.
+
 ## Where the registers are
 Three Special IO settings carry them. Each answers at `$DF30`, and also at an older base `B`, where drivers written before `$DF30` look:
 
