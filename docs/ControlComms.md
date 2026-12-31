@@ -133,6 +133,7 @@ A C64 reset the TeensyROM doesn't see (reset detect disabled in Settings) doesn'
 |*SampleWatchToken  | 0x64F9  | Count the C64's writes to one address (TR+ Only)|
 |*KeyboardGrabToken | 0x64F6  | Park the C64 and read its keyboard for the host (TR+ Only)|
 |*SnoopTapToken     | 0x64F8  | Record bus cycles on chosen pages and send them back (TR+ Only, `DbgSnoopTap` builds only)|
+|*BusStreamToken    | 0x64F5  | Stream every bus cycle to the host (TR+ Only, `DbgBusStream` builds only)|
 |DebugToken        | 0x6467  | Internal debug use only |
 
 *- Always available with full FW (others return "Busy!" if not ready for commands)
@@ -571,6 +572,53 @@ Bus timing costs `isrPHI2` time: a check on every cycle, a GPIO read on every cy
 Each call clears the trigger and the counts it sends; page cycles that arrive while it sends are counted, as skipped, in the next call's reply.
 
 **Handler:** `SnoopTapCommand()`
+
+---
+
+### Bus Stream (TR+ Only, `DbgBusStream` builds only)
+Sends every C64 bus cycle that `isrPHI2` sees to the USB serial host, about 4 MB/s, and says where any are missing. A host can rebuild the C64's picture and sound from it, as [tr-sidecar](https://github.com/wesbiggs/tr-sidecar/blob/main/docs/bus-stream.md) does. Only images built with `DbgBusStream` defined in `TeensyROM.h` answer it. It works over USB serial only: a TCP client gets `FailToken`.
+
+**Workflow:**
+| Direction | Data |
+|---|---|
+| Receive | `BusStreamToken` — `0x64F5` |
+| Receive | Mode (`0` = stop, `1` = start), nS from Phi2 rising to reading the data of a C64 read (Hi, Low; `0` = default, 340) |
+| Send | Mode `1`: `AckToken 0x64CC`, then packets until it is stopped; `FailToken 0x9B7F` and a line of text if the C64 bus is not clocking or memory is short |
+| Send | Mode `0`: `BSSE`, cycles counted (4), cycles dropped because the ring was full (4), packets sent (4): Low byte first |
+
+**Packets** are 2,048 bytes, every field Low byte first:
+
+| Offset | Size | Field |
+|---|---|---|
+| 0 | 4 | `BSS1` |
+| 4 | 4 | Packet number, from 0 |
+| 8 | 4 | Number of the first cycle in this packet, counting the missing ones |
+| 12 | 4 | Cycles dropped so far because the ring was full |
+| 16 | 4 | Longest time between two passes of the main loop since the last packet, in µs |
+| 20 | 2 | Packets waiting |
+| 22 | 2 | Packets the ring holds |
+| 24 | 4 | ARM cycles per second |
+| 28 | 4 | C64 cycle, in 1/256 ARM cycles |
+| 32 | 504 × 4 | Entries: flags, data, address (Low, Hi) |
+
+| Flag | Meaning |
+|---|---|
+| `0x01` | Read cycle |
+| `0x02` | BA high: the 6510 has the bus |
+| `0x04` | Phi2 was already low when the data was read, so address and data can't be trusted |
+| `0x08` | The TR answered this read, and the data is what it put out |
+| `0x10` | IO1 or IO2 selected |
+| `0x20` | ROML or ROMH selected |
+| `0x40` | The TR holds /DMA, or is about to |
+| `0x80` | Not a cycle: the other three bytes (Low first) count cycles that were not recorded. With `0x01`, a DMA transfer ran in at least one of them; with `0x02`, a bus snoop handler or the global Kernal replacement took at least one; with neither, `isrPHI2` was not run in time |
+
+* Only the Phi2 high half of each cycle is in the stream, so the VIC's own fetches in the low half are not.
+* The bytes of a DMA transfer are not in it, only the number of cycles it took.
+* Other commands work during a stream. Their replies, and any text the TR prints, arrive between two packets.
+* The ring takes up to 128 KiB of the heap while the stream is on, and holds about 32 mS. A `DbgBusStream` image gives SwiftLink a receive queue of 192 KiB instead of 320, to leave room for it.
+* The stream goes on through a C64 reset, and stops by itself when the host has not read for 3 seconds.
+
+**Handler:** `BusStreamCommand()`
 
 ---
 

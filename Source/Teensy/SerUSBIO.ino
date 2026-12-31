@@ -637,6 +637,11 @@ FLASHMEM void ProcessCommand()
          SnoopTapCommand();
          return;
    #endif
+   #ifdef BusStreamBuild
+      case BusStreamToken: //Start or stop streaming every bus cycle
+         BusStreamCommand();
+         return;
+   #endif
       case ReadC64MemToken: //Write to C64 mem via DMA
          ReadC64MemCommand();
          return;

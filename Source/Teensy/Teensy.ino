@@ -95,6 +95,9 @@ void (*fSpecialBtnChange)(bool Up_nDn);    //Pointer to function called when Spe
    EthernetClient tcpClient;
 #endif
 
+#ifdef BusStreamBuild
+   #include "BusStream.h"
+#endif
 #include "MinimalBoot/Common/ISRs.c"
 extern "C" uint32_t set_arm_clock(uint32_t frequency);
 extern float tempmonGetTemp(void);
@@ -315,7 +318,11 @@ void loop()
       PrintResetSnapshot();
 #endif
       FlushCmdChannel(CmdChannel);
+#ifdef BusStreamBuild
+      BusStreamDelay(50);
+#else
       delay(50); 
+#endif
       uint32_t NextInterval = 10000, beginWait = millis();
       bool LEDState = true, DefEEPReboot = false;
       while(ReadButton==0)
@@ -339,7 +346,11 @@ void loop()
    #ifdef DbgIOTraceLog
       TraceLogMarker(IOTLMrkResetRelease);  //before the debounce, C64 is already running
    #endif
+   #ifdef BusStreamBuild
+      BusStreamDelay(50);  //debounce
+   #else
       delay(50);  //debounce
+   #endif
 #else
       SetResetDeassert;
    #ifdef DbgIOTraceLog
@@ -386,6 +397,9 @@ void loop()
    }
    
    if (Serial.available()) ServiceSerial(&Serial);
+#ifdef BusStreamBuild
+   if (BusStream.On) BusStreamService();
+#endif
    myusbHost.Task();
    
    if (nfcState == nfcStateEnabled) nfcCheck();

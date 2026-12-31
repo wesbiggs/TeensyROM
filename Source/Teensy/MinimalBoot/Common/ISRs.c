@@ -243,6 +243,9 @@ FASTRUN void isrPHI2()
 #ifdef Fab04_FullDMACapable
    if (DMA_State == DMA_S_TransferExecuting) 
    {
+#ifdef BusStreamBuild
+      BusStream.Skip |= BusStreamGapDMA;
+#endif
 #if !defined(MinimumBuild) || defined(FeatVMHost)  //temporary exclusion of minimal mode DMAs; the extension image has them
       DMATransferISR();
       return;
@@ -268,10 +271,19 @@ FASTRUN void isrPHI2()
    // Tight path from the GPIO6 read to the GPIO9 read: at the default values nS_PLAprop has already
    // passed when its wait below is reached, so everything in between delays the GPIO9 read and the
    // data drive.
+#ifdef BusStreamBuild
+   BusStreamDrove = 0;
+   if (fBusSnoop != NULL) if (fBusSnoop(Address, R_Wn)) { BusStream.Skip |= BusStreamGapSnoop; return; }
+#else
    if (fBusSnoop != NULL) if (fBusSnoop(Address, R_Wn)) return;
+#endif
    
 #ifdef Fab04_GlobalKernalReplace
+#ifdef BusStreamBuild
+   if (fKernRepl != NULL) if (fKernRepl(Address, R_Wn)) { BusStream.Skip |= BusStreamGapSnoop; return; }
+#else
    if (fKernRepl != NULL) if (fKernRepl(Address, R_Wn)) return;
+#endif
 #endif
    
    while ((ARM_DWT_CYCCNT - StartCycCnt) < PLApropCyc);
@@ -318,6 +330,9 @@ FASTRUN void isrPHI2()
    if (fBusSnoopLate != NULL) fBusSnoopLate(Address, R_Wn);
 #endif
    DbgSnoopTap_AfterHandlers(R_Wn);
+#ifdef BusStreamBuild
+   BusStreamTap(GPIO_6, GPIO_9);
+#endif
    DbgDblSample_Sel(GPIO_9);
 
    

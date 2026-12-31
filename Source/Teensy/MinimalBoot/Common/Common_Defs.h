@@ -18,6 +18,10 @@
    #define Fab04_DebugSignals         //For debug only
 #endif
 
+#if defined(DbgBusStream) && defined(Fab04_FullDMACapable) && !defined(MinimumBuild)
+   #define BusStreamBuild             //the bus stream's hooks in isrPHI2 and the data port writes
+   extern volatile uint32_t BusStreamDrove;
+#endif
 #if defined(DbgSnoopTap) && defined(Fab04_FullDMACapable) && !defined(MinimumBuild)
    #define SnoopTapBuild              //the snoop tap's hooks in isrPHI2 and the data port waits
 #endif
@@ -97,6 +101,7 @@ static_assert(sizeof(strVersionNumber) <= 41, "strVersionNumber must fit the 40-
 #define SampleWatchToken  0x64F9
 #define SnoopTapToken     0x64F8  // DbgSnoopTap builds only
 #define KeyboardGrabToken 0x64F6
+#define BusStreamToken    0x64F5  // DbgBusStream builds only
 #define ReadC64MemToken   0x64FD
 #define RetryToken        0x9B7E
 #define FailToken         0x9B7F
@@ -574,6 +579,9 @@ __attribute__((always_inline)) inline void DataPortWriteWait(uint8_t Data)
    CORE_PIN10_PORTSET = RegBits;
    CORE_PIN10_PORTCLEAR = ~RegBits & GP7_DataMask;
    DbgSnoopTap_Driven();
+#ifdef BusStreamBuild
+   BusStreamDrove = RegBits | 0x80000000;  //BusStreamDroveAny
+#endif
    
    //WaitUntil_nS(nS_DataHold);  
    uint32_t Cyc_DataHold = nSToCyc(nS_DataHold); //avoid calculating every time
