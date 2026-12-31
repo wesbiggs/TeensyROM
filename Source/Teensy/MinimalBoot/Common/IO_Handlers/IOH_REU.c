@@ -47,6 +47,7 @@
 #endif
 
 void IO2Hndlr_REU(uint8_t Address, bool R_Wn);  
+static bool REUUnusedReadFF = false;   // Multi IO with the mouse page in IO1: answer like "REU+USB Mouse/Disk" (IOH_MultiIO.c)
 void PollingHndlr_REU();                           
 void InitHndlr_REU();                           
 
@@ -127,6 +128,7 @@ enum enumREUregs
 #define MAX_REU_BANKS 64
 uint8_t NumREU_Banks=0;
 uint8_t *REU_Bank[MAX_REU_BANKS]; // Max 64 banks of 8k each, for 512k total. 
+uint8_t REUMaxBanks = MAX_REU_BANKS; // the next InitHndlr_REU's largest size, then back to the max
 uint8_t REURegs[REUReg_NumRegs];
 
 #ifdef USE_RAM12
@@ -498,6 +500,7 @@ FLASHMEM void SpecialBtn_REU(bool Up_nDn)
 FLASHMEM void InitHndlr_REU()
 {
    FreeREU(); // free reu memory
+   REUUnusedReadFF = false;   // Multi IO sets it after this when its mouse page is in IO1
    PendingfBusSnoop = NULL; //not fBusSnoop directly -- may race a pending PRG-load handshake, see HandshakeSnoop
    //set reg defaults:
    uint8_t REURegsInit[REUReg_NumRegs]={0x10, 0x10, 0x00, 0x00, 0x00, 0x00, 0xf8, 0xff, 0xff, 0x1f, 0x3f};
@@ -518,7 +521,10 @@ FLASHMEM void InitHndlr_REU()
    char Filename[MaxPathLength];  //the pre-load/save image chosen in the TR menu
    EEPreadStr(eepAdREUFilename, Filename);
    char *SDPath = OnSD ? REUSDAllocPath(Filename) : NULL;
-   uint8_t Count = AllocRAMBanks(REU_Bank, SetSize && !OnSD ? SetSize / RAM_Bank_Size : MAX_REU_BANKS, MIN_REU_BANKS, !SDPath);
+   uint8_t MaxBanks = REUMaxBanks;   //what Multi IO leaves the REU (IOS_RAMBanks), else all of it; back to the max for the next start
+   REUMaxBanks = MAX_REU_BANKS;
+   if (SetSize && !OnSD && SetSize / RAM_Bank_Size < MaxBanks) MaxBanks = SetSize / RAM_Bank_Size;
+   uint8_t Count = AllocRAMBanks(REU_Bank, MaxBanks, MIN_REU_BANKS, !SDPath);
    if (Count == 0)
    {
       free(SDPath);
@@ -611,6 +617,7 @@ void IO2Hndlr_REU(uint8_t Address, bool R_Wn)
          // the mouse's $DF30 is a repeat of the unused registers
          if (!USBMouse_IO2Read(PageAddress)) DataPortWriteWaitLog(0xff); // a 1764's unused registers; the TR's GEOS drivers look for the block device at $DF10 first
       }
+      else if (REUUnusedReadFF) DataPortWriteWaitLog(0xff);   // beside the mouse in Multi IO: not a repeat that could pass for "TRB"
       
       if (Address == REUReg_Status) 
       {

@@ -28,6 +28,8 @@ The registers share a page with the [USB mouse registers](TR_USB_Mouse.md), whic
 
 The block device is present when `TRB` is at `B+$10..B+$12`. A handler that does not carry it leaves those bytes unanswered, which reads as whatever the bus last held, so check all three bytes. Look at `$DF10` before `$DE10`: beside the REU, `$DF10..$DF12` read `$FF`, as a 1764's unused registers do, while `$DE10` beside GeoRAM is its window, which can hold any bytes.
 
+One exception: a Multi IO set with the USB mouse in IO2 answers `TRB` at `$DF10..$DF12`, so mouse drivers find the mouse at `$DF00`, but carries no block device: nothing else on the page answers. GEOS never runs under Multi IO, as its launch picks a handler that has the block device, but a driver that may meet Multi IO can tell by STATUS (`$DF0D`), which then does not answer.
+
 Everything below is an offset from `B`.
 
 ## Register map
