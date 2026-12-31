@@ -266,9 +266,10 @@ static bool DMA_ThenNMI;
 static const uint8_t *DMA_Expect;
 
 // Runs the Num transfers in Steps in one go, asserts /NMI before the CPU is let go if ThenNMI is set, and
-// leaves DMA_State at End: DMA_S_TransferReady keeps the CPU held, any other lets it go.  Safe is for a running program: it waits for a cycle that can be taken without
-// losing a write.  Without it the CPU has to be held, or in a loop that only reads.  With Expect the first
-// transfer reads two bytes, and unless they are the two in Expect nothing else is done.  Buffers in RAM1 only.
+// leaves DMA_State at End: DMA_S_TransferReady keeps the CPU held, any other lets it go.  Safe is for a
+// running program: it waits for a cycle that can be taken without losing a write.  Without it the CPU has to
+// be held, or in a loop that only reads.  With Expect the first transfer reads two bytes, and unless they are
+// the two in Expect nothing else is done.  Buffers in RAM1 only.
 FLASHMEM bool StepsDMA(const DMAStep *Steps, uint8_t Num, bool Safe, uint8_t End, bool ThenNMI, const uint8_t *Expect = NULL)
 {
    uint32_t Total = 0;

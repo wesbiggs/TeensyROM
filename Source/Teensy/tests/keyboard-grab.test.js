@@ -71,6 +71,51 @@ test('an NMI of CIA 2\'s that comes due in the loop doesn\'t keep the later ones
   assert.match(run('grab', 'cia2', 'run 9', 'end', 'cia2', 'run 9', 'cpu').at(-1), /goes on nmis 1 low cf$/);
 });
 
+test('CIA 2 coming due at any moment costs a digi player no more than an NMI or two', { skip }, () => {
+  // jam: $0318 leads to a crash with the KERNAL out, since the program doesn't have to keep it up
+  let parked = 0;
+  for (const setUp of [[], ['port 2f 35', 'jam'], ['machine c64mode'], ['machine c128'], ['machine c128 mmu 7e']])
+    for (let at = 0; at < 79; at++) {
+      const lines = run(...setUp, 'every 41', `run ${200 + at}`, 'grab', 'state', `run ${at}`, 'end', 'every 0', 'run 60', 'cpu', 'cia2', 'run 20', 'cpu', 'state');
+      // CIA 2 can keep step with the tries, so that each one finds the handler busy; then the C64 is held
+      if (/^parked/.test(lines[1])) parked++;
+      const [before, after] = [lines[3], lines[4]].map((line) => line.match(/^12 34 56 f0 2b .* goes on nmis (\d+) low \w+$/)?.[1]);
+      assert.equal(Number(after), Number(before) + 1, `${setUp} ${at}: ${lines[3]} / ${lines[4]}`);
+      assert.match(lines[5], / ram 0 /);
+    }
+  assert.ok(parked > 5 * 79 * 0.9, `${parked} of ${5 * 79} parked`);
+});
+
+test('a grab that finds an NMI handler busy before its $DD0D read doesn\'t end the program\'s NMIs', { skip }, () => {
+  for (let at = 1; at < 20; at++) {
+    const [before, after] = run('slow', 'cia2', `run ${at}`, 'every 37', 'grab', 'end', 'run 80', 'cpu', 'run 200', 'cpu').slice(2)
+      .map((line) => Number(line.match(/ nmis (\d+) /)?.[1]));
+    assert.ok(after >= before + 4, `${at}: ${before}, then ${after}`);
+  }
+});
+
+test('halted between the two bytes of an NMI vector, the CPU still gets to the loop', { skip }, () => {
+  for (const setUp of [['halt soft'], ['port 2f 35', 'halt vector'], ['machine c128', 'halt soft'], ['machine c128', 'mmu 7e', 'halt vector'],
+    ...Array.from({ length: 256 }, (_, low) => `soft ${(0x1800 + low).toString(16)}`)
+      .flatMap((soft) => [[soft, 'halt soft'], ['machine c128', soft, 'halt soft']])]) {
+    const lines = run(...setUp, 'grab', 'state', 'scan', 'end', 'state', 'cpu');
+    assert.match(lines[1], /^parked/, setUp.join(' '));
+    assert.match(lines[4], / ram 0 starts 0$/, setUp.join(' '));
+    assert.match(lines[5], /^12 34 56 f0 2b .* goes on nmis 0 low \w+$/, setUp.join(' '));
+  }
+});
+
+test('code and data of the program\'s in IO2 are left alone on the way in and out', { skip }, () => {
+  const lines = run('ezflash', 'run 50', 'grab', 'state', 'scan', 'end', 'run 50', 'cpu', 'state');
+  assert.match(lines[1], /^parked/);
+  assert.match(lines[4], /^12 34 56 f0 2b .* goes on nmis 0 low cf$/);
+  assert.match(lines[5], / ram 0 /);
+});
+
+test('an REU transfer right after /NMI went down doesn\'t make the grab give up on the CPU', { skip }, () => {
+  assert.match(run('reu 65', 'grab', 'end', 'cpu').at(-1), /goes on nmis 0 low cf$/, 'an NMI the program did not ask for');
+});
+
 test('a SwiftLink byte that waits before the grab, or comes during it, still gets its NMI', { skip }, () => {
   assert.deepEqual(run('deaf 1', 'swift 1', 'deaf 0', 'run 5', 'grab', 'state'), ['ok', 'held frozen cia 7f ff 00 ram 0 starts 1']);
   assert.match(run('swift 0', 'grab', 'swift 1', 'end', 'run 9', 'cpu').at(-1), /goes on nmis 1 low cf NMI low$/);

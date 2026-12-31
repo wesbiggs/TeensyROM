@@ -517,7 +517,7 @@ Each call resets the counts. Watching again keeps the last store's time unless t
 ### Keyboard Grab (TR+ Only)
 Lends the C64's keyboard to the host, for a menu that the host shows over whatever the C64 is running. The CPU is parked, CIA 1's port registers are saved and set up for a scan, and each request scans the keyboard matrix by DMA. The running program sees none of the keys, and goes on where it was once the host gives the keyboard back.
 
-The CPU isn't held by /DMA, as a pause does: a C128's RAM, and some C64s', loses its contents while the CPU stands still. An NMI takes it to a loop of its own in RAM, for which up to 38 bytes at `$0334` and the vector at `$0318` are borrowed (with the KERNAL banked out, the vector at `$FFFA`, and in C128 mode the bytes at `$FFD0`). The program gets them back before it goes on, and its registers and memory configuration too. A C128 runs at 1 MHz meanwhile. (`Source/Teensy/KeyboardPark.h`)
+The CPU isn't held by /DMA, as a pause does: a C128's RAM, and some C64s', loses its contents while the CPU stands still. An NMI takes it to a loop of its own in RAM, for which the vector at `$0318` and up to 38 bytes are borrowed: they start in page `$03`, or `$02`, at the low byte of the vector they replace, so at `$0347` with a C64's own. (With the KERNAL banked out it is the vector at `$FFFA`, and in C128 mode the bytes in page `$FD`.) The program gets them back before it goes on, and its registers and memory configuration too. A C128 runs at 1 MHz meanwhile. (`Source/Teensy/KeyboardPark.h`)
 
 **Workflow:**
 | Direction | Data |
@@ -537,7 +537,7 @@ The sender waits for the first `AckToken` before it sends the mode. The host ask
 * The CIA timers and the SID keep running, as during a pause: a sounding note goes on, and an interrupt that came due is taken on release.
 * Rows that a joystick in port 1 holds low are left out. RESTORE isn't in the matrix: pressing it interrupts the program on release.
 * A reset or a launch that resets the C64 ends the grab, and a pause: CIA 1 isn't put back. The next mode `1` takes the keyboard from whatever runs then.
-* During the grab, C64PauseOn and C64PauseOff only decide whether the C64 stays paused after it. WriteC64Mem and ReadC64Mem work, and leave the CPU parked. WriteC64Spans is refused, as during a pause.
+* During the grab, C64PauseOn and C64PauseOff only decide whether the C64 stays paused after it. WriteC64Mem and ReadC64Mem work, and leave the CPU parked, but the borrowed bytes read as the loop, and writing there crashes the C64. WriteC64Spans is refused, as during a pause.
 
 **Handler:** `KeyboardGrabCommand()`
 

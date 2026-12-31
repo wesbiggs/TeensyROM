@@ -35,7 +35,7 @@ FLASHMEM bool HostIsC128();
 
 // While a CPU comes or goes.  The ISR reads and writes these: RAM1.
 static volatile uint8_t KeyPark[KeyPark_Len];
-static volatile bool KeyParkArrived, KeyParkSpinning, KeyParkLeft;
+static volatile bool KeyParkLeaving, KeyParkArrived, KeyParkSpinning, KeyParkLeft;
 static stcIOHandlers KeyParkIO, *KeyParkUnder;   // the IO handler with KeyParkIO2 in it, and the one it stands in for
 
 static struct
@@ -43,6 +43,7 @@ static struct
    uint8_t Code[40], Len;      // the entry code
    uint16_t At, LoopAt;
    uint8_t Saved[40], NMI[2], SavedVector[2];
+   uint8_t Low;                // of the vector that is replaced
    uint16_t VectorAt;          // which vector was taken: $0318 under a KERNAL, whose own is ROM, or $FFFA in RAM
    KeyParkWays Way;
 } KeyParkNow;
@@ -50,7 +51,9 @@ static struct
 FASTRUN void KeyParkIO2(uint8_t Address, bool R_Wn)
 {
    const uint8_t At = Address - KeyPark_IO2;
-   if (At >= KeyPark_Len)
+   // Until the CPU is in the loop the program runs, with code or data of its own in IO2 (EasyFlash's RAM)
+   if (!KeyParkLeaving && At == KeyPark_Arrived && !R_Wn && NMIIsAsserted) KeyParkArrived = true;
+   else if (!KeyParkLeaving || At >= KeyPark_Len)
    {
       if (KeyParkUnder->IO2Hndlr != NULL) KeyParkUnder->IO2Hndlr(Address, R_Wn);
    }
@@ -62,22 +65,23 @@ FASTRUN void KeyParkIO2(uint8_t Address, bool R_Wn)
    else
    {
       KeyPark[At] = DataPortWaitRead();
-      if (At == KeyPark_Arrived) KeyParkArrived = true;
-      else if (At == KeyPark_Left)
+      if (At == KeyPark_Left)
       {
          SetNMIDeassert;
+         IOHandler[CurrentIOHandler] = KeyParkUnder;   // the program may be back in IO2 before thread mode is
          KeyParkLeft = true;
       }
    }
 }
 
-static FLASHMEM void KeyParkServe(bool On)
+static FLASHMEM void KeyParkServe(bool On, bool Leaving = false)
 {
    if (On)
    {
       KeyParkUnder = IOHandler[CurrentIOHandler];
       KeyParkIO = *KeyParkUnder;
       KeyParkIO.IO2Hndlr = &KeyParkIO2;
+      KeyParkLeaving = Leaving;
       KeyParkArrived = KeyParkSpinning = KeyParkLeft = false;
       __asm__ volatile("" ::: "memory");
       IOHandler[CurrentIOHandler] = &KeyParkIO;
@@ -87,8 +91,9 @@ static FLASHMEM void KeyParkServe(bool On)
 
 static FLASHMEM bool KeyParkWait(volatile bool &Flag)
 {
-   for (uint32_t Began = micros(); !Flag; ) if (micros() - Began > KeyParkWaituS) return false;
-   return true;
+   // Not a deadline: an REU transfer can hold the CPU, and this, for longer than all of it
+   for (uint32_t Waits = KeyParkWaituS / 5; !Flag && Waits; Waits--) delayMicroseconds(5);
+   return Flag;
 }
 
 // SwiftLink has /NMI down for a byte the program hasn't fetched: it takes no other edge until then
@@ -105,17 +110,18 @@ static FLASHMEM bool KeyParkFindWay(bool &BusOK)
    static const uint8_t C128Entry[] PROGMEM = { 0x78, 0x48, 0x8A, 0x48, 0x98, 0x48, 0xAD, 0x00, 0xFF, 0x48,
                                                 0xA9, 0x00, 0x8D, 0x00, 0xFF, 0x6C, 0x18, 0x03 };    // $FF05
    static const uint8_t C128Exit[] PROGMEM = { 0x68, 0x8D, 0x00, 0xFF, 0x68, 0xA8, 0x68, 0xAA, 0x68, 0x40 };   // $FF33
-   uint8_t Vector[2], FE43[sizeof C64Entry], FF05[sizeof C128Entry], FF33[sizeof C128Exit], FF00, Mmu[12], Colors[15];
+   uint8_t Vector[2], FE43[sizeof C64Entry], FF05[sizeof C128Entry], FF33[sizeof C128Exit], FF00, Mmu[12], Colors[15], Soft[2];
    const DMAStep Look[] = {
       { DMA_READ, 0xFFFA, Vector, 2 }, { DMA_READ, 0xFE43, FE43, sizeof FE43 }, { DMA_READ, 0xFF05, FF05, sizeof FF05 },
       { DMA_READ, 0xFF33, FF33, sizeof FF33 }, { DMA_READ, 0xFF00, &FF00, 1 }, { DMA_READ, 0xD500, Mmu, sizeof Mmu },
-      { DMA_READ, 0xD020, Colors, sizeof Colors } };
+      { DMA_READ, 0xD020, Colors, sizeof Colors }, { DMA_READ, 0x0318, Soft, 2 } };
    BusOK = StepsDMA(Look, sizeof Look / sizeof Look[0], !KeyGrab.WasFrozen, KeyGrab.WasFrozen ? DMA_S_TransferReady : DMA_S_Parked, false);
    if (!BusOK) return false;
 
    const uint16_t NMI = Vector[0] | Vector[1] << 8;
    memcpy(KeyParkNow.NMI, Vector, 2);
    KeyParkNow.VectorAt = 0x0318;
+   KeyParkNow.Low = Soft[0];
    if (NMI == 0xFF05 && !memcmp(FF05, C128Entry, sizeof FF05) && !memcmp(FF33, C128Exit, sizeof FF33))
    {
       KeyParkNow.Way = KeyParkC128Kernal;
@@ -125,6 +131,7 @@ static FLASHMEM bool KeyParkFindWay(bool &BusOK)
    // another KERNAL's entry: a write to $FFFA would only change the RAM under it, which can't be read
    if (NMI == 0xFE43) return !memcmp(FE43, C64Entry, sizeof FE43);
    KeyParkNow.VectorAt = 0xFFFA;
+   KeyParkNow.Low = Vector[0];
    if (!HostIsC128()) return true;
    if (Mmu[0xB] == 0x20 && Mmu[0] == FF00)   // the MMU's version, and its copy of $FF00
    {
@@ -161,7 +168,7 @@ static FLASHMEM bool KeyParkIn(bool &BusOK)
    if (SwiftLinkNMI()) { BusOK = true; return false; }
    if (!KeyParkFindWay(BusOK)) return false;
    auto &Now = KeyParkNow;
-   Now.Len = KeyParkEntry(Now.Way, Now.Code, Now.At, Now.LoopAt);
+   Now.Len = KeyParkEntry(Now.Way, Now.Low, Now.Code, Now.At, Now.LoopAt);
    uint8_t Vector[2] = { (uint8_t)Now.At, (uint8_t)(Now.At >> 8) }, NMI[2];
    // the CPU stands still from the look at $FFFA to the NMI, so it is the vector the NMI takes
    const DMAStep Steps[] = {
@@ -179,6 +186,12 @@ static FLASHMEM bool KeyParkIn(bool &BusOK)
    if (There) return true;
    if (BusOK) KeyParkPutBack(true);
    KeyParkEndNMI();
+   if (BusOK)
+   {  // CIA 2 may have come due with /NMI down, and would then hold it down for good.  RAM if I/O is out.
+      uint8_t Icr;
+      const DMAStep Ack[] = { { DMA_READ, 0xDD0D, &Icr, 1 } };
+      StepsDMA(Ack, 1, true, DMA_S_Parked, false);
+   }
    return false;
 }
 
@@ -188,7 +201,7 @@ static FLASHMEM bool KeyParkOut()
    uint8_t Exit[KeyPark_Len], Next = KeyParkNow.LoopAt + 3;
    KeyParkExit(KeyParkNow.Way, Exit);
    for (uint32_t At = 0; At < sizeof Exit; At++) KeyPark[At] = Exit[At];
-   KeyParkServe(true);
+   KeyParkServe(true, true);
    bool Back = PerformDMA(DMA_WRITE, KeyParkNow.LoopAt + 1, &Next, 1, DMA_ADDR_INCREMENT) &&
                KeyParkWait(KeyParkSpinning) && KeyParkPutBack(false);
    if (Back)

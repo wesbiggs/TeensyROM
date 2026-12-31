@@ -13,7 +13,12 @@
 //      running CPU, and the next JMP goes to KeyPark_Spin in IO2, which the TR serves from KeyPark.  The CPU
 //      stays there while the saved bytes go back, then builds the last few instructions (Tail) below the
 //      program's stack and runs them there, since $01 or the MMU may bank IO2 out again.  They read $DD0D
-//      just before /NMI goes up: a CIA 2 interrupt that came due meanwhile would hold the line low for good.
+//      just after /NMI goes up: a CIA 2 interrupt that came due before would hold the line low for good, and
+//      one that comes due from then on has its edge.
+//
+// The DMA can halt the CPU in the middle of an NMI of the program's own, between the two bytes of the vector:
+// it halts on the read after a write, and the vector is read right after three pushes.  So the entry code's
+// address has the low byte of the vector it replaces, and either half read before the change is still right.
 //
 // The program needs 34 bytes of stack below it, less than 4 of them for longer than a few cycles.
 #ifndef KEYBOARD_PARK_H
@@ -32,8 +37,9 @@ enum KeyParkWays : uint8_t
 
 enum : uint16_t
 {
-   KeyPark_LowAt  = 0x0334,  // the entry code, in RAM no banking takes away; the cassette buffer on a C64
-   KeyPark_HighAt = 0xFFD0,  // and for KeyParkC128Own beside the vector, so in the same bank
+   KeyPark_LowPage   = 0x0300,  // the entry code, in RAM no banking takes away
+   KeyPark_LowerPage = 0x0200,  // where it would overlap $0318, or leave a C128's 1 KB of common RAM
+   KeyPark_HighPage  = 0xFD00,  // and for KeyParkC128Own near the vector, so in the same bank, below the MMU's $FF00
    KeyPark_IO2    = 0x80,    // KeyPark's place in IO2
 };
 
@@ -47,15 +53,15 @@ enum : uint8_t  // offsets in KeyPark
    KeyPark_Pad     = 10,    // stack left free under the program for an NMI once /NMI is up
 };
 
-// The entry code for Way, at most 40 bytes, and where its last JMP is
-static FLASHMEM uint8_t KeyParkEntry(KeyParkWays Way, uint8_t *Code, uint16_t &At, uint16_t &LoopAt)
+// The entry code for Way, at most 40 bytes, and where its last JMP is.  Low is the replaced vector's low byte.
+static FLASHMEM uint8_t KeyParkEntry(KeyParkWays Way, uint8_t Low, uint8_t *Code, uint16_t &At, uint16_t &LoopAt)
 {
    static const uint8_t C64[] PROGMEM = {
       0x48,                          // PHA
       0xA5, 0x01, 0x48,              // LDA $01, PHA
       0xA5, 0x00, 0x48,              // LDA $00, PHA
       0xA9, 0x2F, 0x85, 0x00,        // $00 as the KERNAL has it, so $01's low bits reach the PLA
-      0xA5, 0x01, 0x09, 0x07, 0x85, 0x01 };  // I/O in
+      0xA5, 0x01, 0x09, 0x05, 0x85, 0x01 };  // I/O in, the KERNAL as it is: an NMI on the way out needs the program's vector
    static const uint8_t C128Own[] PROGMEM = {
       0x48,                          // PHA
       0xAD, 0x00, 0xFF, 0x48,        // LDA $FF00, PHA
@@ -64,12 +70,15 @@ static FLASHMEM uint8_t KeyParkEntry(KeyParkWays Way, uint8_t *Code, uint16_t &A
       0xAD, 0x30, 0xD0, 0x48,        // LDA $D030, PHA: $FF on a C64, which has no such register
       0x29, 0xFE, 0x8D, 0x30, 0xD0,  // 1 MHz
       0x8D, KeyPark_IO2 + KeyPark_Arrived, 0xDF };
-   At = Way == KeyParkC128Own ? KeyPark_HighAt : KeyPark_LowAt;
+   if (Way == KeyParkC128Own) At = KeyPark_HighPage;
+   else At = Low < 0x1A || (Way == KeyParkC128Kernal && Low > 0xEB) ? KeyPark_LowerPage : KeyPark_LowPage;
+   At |= Low;
    uint8_t Len = 0;
    if (Way == KeyParkC64) { memcpy(Code, C64, sizeof C64); Len = sizeof C64; }
    else if (Way == KeyParkC128Own) { memcpy(Code, C128Own, sizeof C128Own); Len = sizeof C128Own; }
    memcpy(Code + Len, Slow, sizeof Slow);
    Len += sizeof Slow;
+   while ((uint8_t)(At + Len) > 0xFC) Code[Len++] = 0xEA;   // both JMPs in one page: only the low byte gets changed
    LoopAt = At + Len;
    const uint8_t Loop[] = { 0x4C, (uint8_t)LoopAt, (uint8_t)(LoopAt >> 8),
                             0x4C, KeyPark_IO2 + KeyPark_Spin, 0xDF };  // where the first JMP goes in the end
@@ -83,8 +92,8 @@ static FLASHMEM void KeyParkExit(KeyParkWays Way, uint8_t *Park)
    uint8_t Tail[24], TailLen = 0, SAt, XAt = 0, AAt = 0, BankAt = 0;
    const auto T = [&](uint8_t Byte) __attribute__((always_inline)) { Tail[TailLen++] = Byte; };
    T(0x8D); T(0x30); T(0xD0);                          // STA $D030
-   T(0xAD); T(0x0D); T(0xDD);                          // LDA $DD0D
    T(0x8D); T(KeyPark_IO2 + KeyPark_Left); T(0xDF);    // STA: /NMI up
+   T(0xAD); T(0x0D); T(0xDD);                          // LDA $DD0D
    if (Way == KeyParkC64) { T(0xA9); BankAt = TailLen; T(0); T(0x85); T(0x01); }                // LDA #, STA $01
    if (Way == KeyParkC128Own) { T(0xA9); BankAt = TailLen; T(0); T(0x8D); T(0x00); T(0xFF); }   // LDA #, STA $FF00
    T(0xA2); SAt = TailLen; T(0); T(0x9A);              // LDX #, TXS

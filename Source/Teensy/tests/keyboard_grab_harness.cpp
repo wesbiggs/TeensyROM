@@ -13,6 +13,13 @@
 //   flip N HEX     after N instructions the program sets $01 (or $FF00) to HEX, and from then on toggles it
 //   deaf 0|1       the CPU takes no NMI
 //   cia2           CIA 2's interrupt comes due
+//   every N        and again every N instructions, if N isn't 0
+//   halt vector|soft   the grab's DMA halts the CPU in an NMI of CIA 2's, between the two bytes of $FFFA or ($0318)
+//   soft HEX       where ($0318) goes
+//   jam            ($0318) goes to an illegal instruction
+//   slow           ($0318) goes to a handler that takes its time before it reads $DD0D
+//   ezflash        the program runs from the cartridge's RAM in IO2, at $DF90
+//   reu MS         an REU transfer holds the CPU, and thread mode, right after /NMI goes down
 //   swift 0|1      a SwiftLink byte is waiting, with /NMI down for it
 //   busy 0|1       another DMA user holds the bus
 //   dead 0|1       PHI2 stopped
@@ -54,7 +61,10 @@ static uint8_t Ddr = 0x2F, Data = 0x37, Mmu, Speed = 0xFC, LowestS = 0xFF;
 static bool Deaf, Cia2Due, TRNmi, NmiWas, NmiEdge;
 static int FlipIn = -1;
 static uint8_t FlipTo;
-static uint8_t IO2Data;
+static uint8_t IO2Data, EzRam[256];
+static uint32_t Every, EveryIn, ReuMs, HeldMs, HeldCalls;
+static uint16_t HalfAt, HaltIn;     // the CPU has the low byte at HalfAt and goes on with the high one
+static uint8_t HalfLow;
 
 static uint8_t Port() { return (Data | ~Ddr) & 0x3F; }
 static bool Native() { return Machine == C128; }
@@ -66,13 +76,19 @@ static void NmiLine()
    if (Low && !NmiWas) NmiEdge = true;
    NmiWas = Low;
 }
-#define SetNMIAssert   (TRNmi = true, NmiLine())
+#define SetNMIAssert   (TRNmi = true, NmiLine(), HeldMs = ReuMs, ReuMs = 0)
+#define NMIIsAsserted  TRNmi
 #define SetNMIDeassert (TRNmi = false, NmiLine())
 #define SetLEDOn (void)0
 #define SetDMADeassert DMALine = false
 #define Fab04_FullDMACapable
 static void DataPortWriteWaitLog(uint8_t Value) { IO2Data = Value; }
 static uint8_t DataPortWaitRead() { return IO2Data; }
+static void EzFlashIO2(uint8_t At, bool Read)
+{
+   if (Read) IO2Data = EzRam[At];
+   else EzRam[At] = IO2Data;
+}
 
 static bool KeyParked();
 static uint8_t PinsA() { return (PRA | ~DDRA) & ~Joy2; }
@@ -111,6 +127,7 @@ static uint8_t Access(uint16_t At, bool Read, uint8_t Value)
       if (At == 0xDD0D) { const bool Due = Cia2Due; Cia2Due = false; NmiLine(); return Due ? 0x81 : 0; }
       return Reg ? *Reg : 0;
    }
+   if (!Read && Native() && At >= 0x0400 && At < 0x0430) { printf("written past a C128's common RAM\n"); exit(1); }
    if (!Read) return Ram[At] = Value;
    return At >= 0xE000 && KernalIn() ? Rom[At - 0xE000] : Ram[At];
 }
@@ -130,6 +147,13 @@ static void Step()
 {
    if (DMALine || Dead) return;
    Cycle += 4;
+   if (Every && ++EveryIn >= Every) { EveryIn = 0; Cia2Due = true; NmiLine(); }
+   if (HalfAt)
+   {
+      PC = HalfLow | Get(HalfAt + 1) << 8;
+      HalfAt = 0;
+      return;
+   }
    if (FlipIn > 0 && --FlipIn == 0)
    {
       uint8_t &To = Native() ? Mmu : Data, Old = To;
@@ -146,6 +170,7 @@ static void Step()
       return;
    }
    const uint8_t Op = Get(PC++);
+   if (HaltIn == 0x0318 && Op == 0x6C) { HalfAt = HaltIn; HaltIn = 0; HalfLow = Get(HalfAt); return; }
    const auto Imm = [] { return Get(PC++); };
    const auto Abs = [&] { const uint8_t Lo = Imm(); return (uint16_t)(Lo | Imm() << 8); };
    switch (Op)
@@ -192,10 +217,11 @@ static void Step()
    }
 }
 
-static uint32_t micros() { Step(); return Now++; }
+static void Held() { if (HeldMs && ++HeldCalls == 2) { Now += HeldMs * 1000; HeldMs = HeldCalls = 0; } }
+[[maybe_unused]] static uint32_t micros() { Held(); Step(); return Now++; }
 static uint32_t millis() { return Now / 1000; }
 static void delay(uint32_t mS) { for (int i = 0; i < 100; i++) Step(); Now += mS * 1000; }
-static void delayMicroseconds(uint32_t uS) { for (uint32_t i = 0; i < uS; i++) Step(); Now += uS; }
+static void delayMicroseconds(uint32_t uS) { Held(); for (uint32_t i = 0; i < uS; i++) Step(); Now += uS; }
 #define __disable_irq() (void)0
 #define __enable_irq() (void)0
 static bool HostIsC128() { return Machine != C64; }
@@ -224,7 +250,23 @@ static bool Transfer(const DMAStep *Steps, uint8_t Num, bool Fixed)
 static bool StepsDMA(const DMAStep *Steps, uint8_t Num, bool Safe, uint8_t End, bool ThenNMI, const uint8_t *Expect = nullptr)
 {
    if (!Safe && !DMALine && !KeyParked()) Unsafe = true;
+   if (Safe && !HaltIn) for (int i = 0; i < 5; i++) Step();   // the program goes on until there is a safe cycle
    if (FlipIn > 0 && Expect) FlipIn = 1, Step();   // the program banks at the worst moment
+   if (HaltIn && Expect)
+   {
+      Cia2Due = true;
+      NmiLine();
+      if (HaltIn == 0x0318) while (HaltIn) Step();
+      else
+      {
+         NmiEdge = false;
+         Push(PC >> 8); Push(PC); Push((P & ~0x10) | 0x20);
+         P |= 4;
+         HalfAt = HaltIn;
+         HalfLow = Get(HalfAt);
+         HaltIn = 0;
+      }
+   }
    if (!Transfer(Steps, Expect ? 1 : Num, false)) return false;
    if (Expect && !memcmp(Steps->Buf, Expect, 2)) Transfer(Steps + 1, Num - 1, false);
    else if (Expect) ThenNMI = false;
@@ -261,7 +303,7 @@ static bool CloseDMA()
 // In a loop that only reads, where a transfer may take the bus at any time
 static bool KeyParked()
 {
-   return Get(PC) == 0x4C && PC != 0x1003;
+   return Get(PC) == 0x4C && (Get(PC + 1) | Get(PC + 2) << 8) == PC;
 }
 
 static void SetUp()
@@ -282,9 +324,9 @@ static void SetUp()
    {
       memcpy(Rom + 0x1F05, C128Nmi, sizeof C128Nmi);
       memcpy(Rom + 0x1F33, C128End, sizeof C128End);
-      const uint8_t End[] = { 0xEE, 0x01, 0x20, 0x4C, 0x33, 0xFF };   // the KERNAL's rule for ($0318): end at $FF33
+      const uint8_t End[] = { 0xAD, 0x0D, 0xDD, 0xEE, 0x01, 0x20, 0x4C, 0x33, 0xFF };   // the KERNAL's rule for ($0318): end at $FF33
       memcpy(Ram + 0x1100, End, sizeof End);
-      const uint8_t Own[] = { 0xEE, 0x01, 0x20, 0x40 };
+      const uint8_t Own[] = { 0x48, 0xAD, 0x0D, 0xDD, 0xEE, 0x01, 0x20, 0x68, 0x40 };
       memcpy(Ram + 0x1200, Own, sizeof Own);
       Ram[0xFFFB] = 0x12;
       Rom[0x1FFA] = 0x05; Rom[0x1FFB] = 0xFF;
@@ -324,6 +366,36 @@ int main()
       else if (!strcmp(Cmd, "flip") && scanf("%u %x", &A1, &B) == 2) { FlipIn = A1; FlipTo = B; }
       else if (!strcmp(Cmd, "deaf") && scanf("%u", &A1) == 1) Deaf = A1;
       else if (!strcmp(Cmd, "cia2")) { Cia2Due = true; NmiLine(); }
+      else if (!strcmp(Cmd, "every") && scanf("%u", &A1) == 1) Every = A1;
+      else if (!strcmp(Cmd, "halt") && scanf("%9s", Arg) == 1) HaltIn = strcmp(Arg, "soft") ? 0xFFFA : 0x0318;
+      else if (!strcmp(Cmd, "soft") && scanf("%x", &A1) == 1)
+      {
+         for (uint8_t i = 0; i < 9; i++) Ram[A1 + i] = Was[A1 + i] = Ram[0x1100 + i];
+         Ram[0x0318] = Was[0x0318] = A1;
+         Ram[0x0319] = Was[0x0319] = A1 >> 8;
+      }
+      else if (!strcmp(Cmd, "jam"))
+      {
+         Ram[0x0318] = Was[0x0318] = 0x00;
+         Ram[0x0319] = Was[0x0319] = 0x19;
+         Ram[0x1900] = Was[0x1900] = 0x02;
+      }
+      else if (!strcmp(Cmd, "slow"))
+      {
+         memset(Ram + 0x1700, 0xEA, 20);
+         const uint8_t End[] = { 0x4C, 0x00, 0x11 };
+         memcpy(Ram + 0x1714, End, sizeof End);
+         Ram[0x0319] = 0x17;
+         memcpy(Was, Ram, 0x1800);
+      }
+      else if (!strcmp(Cmd, "ezflash"))
+      {
+         const uint8_t Code[] = { 0xEE, 0x00, 0x20, 0xEE, 0x80, 0xDF, 0x4C, 0x90, 0xDF };   // INC $2000, INC $DF80, JMP $DF90
+         memcpy(EzRam + 0x90, Code, sizeof Code);
+         None.IO2Hndlr = &EzFlashIO2;
+         PC = 0xDF90;
+      }
+      else if (!strcmp(Cmd, "reu") && scanf("%u", &A1) == 1) ReuMs = A1;
       else if (!strcmp(Cmd, "swift") && scanf("%u", &A1) == 1)
       {
          CurrentIOHandler = IOH_Swiftlink;
@@ -362,7 +434,7 @@ int main()
       {
          int Dirty = 0;
          for (uint32_t At = 0; At < sizeof Ram; At++)
-            if (At != 0x2000 && At != 0x2001 && !(At > 0x100u + 0xF0 - 40 && At <= 0x100u + 0xF0)) Dirty += Ram[At] != Was[At];
+            if (At != 0x2000 && At != 0x2001 && !(At > 0x100u + 0xF0 - 52 && At <= 0x100u + 0xF0)) Dirty += Ram[At] != Was[At];
          printf("%s%s cia %02x %02x %02x ram %d starts %d%s\n",
                 DMALine ? "held" : PC >= 0x1000 && PC < 0x1010 ? "running" : "parked",
                 isFrozen ? " frozen" : "", PRA, DDRA, DDRB, Dirty, Starts, Unsafe ? " UNSAFE" : "");

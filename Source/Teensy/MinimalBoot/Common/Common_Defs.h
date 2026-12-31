@@ -388,6 +388,7 @@ const uint8_t OutputPins[] = {
 #define SetDMADeassert      CORE_PIN30_PORTSET = CORE_PIN30_BITMASK
 #define SetNMIAssert        CORE_PIN25_PORTCLEAR = CORE_PIN25_BITMASK //active low
 #define SetNMIDeassert      CORE_PIN25_PORTSET = CORE_PIN25_BITMASK 
+#define NMIIsAsserted       (!(CORE_PIN25_PORTREG & CORE_PIN25_BITMASK))   //by the TR
 #define SetIRQAssert        CORE_PIN24_PORTCLEAR = CORE_PIN24_BITMASK //active low
 #define SetIRQDeassert      CORE_PIN24_PORTSET = CORE_PIN24_BITMASK 
                             
