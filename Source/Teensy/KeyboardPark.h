@@ -29,7 +29,8 @@
 
 enum KeyParkWays : uint8_t
 {
-   KeyParkC64,        // C64: from the KERNAL's NMI entry through $0318, and from the RAM vector with it banked out
+   KeyParkC64,        // C64: from the KERNAL's NMI entry through $0318, or from the RAM vector with it banked out.  The
+                      // latter also for KeyParkC128Own if a DMA can't see the MMU: I/O is in then, and $01 comes back too
    KeyParkC128Kernal, // C128 mode: the KERNAL's $FF05 has saved the registers and the MMU's $FF00 before ($0318)
    KeyParkC128Own,    // C128 mode: a program with an NMI vector of its own in RAM
    KeyParkWaysNum
@@ -39,7 +40,7 @@ enum : uint16_t
 {
    KeyPark_LowPage   = 0x0300,  // the entry code, in RAM no banking takes away
    KeyPark_LowerPage = 0x0200,  // where it would overlap $0318, or leave a C128's 1 KB of common RAM
-   KeyPark_HighPage  = 0xFD00,  // and for KeyParkC128Own near the vector, so in the same bank, below the MMU's $FF00
+   KeyPark_HighPage  = 0xFD00,  // for a vector in RAM near that, so in the bank the CPU sees; below the MMU's $FF00
    KeyPark_IO2    = 0x80,    // KeyPark's place in IO2
 };
 
@@ -53,8 +54,9 @@ enum : uint8_t  // offsets in KeyPark
    KeyPark_Pad     = 10,    // stack left free under the program for an NMI once /NMI is up
 };
 
-// The entry code for Way, at most 40 bytes, and where its last JMP is.  Low is the replaced vector's low byte.
-static FLASHMEM uint8_t KeyParkEntry(KeyParkWays Way, uint8_t Low, uint8_t *Code, uint16_t &At, uint16_t &LoopAt)
+// The entry code for Way, at most 40 bytes, and where its last JMP is.  Low is the replaced vector's low byte, High that
+// it was the one at $FFFA.
+static FLASHMEM uint8_t KeyParkEntry(KeyParkWays Way, bool High, uint8_t Low, uint8_t *Code, uint16_t &At, uint16_t &LoopAt)
 {
    static const uint8_t C64[] PROGMEM = {
       0x48,                          // PHA
@@ -70,7 +72,7 @@ static FLASHMEM uint8_t KeyParkEntry(KeyParkWays Way, uint8_t Low, uint8_t *Code
       0xAD, 0x30, 0xD0, 0x48,        // LDA $D030, PHA: $FF on a C64, which has no such register
       0x29, 0xFE, 0x8D, 0x30, 0xD0,  // 1 MHz
       0x8D, KeyPark_IO2 + KeyPark_Arrived, 0xDF };
-   if (Way == KeyParkC128Own) At = KeyPark_HighPage;
+   if (High) At = KeyPark_HighPage;
    else At = Low < 0x1A || (Way == KeyParkC128Kernal && Low > 0xEB) ? KeyPark_LowerPage : KeyPark_LowPage;
    At |= Low;
    uint8_t Len = 0;

@@ -8,6 +8,7 @@
 //   machine c64|c128|c64mode   a C64, a C128, a C128 in C64 mode
 //   port DDR DATA  the C64's $00 and $01, in hex
 //   mmu CR         the C128's $FF00, in hex
+//   hidden         a DMA sees neither the MMU nor the RAM below $0400 that the CPU does (its bank's, not the common one)
 //   fast           2 MHz, on a C128
 //   kernal other   a KERNAL with an NMI entry of its own
 //   flip N HEX     after N instructions the program sets $01 (or $FF00) to HEX, and from then on toggles it
@@ -99,9 +100,17 @@ static uint8_t PinsB()
    return ~Low;   // the program's PRB is all ones
 }
 
+static bool Hidden, ByDMA;
+
 static uint8_t Access(uint16_t At, bool Read, uint8_t Value)
 {
-   if (Native() && At == 0xFF00) { if (!Read) Mmu = Value; return Mmu; }
+   if (Hidden && ByDMA && At < 0x0400)
+   {
+      static uint8_t Low[0x0400];
+      if (!Read) Low[At] = Value;
+      return Low[At];
+   }
+   if (Native() && At == 0xFF00 && !(Hidden && ByDMA)) { if (!Read) Mmu = Value; return Mmu; }
    if ((At & 0xF000) == 0xD000 && IOIn())
    {
       uint8_t *Reg = At == 0xDC00 ? &PRA : At == 0xDC02 ? &DDRA : At == 0xDC03 ? &DDRB : nullptr;
@@ -120,6 +129,7 @@ static uint8_t Access(uint16_t At, bool Read, uint8_t Value)
       if (At == 0xD012) return Cycle / 63;
       if (At == 0xD030) return Machine == C64 ? 0xFF : Speed;
       if (At >= 0xD020 && At <= 0xD02E) return 0xF0 | (At & 7);
+      if (Hidden && ByDMA && At >> 8 == 0xD5) return 0xFF;
       if (Native() && At == 0xD500) return Mmu;
       if (Native() && At == 0xD50B) return 0x20;
       if (At == 0xDC00) return PinsA();
@@ -239,12 +249,14 @@ struct DMAStep { DMA_Trans_RnW RnW; uint16_t Addr; uint8_t *Buf; uint16_t Len; }
 static bool Transfer(const DMAStep *Steps, uint8_t Num, bool Fixed)
 {
    if (Dead) { DMALine = false; DMA_State = DMA_S_DisableReady; return false; }
+   ByDMA = true;
    for (; Num; Num--, Steps++) for (uint32_t i = 0; i < Steps->Len; i++, Cycle++)
    {
       const uint16_t At = Fixed ? Steps->Addr : Steps->Addr + i;
       if (Steps->RnW) Steps->Buf[i] = Access(At, true, 0);
       else Access(At, false, Steps->Buf[i]);
    }
+   ByDMA = false;
    return true;
 }
 static bool StepsDMA(const DMAStep *Steps, uint8_t Num, bool Safe, uint8_t End, bool ThenNMI, const uint8_t *Expect = nullptr)
@@ -357,6 +369,7 @@ int main()
       }
       else if (!strcmp(Cmd, "port") && scanf("%x %x", &A1, &B) == 2) { Ddr = A1; Data = B; }
       else if (!strcmp(Cmd, "mmu") && scanf("%x", &A1) == 1) Mmu = A1;
+      else if (!strcmp(Cmd, "hidden")) Hidden = true;
       else if (!strcmp(Cmd, "fast")) Speed = 0xFD;
       else if (!strcmp(Cmd, "kernal") && scanf("%9s", Arg) == 1)
       {

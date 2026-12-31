@@ -168,7 +168,7 @@ static FLASHMEM bool KeyParkIn(bool &BusOK)
    if (SwiftLinkNMI()) { BusOK = true; return false; }
    if (!KeyParkFindWay(BusOK)) return false;
    auto &Now = KeyParkNow;
-   Now.Len = KeyParkEntry(Now.Way, Now.Low, Now.Code, Now.At, Now.LoopAt);
+   Now.Len = KeyParkEntry(Now.Way, Now.VectorAt == 0xFFFA, Now.Low, Now.Code, Now.At, Now.LoopAt);
    uint8_t Vector[2] = { (uint8_t)Now.At, (uint8_t)(Now.At >> 8) }, NMI[2];
    // the CPU stands still from the look at $FFFA to the NMI, so it is the vector the NMI takes
    const DMAStep Steps[] = {

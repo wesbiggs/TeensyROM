@@ -517,7 +517,7 @@ Each call resets the counts. Watching again keeps the last store's time unless t
 ### Keyboard Grab (TR+ Only)
 Lends the C64's keyboard to the host, for a menu that the host shows over whatever the C64 is running. The CPU is parked, CIA 1's port registers are saved and set up for a scan, and each request scans the keyboard matrix by DMA. The running program sees none of the keys, and goes on where it was once the host gives the keyboard back.
 
-The CPU isn't held by /DMA, as a pause does: a C128's RAM, and some C64s', loses its contents while the CPU stands still. An NMI takes it to a loop of its own in RAM, for which the vector at `$0318` and up to 38 bytes are borrowed: they start in page `$03`, or `$02`, at the low byte of the vector they replace, so at `$0347` with a C64's own. (With the KERNAL banked out it is the vector at `$FFFA`, and in C128 mode the bytes in page `$FD`.) The program gets them back before it goes on, and its registers and memory configuration too. A C128 runs at 1 MHz meanwhile. (`Source/Teensy/KeyboardPark.h`)
+The CPU isn't held by /DMA, as a pause does: a C128's RAM, and some C64s', loses its contents while the CPU stands still. An NMI takes it to a loop of its own in RAM, for which the vector at `$0318` and up to 38 bytes are borrowed: they start in page `$03`, or `$02`, at the low byte of the vector they replace, so at `$0347` with a C64's own. (With the KERNAL banked out it is the vector at `$FFFA`, and the bytes are in page `$FD`.) The program gets them back before it goes on, and its registers and memory configuration too. A C128 runs at 1 MHz meanwhile. (`Source/Teensy/KeyboardPark.h`)
 
 **Workflow:**
 | Direction | Data |

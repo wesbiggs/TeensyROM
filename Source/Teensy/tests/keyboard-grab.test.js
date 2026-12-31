@@ -57,6 +57,7 @@ for (const [name, setUp, bank, speed, lowest] of [
   ['a C128 in C64 mode with the KERNAL out', ['machine c64mode', 'port 2f 35'], '2f f5', 'fc', 'cf'],
   ['a C128 at 2 MHz', ['machine c128', 'fast'], '00 00', 'fd', 'd1'],
   ['a C128 with its KERNAL out, as in GEOS 128', ['machine c128', 'mmu 7e', 'fast'], '7e 00', 'fd', 'ce'],
+  ['the same, if a DMA sees neither the MMU nor the common RAM', ['machine c128', 'mmu 7e', 'fast', 'hidden'], '7e 00', 'fd', 'cf'],
 ]) {
   test(`${name}: the CPU runs on in a loop, and the program gets everything back`, { skip }, () => {
     const lines = run(...setUp, 'grab', 'state', 'scan', 'end', 'state', 'cpu', 'cia2', 'run 20', 'cpu');
