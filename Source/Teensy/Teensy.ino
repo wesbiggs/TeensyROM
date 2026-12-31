@@ -34,6 +34,9 @@
 #include "MinimalBoot/Common/Menu_Regs.h"
 #include "MinimalBoot/Common/C64Spans.h"
 #include "MinimalBoot/Common/DMAControl.c"
+#ifdef BusStreamBuild
+   #include "BusStream.h"
+#endif
 #include "MinimalBoot/Common/DriveDirLoad.h"
 #include "LoadedListing.h"
 #include "GEOS/GeosTargets.h"
@@ -95,9 +98,6 @@ void (*fSpecialBtnChange)(bool Up_nDn);    //Pointer to function called when Spe
    EthernetClient tcpClient;
 #endif
 
-#ifdef BusStreamBuild
-   #include "BusStream.h"
-#endif
 #include "MinimalBoot/Common/ISRs.c"
 extern "C" uint32_t set_arm_clock(uint32_t frequency);
 extern float tempmonGetTemp(void);

@@ -221,6 +221,9 @@ FASTRUN void isrPHI2()
    StartCycCnt = ARM_DWT_CYCCNT;
    uint32_t CycSinceLast = StartCycCnt-LastCycCnt;
    LastCycCnt = StartCycCnt;
+#ifdef BusStreamBuild
+   BusStream.Entered = StartCycCnt;
+#endif
    
    if (CycSinceLast > nSToCyc(nS_MaxAdj)) // If we're late, adjust...
    {
@@ -273,7 +276,12 @@ FASTRUN void isrPHI2()
    // data drive.
 #ifdef BusStreamBuild
    BusStreamDrove = 0;
-   if (fBusSnoop != NULL) if (fBusSnoop(Address, R_Wn)) { BusStream.Skip |= BusStreamGapSnoop; return; }
+   if (fBusSnoop != NULL) if (fBusSnoop(Address, R_Wn))
+   {
+      BusStream.Skip |= BusStreamGapSnoop;
+      if (LastCycCnt != BusStream.Entered) BusStream.Skip |= BusStreamGapDMA;  //REU_FF00_W_Check ran a transfer
+      return;
+   }
 #else
    if (fBusSnoop != NULL) if (fBusSnoop(Address, R_Wn)) return;
 #endif

@@ -5,7 +5,7 @@
 #ifdef BusStreamBuild
 
 static uint8_t *BusStreamAlloc;
-static uint32_t BusStreamSentmS, BusStreamLookeduS, BusStreamLoopMaxuS;
+static uint32_t BusStreamStalleduS, BusStreamLookeduS, BusStreamLoopMaxuS;
 
 // One C64 cycle in 1/256 ARM cycles, from the stamps isrPHI2 takes; 0 when Phi2 is not running.
 FLASHMEM static uint32_t BusStreamTimePeriod()
@@ -33,7 +33,8 @@ FLASHMEM static void BusStreamStop()
 FASTRUN void BusStreamService()
 {
    const uint32_t Now = micros();
-   if (Now - BusStreamLookeduS > BusStreamLoopMaxuS) BusStreamLoopMaxuS = Now - BusStreamLookeduS;
+   const uint32_t Since = Now - BusStreamLookeduS;
+   if (Since > BusStreamLoopMaxuS) BusStreamLoopMaxuS = Since;
    BusStreamLookeduS = Now;
 
    const uint32_t Ready = BusStream.Head - BusStream.Tail;
@@ -41,7 +42,9 @@ FASTRUN void BusStreamService()
    // All but the buffer that is next in line are free, so that one is too: it was queued before them
    if (Serial.availableForWrite() < (int)((BusStreamBatch - 1) * sizeof(BusStreamPacket)))
    {
-      if (millis() - BusStreamSentmS > BusStreamStallmS) BusStreamStop();
+      // Not the time a long command took: its reply can have filled USB just now, with the host reading all along
+      if (Since < BusStreamAwayuS) BusStreamStalleduS += Since;
+      if (BusStreamStalleduS > BusStreamStalluS) BusStreamStop();
       return;
    }
    for (uint32_t Num = 0; Num < BusStreamBatch; Num++)
@@ -58,7 +61,7 @@ FASTRUN void BusStreamService()
       BusStream.Tail = BusStream.Tail + 1;
       BusStreamLoopMaxuS = 0;
    }
-   BusStreamSentmS = millis();
+   BusStreamStalleduS = 0;
 }
 
 // Instead of delay() where the C64 is running or about to: the ring lasts 32 ms, and what is lost
@@ -85,6 +88,12 @@ FLASHMEM void BusStreamCommand()
    {
       SendU16(FailToken);
       CmdChannel->println(PSTR("Bus stream is USB serial only"));
+      return;
+   }
+   if (ReadnS > Max_nS_BusStreamRead)
+   {
+      SendU16(FailToken);
+      CmdChannel->println(PSTR("Read time must be 0 to 500 nS"));
       return;
    }
    if (Mode == 0)
@@ -117,14 +126,14 @@ FLASHMEM void BusStreamCommand()
    SendU16(AckToken);
    FlushCmdChannel(CmdChannel);
 
-   BusStream.Ring = (BusStreamPacket *)(((uint32_t)BusStreamAlloc + 31) & ~31);
+   BusStream.Ring = (BusStreamPacket *)(((uintptr_t)BusStreamAlloc + 31) & ~(uintptr_t)31);
    BusStream.Slots = Slots;
    BusStream.Period = Period >> 8;
    BusStream.PeriodFrac = Period & 0xFF;
    BusStream.Frac = BusStream.Head = BusStream.Tail = BusStream.Cycle = BusStream.Dropped = 0;
    BusStream.Skip = 0;
    BusStream.Put = NULL;
-   BusStreamSentmS = millis();
+   BusStreamStalleduS = 0;
    BusStreamLookeduS = micros();
    BusStreamLoopMaxuS = 0;
    BusStreamArm();

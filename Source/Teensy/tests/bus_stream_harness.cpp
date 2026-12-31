@@ -4,6 +4,7 @@
 //   run N          N cycles, each entered 0 to 29 ARM cycles late; data counts up
 //   miss N         N cycles isrPHI2 is not run for
 //   skip R N       the same, with gap reason R
+//   reu N          a cycle whose handler runs an REU transfer that takes the N cycles after it
 //   again          a second entry within the last cycle
 //   send N         the host takes N packets
 //   entries        all packets not yet sent: number, first cycle, then runs of cycles (cN) and gaps (gN:reasons)
@@ -32,9 +33,9 @@ static void Start(uint32_t Slots)
    BusStream.Next = (uint32_t)(uint64_t)(At + Cycle);
 }
 
-static void Record(double When)
+static void Record(double When, bool Transferred = false)
 {
-   BusStreamRecord((uint32_t)(uint64_t)When, 0x1234, Data++, BusStreamRead | BusStreamBA);
+   BusStreamRecord((uint32_t)(uint64_t)When, 0x1234, Data++, BusStreamRead | BusStreamBA, Transferred);
 }
 
 static void Print(const BusStreamPacket &P, uint32_t Entries)
@@ -64,6 +65,7 @@ int main()
          while (A--) { At += Cycle; Record(At + (Late = (Late + 7) % 30)); }
       else if (sscanf(Line, "miss %u", &A) == 1) At += Cycle * A;
       else if (sscanf(Line, "skip %u %u", &A, &B) == 2) { BusStream.Skip |= A; At += Cycle * B; }
+      else if (sscanf(Line, "reu %u", &A) == 1) { At += Cycle; Record(At, true); At += Cycle * A; }
       else if (!strncmp(Line, "again", 5)) Record(At + Cycle * 0.4);
       else if (sscanf(Line, "send %u", &A) == 1) BusStream.Tail = BusStream.Tail + A;
       else if (!strncmp(Line, "entries", 7))

@@ -576,14 +576,14 @@ Each call clears the trigger and the counts it sends; page cycles that arrive wh
 ---
 
 ### Bus Stream (TR+ Only, `DbgBusStream` builds only)
-Sends every C64 bus cycle that `isrPHI2` sees to the USB serial host, about 4 MB/s, and says where any are missing. A host can rebuild the C64's picture and sound from it, as [tr-sidecar](https://github.com/wesbiggs/tr-sidecar/blob/main/docs/bus-stream.md) does. Only images built with `DbgBusStream` defined in `TeensyROM.h` answer it. It works over USB serial only: a TCP client gets `FailToken`.
+Sends every C64 bus cycle that `isrPHI2` sees to the USB serial host, about 4 MB/s, and says where any are missing. A host can rebuild the C64's picture and sound from it, as [tr-sidecar](https://github.com/wesbiggs/tr-sidecar/blob/main/docs/bus-stream.md) does. Only images built with `DbgBusStream` defined in `TeensyROM.h` answer it. It works over USB serial only: any other client gets `FailToken` and a line of text.
 
 **Workflow:**
 | Direction | Data |
 |---|---|
 | Receive | `BusStreamToken` — `0x64F5` |
-| Receive | Mode (`0` = stop, `1` = start), nS from Phi2 rising to reading the data of a C64 read (Hi, Low; `0` = default, 340) |
-| Send | Mode `1`: `AckToken 0x64CC`, then packets until it is stopped; `FailToken 0x9B7F` and a line of text if the C64 bus is not clocking or memory is short |
+| Receive | Mode (`0` = stop, `1` = start), nS from Phi2 rising to reading the data of a C64 read (Hi, Low; `0` = default, 340; at most 500) |
+| Send | Mode `1`: `AckToken 0x64CC`, then packets until it is stopped; `FailToken 0x9B7F` and a line of text if that time is over 500, the C64 bus is not clocking or memory is short |
 | Send | Mode `0`: `BSSE`, cycles counted (4), cycles dropped because the ring was full (4), packets sent (4): Low byte first |
 
 **Packets** are 2,048 bytes, every field Low byte first:
@@ -592,7 +592,7 @@ Sends every C64 bus cycle that `isrPHI2` sees to the USB serial host, about 4 MB
 |---|---|---|
 | 0 | 4 | `BSS1` |
 | 4 | 4 | Packet number, from 0 |
-| 8 | 4 | Number of the first cycle in this packet, counting the missing ones |
+| 8 | 4 | Number of the first cycle in this packet, counting the missing ones. Goes back to 0 after 2^32, about 70 minutes, as do the cycles counted that a stop sends |
 | 12 | 4 | Cycles dropped so far because the ring was full |
 | 16 | 4 | Longest time between two passes of the main loop since the last packet, in µs |
 | 20 | 2 | Packets waiting |
@@ -615,8 +615,8 @@ Sends every C64 bus cycle that `isrPHI2` sees to the USB serial host, about 4 MB
 * Only the Phi2 high half of each cycle is in the stream, so the VIC's own fetches in the low half are not.
 * The bytes of a DMA transfer are not in it, only the number of cycles it took.
 * Other commands work during a stream. Their replies, and any text the TR prints, arrive between two packets.
-* The ring takes up to 128 KiB of the heap while the stream is on, and holds about 32 mS. A `DbgBusStream` image gives SwiftLink a receive queue of 192 KiB instead of 320, to leave room for it.
-* The stream goes on through a C64 reset, and stops by itself when the host has not read for 3 seconds.
+* The ring takes up to 128 KiB of the heap while the stream is on, and holds about 32 mS. A `DbgBusStream` image gives SwiftLink a receive queue of 192 KiB instead of 320, to leave room for it. A cartridge that only fits in memory without the ring starts as one that is too big does: from SD the TR reboots to MinimalBoot, which ends the stream, and from USB it is refused.
+* The stream goes on through a C64 reset, and stops by itself when the host has not read for 3 seconds. Time the TR spends inside one command that takes over a second is not counted.
 
 **Handler:** `BusStreamCommand()`
 

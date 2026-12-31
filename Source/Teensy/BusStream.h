@@ -31,7 +31,8 @@ enum : uint32_t
    BusStreamEntries   = 504,
    BusStreamBatch     = 4,           // packets handed to USB at once: each batch costs one slow endpoint prime
    BusStreamMaxSlots  = 64,
-   BusStreamStallmS   = 3000,        // the host has stopped reading for this long: stop
+   BusStreamStalluS   = 3000000,     // the host has stopped reading for this long: stop
+   BusStreamAwayuS    = 1000000,     // loop() was away for this long: says nothing about the host
 };
 
 struct BusStreamPacket
@@ -53,6 +54,7 @@ static struct
 {
    volatile bool On;
    uint8_t Skip;                 // BusStreamGap reasons since the last recorded cycle
+   uint32_t Entered;             // LastCycCnt as this isrPHI2 took it: an REU transfer the IO2 handler runs moves LastCycCnt on
    uint32_t *Put, *End;          // next entry, end of the packet; Put NULL: ring full
    uint32_t Next;                // when the next Phi2 rise is due, ARM cycles
    uint32_t Period, PeriodFrac, Frac;
@@ -68,6 +70,8 @@ volatile uint32_t BusStreamDrove;  // GPIO7 bits the TR put on the data bus in t
 // From Phi2 rising to reading the data bus in a cycle where the C64 reads. NTSC C64 + TR+: every value
 // from 280 to 370 read RAM right, 380 was sometimes too late.
 const uint32_t Def_nS_BusStreamRead = 340;
+// Phi2 is low from about 490. Past about 900 every isrPHI2 runs into the next one, and loop() never runs again.
+const uint32_t Max_nS_BusStreamRead = 500;
 uint32_t BusStreamReadnS = Def_nS_BusStreamRead;
 
 __attribute__((always_inline)) inline void BusStreamOpen()
@@ -114,7 +118,8 @@ __attribute__((always_inline)) inline int32_t BusStreamMissed(uint32_t Entered)
    return Missed;
 }
 
-__attribute__((always_inline)) inline void BusStreamRecord(uint32_t Entered, uint16_t Address, uint8_t Data, uint8_t Flags)
+// Transferred: a DMA transfer ran after this cycle, before the interrupt returned
+__attribute__((always_inline)) inline void BusStreamRecord(uint32_t Entered, uint16_t Address, uint8_t Data, uint8_t Flags, bool Transferred)
 {
    const int32_t Missed = BusStreamMissed(Entered);
    if (Missed < 0) return;
@@ -126,7 +131,7 @@ __attribute__((always_inline)) inline void BusStreamRecord(uint32_t Entered, uin
       else BusStreamPut(Gap);
       BusStream.Cycle += Missed;
    }
-   BusStream.Skip = 0;
+   BusStream.Skip = Transferred ? BusStreamGapDMA : 0;
    if (BusStream.Put == NULL) BusStreamOpen();
    if (BusStream.Put == NULL) BusStream.Dropped++;
    else BusStreamPut(((uint32_t)Address << 16) | ((uint32_t)Data << 8) | Flags);
@@ -155,7 +160,7 @@ __attribute__((always_inline)) inline void BusStreamTap(uint32_t GPIO_6, uint32_
    if (!GP9_IO1n(GPIO_9) || !GP9_IO2n(GPIO_9)) Flags |= BusStreamIO;
    if (!GP9_ROML(GPIO_9) || !GP9_ROMH(GPIO_9)) Flags |= BusStreamROM;
    if (DMA_State != DMA_S_DisableReady) Flags |= BusStreamDMA;
-   BusStreamRecord(LastCycCnt, GP6_Address(GPIO_6), GP7_DataByte(Bus), Flags);
+   BusStreamRecord(BusStream.Entered, GP6_Address(GPIO_6), GP7_DataByte(Bus), Flags, LastCycCnt != BusStream.Entered);
 }
 
 #endif
