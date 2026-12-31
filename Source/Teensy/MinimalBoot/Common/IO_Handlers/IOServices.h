@@ -450,9 +450,9 @@ static inline bool IOS_RowCanRun(IOSMask Mask, IOSCfg Cfg, uint8_t Row)
 
 // ---- Saved settings ----------------------------------------------------------------------------------------------------------
 // The set and cfg as they can run. A set saved by another board or build may not fit here, or be untested here while untested
-// sets are hidden: that runs nothing, rather than a set that collides. The bytes carry no layout version of their own (upstream
-// PR 137's eepSettingsVer does that once this branch has it): a bit this build doesn't know, a reserved MIDI or SwiftLink value
-// or an unused size reads as nothing picked, so bytes an older layout left run nothing rather than something else.
+// sets are hidden: that runs nothing, rather than a set that collides. eepSettingsVer 0x17 cleared these bytes when Multi IO
+// arrived; after that, a bit this build doesn't know, a reserved MIDI or SwiftLink value or an unused size reads as nothing
+// picked, so bytes a later layout left run nothing rather than something else.
 static inline IOSCfg IOS_SavedCfg(uint8_t Lo, uint8_t Hi)
 {
    IOSCfg Cfg = (IOSCfg)(Lo | ((IOSCfg)Hi << 8)) & IOS_SavedCfgBits;

@@ -112,7 +112,7 @@ static_assert(sizeof(strVersionNumber) <= 41, "strVersionNumber must fit the 40-
                                        //   field with its @VM1 marker and machine pair, boot indicator:
                                        //   see VMHostABI.h). Changing it stops every installed .TRH.
                                        //   Never 0xffff, which is what blank EEPROM reads as.
-#define eepSettingsVer      0x6416     // MINOR: new defaults, or any other field moved, resized or
+#define eepSettingsVer      0x6417     // MINOR: new defaults, or any other field moved, resized or
                                        //   redefined. Resets settings; hosts keep running.
                                        // Tell the extension host authors before a release that
                                        //   changes either version.
@@ -136,6 +136,7 @@ static_assert(sizeof(strVersionNumber) <= 41, "strVersionNumber must fit the 40-
                                        // 14: 5/8/26   MaxPathLength=256(from 300), EEP mapping refactor
                                        // 15: 6/22/26  Def time color Orange->LtRed, MIDI Settings
                                        // 16: 12/18/26 Swift-Turbo No Web added to IO Handlers list
+                                       // 17: 12/31/26 Multi IO added to IO Handlers list, Multi IO set at 4241-4244
 #define eepMagicNum         (((uint32_t)eepLayoutVer << 16) | eepSettingsVer)
 enum InternalEEPROMmap
 {

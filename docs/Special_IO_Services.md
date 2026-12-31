@@ -31,7 +31,7 @@ The firmware sends the ten fields (`rsstMultiIO`); the page holds the keys and l
 
 ## The Special IO list
 
-The a/A list is just None (Off) and Multi IO (On). The other handlers stay in the firmware for programs and launches that ask for them by name (GEOS). The Multi IO bytes carry no layout version of their own: upstream PR 137's `eepSettingsVer` does that once this branch has it, and a release with Multi IO bumps it. Until then, bytes an older layout left are read as nothing picked wherever they hold a bit or value this layout reserves (see below), so they run nothing rather than something else.
+The a/A list is just None (Off) and Multi IO (On). The other handlers stay in the firmware for programs and launches that ask for them by name (GEOS). Multi IO came with `eepSettingsVer` 0x6417, which resets the settings once, so the Multi IO bytes start clear. They carry no layout version of their own: bytes a later layout leaves are read as nothing picked wherever they hold a bit or value this layout reserves (see below), so they run nothing rather than something else.
 
 A Special IO is saved by its number, so new entries only go at the end of the selectable list. Right after USB Mouse this build holds `IOH_UsbKbd`, the number upstream PR 124 gives USB Keyboard, in every build; it runs as None until that handler comes. Multi IO follows it, so its number stays put when USB Keyboard lands.
 
