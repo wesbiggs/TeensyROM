@@ -31,57 +31,104 @@ function harness() {
 
 function run(...lines) {
   const ran = spawnSync(harness(), { input: lines.join('\n') + '\n', encoding: 'utf8' });
-  assert.equal(ran.status, 0, ran.stderr);
+  assert.equal(ran.status, 0, ran.stdout + ran.stderr);
+  assert.doesNotMatch(ran.stdout, /UNSAFE/, 'a transfer took the bus from a running program without waiting for a safe cycle');
   return ran.stdout.split(/\r?\n/).filter(Boolean);
 }
 
 const NONE = '0000000000000000';
 
+// cpu prints A X Y S P, the banking registers, $D030, whether the program goes on, the NMIs it took and the
+// lowest S.  The program sets S to $F0 and has D and C set.
+const REGISTERS = '12 34 56 f0 2b';
+
 test('keys are read by column and row, and CIA 1 comes back as it was', { skip }, () => {
   assert.deepEqual(run('cia 7f ff 00', 'grab', 'scan', 'key 0 7 1', 'key 6 4 1', 'scan', 'end', 'state'),
-    ['ok', NONE, '8000000000001000', 'ok', 'running cia 7f ff 00 ram 0 starts 1']);
+    ['ok', NONE, '8000000000001000', 'ok', 'running cia 7f ff 00 ram 0 starts 0']);
+});
+
+for (const [name, setUp, bank, speed, lowest] of [
+  ['a C64 with the KERNAL in', [], '2f f7', 'fc', 'cf'],
+  ['a C64 with the KERNAL out', ['port 2f 35'], '2f f5', 'fc', 'cf'],
+  ['a C64 with RAM everywhere', ['port 2f 34'], '2f f4', 'fc', 'cf'],
+  ['a C64 with the character ROM in', ['port 2f 33'], '2f f3', 'fc', 'cf'],
+  ['a C64 whose $01 is all inputs', ['port 00 37'], '00 ff', 'fc', 'cf'],
+  ['a C128 in C64 mode at 2 MHz', ['machine c64mode', 'fast'], '2f f7', 'fd', 'cf'],
+  ['a C128 in C64 mode with the KERNAL out', ['machine c64mode', 'port 2f 35'], '2f f5', 'fc', 'cf'],
+  ['a C128 at 2 MHz', ['machine c128', 'fast'], '00 00', 'fd', 'd1'],
+  ['a C128 with its KERNAL out, as in GEOS 128', ['machine c128', 'mmu 7e', 'fast'], '7e 00', 'fd', 'ce'],
+]) {
+  test(`${name}: the CPU runs on in a loop, and the program gets everything back`, { skip }, () => {
+    const lines = run(...setUp, 'grab', 'state', 'scan', 'end', 'state', 'cpu', 'cia2', 'run 20', 'cpu');
+    assert.match(lines[1], /^parked frozen cia 7f ff 00 ram \d+ starts 0$/);
+    assert.deepEqual([lines[0], ...lines.slice(2, 6)], ['ok', NONE, 'ok', 'running cia 7f ff 00 ram 0 starts 0',
+      `${REGISTERS} bank ${bank} speed ${speed} goes on nmis 0 low ${lowest}`]);
+    assert.match(lines[6], / goes on nmis 1 low /, 'the next NMI');
+  });
+}
+
+test('an NMI of CIA 2\'s that comes due in the loop doesn\'t keep the later ones out', { skip }, () => {
+  assert.match(run('grab', 'cia2', 'run 9', 'end', 'cia2', 'run 9', 'cpu').at(-1), /goes on nmis 1 low cf$/);
+});
+
+test('a SwiftLink byte that waits before the grab, or comes during it, still gets its NMI', { skip }, () => {
+  assert.deepEqual(run('deaf 1', 'swift 1', 'deaf 0', 'run 5', 'grab', 'state'), ['ok', 'held frozen cia 7f ff 00 ram 0 starts 1']);
+  assert.match(run('swift 0', 'grab', 'swift 1', 'end', 'run 9', 'cpu').at(-1), /goes on nmis 1 low cf NMI low$/);
+});
+
+test('a C64 program that can\'t be brought to the loop is held by /DMA', { skip }, () => {
+  for (const setUp of ['deaf 1', 'kernal other', 'flip 700 35'])
+    assert.deepEqual(run(setUp, 'grab', 'state', 'scan', 'end', 'state'),
+      ['ok', 'held frozen cia 7f ff 00 ram 0 starts 1', NONE, 'ok', 'running cia 7f ff 00 ram 0 starts 1']);
+});
+
+test('a C128 is never held by /DMA: its RAM would not last', { skip }, () => {
+  for (const setUp of ['machine c128 deaf 1', 'machine c128 mmu 7f', 'machine c64mode deaf 1', 'machine c64mode port 2f 34'])
+    assert.deepEqual(run(setUp, 'grab', 'state'), ['The program can\'t be interrupted now', 'running cia 7f ff 00 ram 0 starts 0']);
 });
 
 test('port directions other than the KERNAL\'s come back too', { skip }, () => {
   assert.deepEqual(run('cia a5 1f f0', 'grab', 'scan', 'end', 'state').slice(2),
-    ['ok', 'running cia a5 1f f0 ram 0 starts 1']);
+    ['ok', 'running cia a5 1f f0 ram 0 starts 0']);
 });
 
 test('a joystick in port 2 costs only the bits it holds low', { skip }, () => {
-  assert.deepEqual(run('cia 40 ff 00', 'joy2 11', 'grab', 'end', 'state').at(-1), 'running cia 51 ff 00 ram 0 starts 1');
+  assert.deepEqual(run('cia 40 ff 00', 'joy2 11', 'grab', 'end', 'state').at(-1), 'running cia 51 ff 00 ram 0 starts 0');
 });
 
 test('a joystick in port 1 is not taken for keys', { skip }, () => {
   assert.deepEqual(run('joy1 12', 'key 7 5 1', 'grab', 'scan'), ['ok', '0000000000000020']);
 });
 
-test('RAM under I/O is never written: wait for I/O, or give up', { skip }, () => {
-  assert.deepEqual(run('io 3', 'grab', 'end', 'state'), ['ok', 'ok', 'running cia 7f ff 00 ram 0 starts 4']);
-  assert.deepEqual(run('io -1', 'grab', 'state'),
+test('held by /DMA, RAM under I/O is never written', { skip }, () => {
+  assert.deepEqual(run('deaf 1', 'port 2f 34', 'grab', 'state'),
     ['The program keeps I/O banked out', 'running cia 7f ff 00 ram 0 starts 20']);
+  assert.deepEqual(run('deaf 1', 'port 2f 34', 'pause 1', 'grab', 'state'),
+    ['Paused with I/O banked out', 'held frozen cia 7f ff 00 ram 0 starts 20']);
 });
 
-test('another command\'s DMA leaves the C64 parked', { skip }, () => {
-  assert.deepEqual(run('grab', 'peek', 'state', 'scan', 'end'),
-    ['ok', 'parked frozen cia 7f ff 00 ram 0 starts 1', NONE, 'ok']);
+test('another command\'s DMA leaves the CPU parked', { skip }, () => {
+  assert.match(run('grab', 'peek', 'state')[1], /^parked frozen .* starts 0$/);
+  assert.deepEqual(run('grab', 'peek', 'scan', 'end', 'state').slice(1), [NONE, 'ok', 'running cia 7f ff 00 ram 0 starts 0']);
+  assert.deepEqual(run('deaf 1', 'grab', 'peek', 'state').slice(1), ['held frozen cia 7f ff 00 ram 0 starts 1']);
 });
 
 test('a host that is gone lets the C64 go, with CIA 1 restored', { skip }, () => {
-  assert.deepEqual(run('grab', 'wait 3000', 'state', 'wait 1', 'state', 'scan'),
-    ['ok', 'parked frozen cia 7f ff 00 ram 0 starts 1', 'running cia 7f ff 00 ram 0 starts 1', 'failed']);
+  const lines = run('grab', 'wait 2990', 'state', 'wait 20', 'state', 'scan');
+  assert.match(lines[1], /^parked frozen/);
+  assert.deepEqual(lines.slice(2), ['running cia 7f ff 00 ram 0 starts 0', 'failed']);
 });
 
 test('a pause outlives a grab, and can begin or end during one', { skip }, () => {
-  assert.equal(run('pause 1', 'grab', 'end', 'state').at(-1), 'parked frozen cia 7f ff 00 ram 0 starts 0');
+  assert.match(run('pause 1', 'grab', 'state').at(-1), /^parked frozen .* starts 0$/);
+  assert.equal(run('pause 1', 'grab', 'end', 'state').at(-1), 'held frozen cia 7f ff 00 ram 0 starts 1');
   assert.equal(run('pause 1', 'grab', 'pause 0', 'scan', 'end', 'state').at(-1), 'running cia 7f ff 00 ram 0 starts 0');
-  assert.equal(run('grab', 'pause 1', 'scan', 'end', 'state').at(-1), 'parked frozen cia 7f ff 00 ram 0 starts 1');
-  assert.deepEqual(run('pause 1', 'io -1', 'grab', 'state'),
-    ['Paused with I/O banked out', 'parked frozen cia 7f ff 00 ram 0 starts 0']);
+  assert.equal(run('grab', 'pause 1', 'scan', 'end', 'state').at(-1), 'held frozen cia 7f ff 00 ram 0 starts 1');
 });
 
 test('no grab while something else has the bus, or without PHI2', { skip }, () => {
   assert.deepEqual(run('busy 1', 'grab'), ['The C64 bus is in use']);
-  assert.deepEqual(run('dead 1', 'grab', 'state'), ['C64 bus not clocking', 'running cia 7f ff 00 ram 0 starts 0']);
+  assert.deepEqual(run('dead 1', 'grab', 'state'), ['C64 bus not clocking, or DMA timed out', 'running cia 7f ff 00 ram 0 starts 0']);
 });
 
 test('PHI2 stopping during a grab is reported', { skip }, () => {
@@ -89,14 +136,14 @@ test('PHI2 stopping during a grab is reported', { skip }, () => {
 });
 
 test('after a reset the keyboard can be had again', { skip }, () => {
-  assert.deepEqual(run('grab', 'reset', 'state', 'grab', 'scan'),
-    ['ok', 'running cia 00 00 00 ram 0 starts 1', 'ok', NONE]);
+  assert.deepEqual(run('grab', 'reset', 'state', 'grab', 'scan').slice(2), ['ok', NONE]);
   assert.deepEqual(run('pause 1', 'reset', 'state', 'grab'), ['running cia 00 00 00 ram 0 starts 0', 'ok']);
 });
 
-test('a reset ends the grab: the next program gets neither a parked C64 nor the last one\'s CIA 1', { skip }, () => {
-  assert.deepEqual(run('grab', 'reset', 'wait 3001', 'end', 'state'),
-    ['ok', 'ok', 'running cia 00 00 00 ram 0 starts 1']);
+test('a reset ends the grab: the next program gets neither a parked CPU, /NMI down nor the last one\'s CIA 1', { skip }, () => {
+  const lines = run('grab', 'reset', 'wait 3001', 'end', 'state', 'cpu');
+  assert.match(lines[2], /cia 00 00 00 ram \d+ starts 0$/);
+  assert.doesNotMatch(lines[3], /NMI low/);
 });
 
 test('every reset lets the C64 go, a directly launched cartridge\'s too', () => {

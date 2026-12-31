@@ -252,9 +252,41 @@ FLASHMEM bool FinishDMA()
    return true;
 }
 
-// The keyboard grab (KeyboardGrab.h) keeps the 6510 parked between its transfers, and through any other
-// command's: with this set PerformDMA goes on from the transfer before, and CloseDMA doesn't let go.
+// The keyboard grab (KeyboardGrab.h) keeps the CPU parked between its transfers, and through any other
+// command's.  Either it is in the loop of KeyboardPark.h (DMA_S_Parked), and PerformDMA takes the bus for the
+// transfer alone, or /DMA holds it: then PerformDMA goes on from the transfer before.  CloseDMA lets go of neither.
 bool KeepC64Parked = false;
+
+#ifndef MinimumBuild
+// The transfers of one DMADrivenTransfer after the first, which is in DMA_RnW and the rest
+struct DMAStep { DMA_Trans_RnW RnW; uint16_t Addr; uint8_t *Buf; uint16_t Len; };
+static const DMAStep *DMA_NextStep;
+static uint8_t DMA_StepsLeft;
+static bool DMA_ThenNMI;
+static const uint8_t *DMA_Expect;
+
+// Runs the Num transfers in Steps in one go, asserts /NMI before the CPU is let go if ThenNMI is set, and
+// leaves DMA_State at End: DMA_S_TransferReady keeps the CPU held, any other lets it go.  Safe is for a running program: it waits for a cycle that can be taken without
+// losing a write.  Without it the CPU has to be held, or in a loop that only reads.  With Expect the first
+// transfer reads two bytes, and unless they are the two in Expect nothing else is done.  Buffers in RAM1 only.
+FLASHMEM bool StepsDMA(const DMAStep *Steps, uint8_t Num, bool Safe, uint8_t End, bool ThenNMI, const uint8_t *Expect = NULL)
+{
+   uint32_t Total = 0;
+   for (uint8_t Step = 0; Step < Num; Step++) Total += Steps[Step].Len;
+   SetUpDMA(Steps[0].RnW, Steps[0].Addr, Steps[0].Buf, Steps[0].Len, DMA_ADDR_INCREMENT);
+   DMA_NextStep = Steps + 1;
+   DMA_StepsLeft = Num - 1;
+   DMA_ThenNMI = ThenNMI;
+   DMA_Expect = Expect;
+   DMA_DrivenEnd = End;
+   DMA_DrivenStart = Safe;
+   __asm__ volatile("" ::: "memory");   // the ISR reads them all once DMA_State says so
+   DMA_State = Safe ? DMA_S_StartAsynch : DMA_S_StartDriven;
+   const bool Ok = WaitForDMAState(End, DMA_HANDSHAKE_CEILING_mS + DMATransferCeilingmS(Total));
+   DMA_DrivenStart = false;
+   return Ok;
+}
+#endif
 
 // false means the transfer did not happen and *Buffer is not what the C64 holds.  Callers
 // that only drive the bus may ignore it; a caller that reports a value to someone else has
@@ -262,6 +294,18 @@ bool KeepC64Parked = false;
 FLASHMEM bool PerformDMA(DMA_Trans_RnW RnW, uint16_t StartAddr, uint8_t *Buffer, uint32_t Length, DMA_Addr_Mode FixC64Addr)
 {
    SetUpDMA(RnW, StartAddr, Buffer, Length, FixC64Addr);
+#ifndef MinimumBuild
+   if (DMA_State == DMA_S_Parked)
+   {
+      DMA_StepsLeft = 0;
+      DMA_ThenNMI = false;
+      DMA_Expect = NULL;
+      DMA_DrivenEnd = DMA_S_Parked;
+      __asm__ volatile("" ::: "memory");
+      DMA_State = DMA_S_StartDriven;
+      return WaitForDMAState(DMA_S_Parked, DMATransferCeilingmS(Length));
+   }
+#endif
    if (KeepC64Parked && DMA_State == DMA_S_TransferComplete) DMA_State = DMA_S_TransferReady;
    else if (!KeepC64Parked || DMA_State != DMA_S_TransferReady) DMA_State = DMA_S_StartAsynch;
    return FinishDMA();
@@ -297,7 +341,7 @@ FLASHMEM bool CloseDMA()
 {
    bool (*Held)(uint16_t, bool) = fBusSnoop;
    const uint8_t State = DMA_State;
-   if (KeepC64Parked) return State == DMA_S_TransferComplete || State == DMA_S_TransferReady;
+   if (KeepC64Parked) return State == DMA_S_TransferComplete || State == DMA_S_TransferReady || State == DMA_S_Parked;
    const bool Asserted = (State == DMA_S_TransferComplete || State == DMA_S_TransferReady || State == DMA_S_ActiveReady);
    const bool Swap = Asserted && Held != NULL && Held != &CloseDMASnoop;
    if (Swap)
@@ -688,5 +732,54 @@ void DMATransferISR()
    }
    DMA_State = DMA_AutoRun ? DMA_S_StartDisable : DMA_S_TransferComplete;
 }
+
+#ifndef MinimumBuild
+// DMA_S_StartDriven, from isrPHI2 in the Phi2 low /DMA was asserted in.  While /DMA is down the C64 still
+// makes a RAM access in every Phi2 high, and one with nobody driving the address bus can write one DRAM row's
+// cells into another: seen on a C128 within 1 mS, and on a breadbin C64 over minutes of the few such cycles
+// each PerformDMA leaves at its start and end.  So the first address goes out for the very next Phi2 high, and
+// /DMA goes up right after the last one.  Only the cycles the VIC takes with BA are left undriven.
+FASTRUN void DMADrivenTransfer()
+{
+   for (;;)
+   {
+      if (!DMAByte(&DMA_Buffer[DMA_Count]))
+      {
+         while(!GP6_Phi2(ReadGPIO6)); //the VIC's cycle: to its end
+      }
+      else if (++DMA_Count == DMA_Length)
+      {
+         if (DMA_Expect != NULL)
+         {
+            if (DMA_Buffer[0] != DMA_Expect[0] || DMA_Buffer[1] != DMA_Expect[1])
+            {
+               DMA_ThenNMI = false;
+               break;
+            }
+            DMA_Expect = NULL;
+         }
+         if (DMA_StepsLeft == 0) break;
+         DMA_StepsLeft--;
+         DMA_RnW = DMA_NextStep->RnW;
+         DMA_StartAddr = DMA_NextStep->Addr;
+         DMA_Buffer = DMA_NextStep->Buf;
+         DMA_Length = DMA_NextStep->Len;
+         DMA_Count = 0;
+         DMA_NextStep++;
+      }
+      while(GP6_Phi2(ReadGPIO6)); //Find phi2 falling
+      StartCycCnt = ARM_DWT_CYCCNT;
+   }
+   if (DMA_ThenNMI) SetNMIAssert;
+   //as REUReleaseDMA ends, so the next isrPHI2 is on time for the CPU's first cycle
+   while(!GP6_Phi2(ReadGPIO6));
+   LastCycCnt = ARM_DWT_CYCCNT;
+   while(GP6_Phi2(ReadGPIO6)); //the fall after the last byte
+   if (DMA_DrivenEnd != DMA_S_TransferReady) SetDMADeassert;   //that one is a pause, which goes on
+   DMA_State = DMA_DrivenEnd;
+   GPIO6_ISR = CORE_PIN1_BITMASK;  //PHI2_PIN, write-1-to-clear
+   NVIC_CLEAR_PENDING(IRQ_GPIO6789);
+}
+#endif
 
 #endif

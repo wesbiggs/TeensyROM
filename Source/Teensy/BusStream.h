@@ -159,7 +159,7 @@ __attribute__((always_inline)) inline void BusStreamTap(uint32_t GPIO_6, uint32_
    if (GP9_BA(GPIO_9)) Flags |= BusStreamBA;
    if (!GP9_IO1n(GPIO_9) || !GP9_IO2n(GPIO_9)) Flags |= BusStreamIO;
    if (!GP9_ROML(GPIO_9) || !GP9_ROMH(GPIO_9)) Flags |= BusStreamROM;
-   if (DMA_State != DMA_S_DisableReady) Flags |= BusStreamDMA;
+   if (DMA_State != DMA_S_DisableReady && DMA_State != DMA_S_Parked) Flags |= BusStreamDMA;
    BusStreamRecord(BusStream.Entered, GP6_Address(GPIO_6), GP7_DataByte(Bus), Flags, LastCycCnt != BusStream.Entered);
 }
 

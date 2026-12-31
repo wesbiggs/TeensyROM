@@ -515,7 +515,9 @@ Each call resets the counts. Watching again keeps the last store's time unless t
 ---
 
 ### Keyboard Grab (TR+ Only)
-Lends the C64's keyboard to the host, for a menu that the host shows over whatever the C64 is running. The 6510 is parked as for a pause, CIA 1's port registers are saved and set up for a scan, and each request scans the keyboard matrix by DMA. The running program sees none of the keys, and goes on where it was once the host gives the keyboard back.
+Lends the C64's keyboard to the host, for a menu that the host shows over whatever the C64 is running. The CPU is parked, CIA 1's port registers are saved and set up for a scan, and each request scans the keyboard matrix by DMA. The running program sees none of the keys, and goes on where it was once the host gives the keyboard back.
+
+The CPU isn't held by /DMA, as a pause does: a C128's RAM, and some C64s', loses its contents while the CPU stands still. An NMI takes it to a loop of its own in RAM, for which up to 38 bytes at `$0334` and the vector at `$0318` are borrowed (with the KERNAL banked out, the vector at `$FFFA`, and in C128 mode the bytes at `$FFD0`). The program gets them back before it goes on, and its registers and memory configuration too. A C128 runs at 1 MHz meanwhile. (`Source/Teensy/KeyboardPark.h`)
 
 **Workflow:**
 | Direction | Data |
@@ -528,12 +530,14 @@ Lends the C64's keyboard to the host, for a menu that the host shows over whatev
 
 The sender waits for the first `AckToken` before it sends the mode. The host asks again for each scan, 50 times a second for example. Each one takes about 0.2 mS. If it hasn't asked for 3 seconds, the C64 goes on by itself.
 
-* A program that has I/O banked out at that moment is retried for about 20 mS, then the command fails and the program goes on.
+* A program that can't take an NMI at that moment is tried again for up to 60 mS. After that a C64 is held by /DMA for the grab, as for a pause (which needs I/O banked in), and on a C128 the command fails and the program goes on.
+* The program needs 34 free bytes on its stack.
+* One NMI of CIA 2 that comes due during the grab is lost; the later ones aren't.
 * `$DC00` can't be read back, only its pins. A bit that a joystick in port 2 holds low at the moment of the grab is restored as `1`.
 * The CIA timers and the SID keep running, as during a pause: a sounding note goes on, and an interrupt that came due is taken on release.
 * Rows that a joystick in port 1 holds low are left out. RESTORE isn't in the matrix: pressing it interrupts the program on release.
 * A reset or a launch that resets the C64 ends the grab, and a pause: CIA 1 isn't put back. The next mode `1` takes the keyboard from whatever runs then.
-* During the grab, C64PauseOn and C64PauseOff only decide whether the C64 stays paused after it. WriteC64Mem and ReadC64Mem work, and leave the 6510 parked. WriteC64Spans is refused, as during a pause.
+* During the grab, C64PauseOn and C64PauseOff only decide whether the C64 stays paused after it. WriteC64Mem and ReadC64Mem work, and leave the CPU parked. WriteC64Spans is refused, as during a pause.
 
 **Handler:** `KeyboardGrabCommand()`
 

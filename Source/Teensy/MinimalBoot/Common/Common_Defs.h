@@ -202,6 +202,7 @@ enum DMA_States  //used with DMA_State
    DMA_S_TransferReady,    //DMA asserted, ready for action from DMA_S_StartAsynch
    DMA_S_TransferExecuting,//DMA asserted, DMATransferISR hook active, transfer in progress,
    DMA_S_TransferComplete, //DMA asserted, transfer complete
+   DMA_S_Parked,           //DMA not asserted: the CPU runs the keyboard grab's loop, and only its transfers may take the bus
    
    DMA_S_BeginStartStates, //states higher than this request action during phi1 vic cycle
    
@@ -214,7 +215,9 @@ enum DMA_States  //used with DMA_State
 
    //used by REU and CRT pause/bank swap:
    DMA_S_StartImmediate,        //activate immediately (current cycle)            -> DMA_S_ActiveReady
-   
+
+   //used by the keyboard grab, with the CPU held or in a loop that only reads:
+   DMA_S_StartDriven,           //activate, transfer and release at once          -> DMA_DrivenEnd
 };
 
 #define DMA_TIMEOUT_CYCLES  5000
@@ -224,6 +227,10 @@ volatile uint8_t DMA_State = DMA_S_DisableReady;
 //lands, rather than waiting on thread mode for each step.  Only a job that stages its transfer
 //before starting DMA may set it: a pause started while it is set would run the last staged transfer.
 volatile bool DMA_AutoRun = false;
+#if defined(Fab04_FullDMACapable) && !defined(MinimumBuild)
+volatile bool DMA_DrivenStart = false;                  //an asynchronous start goes on as DMA_S_StartDriven does
+volatile uint8_t DMA_DrivenEnd = DMA_S_DisableReady;    //the state that leaves
+#endif
 
 bool (*fBusSnoop)(uint16_t Address, bool R_Wn) = NULL;    //Bus snoop routine, return true to skip out of phi2 isr
 #if defined(Fab04_FullDMACapable) && !defined(MinimumBuild)

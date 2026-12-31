@@ -1600,8 +1600,8 @@ FLASHMEM void SampleWatchCommand()
 }
 
 // Command:
-// Lend the C64's keyboard to the host (KeyboardGrab.h).  The first request parks the 6510 and saves
-// CIA 1, each one scans the keys, and mode 0 puts CIA 1 back and lets the 6510 go on.
+// Lend the C64's keyboard to the host (KeyboardGrab.h).  The first request parks the CPU and saves
+// CIA 1, each one scans the keys, and mode 0 puts CIA 1 back and lets the CPU go on.
 //
 // Workflow:
 // Receive <-- KeyboardGrabToken (0x64F6)

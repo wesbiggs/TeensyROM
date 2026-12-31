@@ -20,6 +20,7 @@
 
 #ifdef Fab04_FullDMACapable
    extern void DMATransferISR();
+   extern void DMADrivenTransfer();
 #endif
 
 // The USB controller's registers sit behind the same CPU bus port as the GPIO isrPHI2
@@ -207,11 +208,24 @@ FASTRUN void isrExtResetDetect()
    __attribute__((always_inline)) inline void DbgDblSample_Vic(uint16_t, uint32_t) {}
 #endif
 
+#if defined(Fab04_FullDMACapable) && !defined(MinimumBuild)
+__attribute__((always_inline)) inline void DMARunDriven()
+{
+   DMADrivenTransfer();
+#ifdef BusStreamBuild
+   BusStream.Skip |= BusStreamGapDMA;
+#endif
+}
+#endif
+
 void DMAWaitAssertReady()
 {
    WaitUntil_nS(nS_DMAAssert); 
    SetDMAAssert;
    DbgSnoopTap_AsynchAssert();
+#if defined(Fab04_FullDMACapable) && !defined(MinimumBuild)
+   if (DMA_DrivenStart) { DMARunDriven(); return; }
+#endif
    DMA_State = DMA_AutoRun ? DMA_S_TransferExecuting : DMA_S_TransferReady;
 }
 
@@ -398,6 +412,13 @@ FASTRUN void isrPHI2()
                DbgSnoopTap_ImmediateAssert();
                DMA_State = DMA_S_ActiveReady;
                return;
+#if defined(Fab04_FullDMACapable) && !defined(MinimumBuild)
+            case DMA_S_StartDriven:
+               WaitUntil_nS(nS_DMAAssert);
+               SetDMAAssert;
+               DMARunDriven();
+               return;
+#endif
          }
       }
       
