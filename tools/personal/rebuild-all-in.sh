@@ -13,6 +13,7 @@
 # rebuilt from the merged sources at the end. A new conflict stops the run: resolve it, git add,
 # git commit, run the script again (rerere replays what you did), then --save-cache.
 set -euo pipefail
+shopt -s inherit_errexit   # so a failing step inside $(...) stops the run too
 cd "$(git rev-parse --show-toplevel)"
 
 BASE=tdrive
@@ -88,7 +89,14 @@ squash_onto_base() {   # squash_onto_base branch from-commit
     echo "tmp/$b"; return
   fi
   git checkout -q -B "tmp/$b" "origin/$BASE" >&2
-  git diff --binary "$from" "origin/$b" | git apply --3way --index >&2 2>/dev/null || true
+  local mb out
+  mb=$(git merge-base "$from" "origin/$b")   # its own changes only, whatever has come into <from> since
+  out=$(git diff --binary "$mb" "origin/$b" | git apply --3way --index 2>&1 || true)
+  if grep -q '^error:' <<<"$out"; then
+    echo "Couldn't apply $b's changes onto $BASE (in tmp/$b):" >&2
+    grep '^error:' <<<"$out" >&2
+    exit 1
+  fi
   fix_generated_and_count >&2
   if [ -n "$(git diff --name-only --diff-filter=U)" ]; then
     echo "Applying $b's changes onto $BASE (in tmp/$b) left conflicts rerere hasn't seen:" >&2
@@ -96,6 +104,10 @@ squash_onto_base() {   # squash_onto_base branch from-commit
     echo "Resolve them, git add them, then commit with these two lines in the message and run this again:" >&2
     echo "  personal-all-in-source: $b $src" >&2
     echo "  personal-all-in-base: $BASE $base" >&2
+    exit 1
+  fi
+  if git diff --cached --quiet; then
+    echo "$b's changes came to nothing on $BASE (tmp/$b): is it already in $BASE?" >&2
     exit 1
   fi
   git commit -q -m "$b on $BASE, squashed for personal/all-in
