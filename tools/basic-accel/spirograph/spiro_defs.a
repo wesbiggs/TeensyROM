@@ -1,0 +1,99 @@
+; Shared code for spirograph2.asm (hi-res) and spirograph3.asm (multicolor): ACME.
+; The includer sets MC to 0 or 1, then includes this file first and spiro_core.a after its own code.
+;
+; A curve is the sum of two rotating vectors:
+;   X + iY = A1 * e^(i*phase1) + B * e^(i*phase2)
+; phase1 = a + t, phase2 = a - k*t for a hypotrochoid, a + k*t + 180 degrees for an epitrochoid,
+; with k = rm/s. The rotation a is the start of both phases, so it costs nothing per point.
+; Phases are 16-bit (65536 = one turn). A curve gets 2^n points, so both phase steps are whole
+; numbers and the curve closes exactly.
+;
+; Products use quarter squares: a*b = sq(a+b) - sq(a-b), sq(x) = floor(x*x/4). A coefficient
+; (0-255 pixels) times a 16-bit sine is two 8x8 products, kept to 1/256 pixel.
+
+CHROUT  = $ffd2
+GETIN   = $ffe4
+
+SQ1LO   = $c000     ; sq(x), x = 0..511
+SQ1HI   = $c200
+SQ2LO   = $c400     ; sq(x - 255), x = 0..511
+SQ2HI   = $c600
+ROWLO   = $c800     ; bitmap address of each row's first byte
+ROWHI   = $c900
+ZPSAVE  = $ca00     ; BASIC's zero page while we use it
+
+; zero page, $02-$8f, saved at start and restored before returning to BASIC
+PH1     = $02       ; phase 1
+PH2     = $04       ; phase 2
+ST1     = $06       ; phase 1 step
+ST2     = $08       ; phase 2 step
+CNT     = $0a       ; points left
+I8A     = $0c       ; sine table index of phase 1
+I8B     = $0d
+QS1     = $0e       ; quadrant of sin(phase 1); bit 0 reverse table, bit 1 negative
+QC1     = $0f       ; quadrant of cos(phase 1)
+QS2     = $10
+QC2     = $11
+SL      = $12       ; sine, 16-bit
+SH      = $13
+H1      = $14
+PL      = $15       ; product
+PH      = $16
+AF      = $17       ; accumulator: fraction, integer low, integer high
+AL      = $18
+AH      = $19
+XL      = $1a
+XH      = $1b
+YY      = $1c
+PTR     = $1d       ; 2 bytes
+CA1X    = $20       ; four coefficients, eight pointers each: sq1lo+c, sq2lo+(c^255), sq1hi+c, sq2hi+(c^255)
+CBX     = $28
+CA1Y    = $30
+CBY     = $38
+; curve setup
+TYP     = $40       ; 0 hypotrochoid, 1 epitrochoid
+RR      = $41       ; ring
+SS      = $42       ; wheel
+DD      = $43       ; pen
+ANG     = $44       ; rotation, 16-bit phase
+KN      = $46       ; radius of the whole curve, pixels
+MD      = $47       ; divisor for the coefficients: 0 means RM + DD
+RM      = $48
+GG      = $49
+L1      = $4a       ; turns of phase 1
+L2      = $4b       ; turns of phase 2
+A1      = $4c
+BB      = $4d
+WW      = $4e       ; 16-bit: L1*A1 + L2*BB, the curve's length / 2pi in pixels
+NN      = $50       ; points are 2^NN
+V24     = $51       ; 3 bytes
+P24     = $54       ; 3 bytes
+NUM     = $57       ; 16-bit dividend, then quotient
+DEN     = $59
+MA      = $5a
+MB      = $5b
+M16     = $5c       ; 16-bit product
+T0      = $5e       ; 3 bytes, jiffy clock
+T1      = $61       ; 3 bytes
+N24     = $64       ; 3 bytes, number to print
+DIG     = $67
+TMP     = $68
+TMP2    = $69
+PAT     = $6a       ; multicolor: pattern for x and 3 = 0..3, 4 bytes
+DV      = $6e       ; the coefficients' divisor
+BUFOR   = $6f       ; with DBUF: $00 draws into the bitmap at $2000, $40 into the one at $6000
+
+; spiro_anim.a
+; one degree of phase, with 8 bits of fraction: 65536 * 256 / 360
+DEGSTEP = 46603
+
+; zero page from $80, saved with the rest
+VIS     = $80       ; the buffer the VIC shows
+ACC     = $81       ; the frame's rotation: fraction, then a 16-bit phase
+FR      = $84       ; frames, 16-bit
+N32     = $86       ; 4 bytes
+D24     = $8a       ; 3 bytes
+R24     = $8d       ; 3 bytes
+STEP    = $cbf0     ; the rotation a frame: fraction, then a 16-bit phase
+SPD     = $cbf3     ; the same in degrees, signed
+

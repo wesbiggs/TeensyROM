@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Runs the Settings menu from its committed header on the host 6502 with a mocked TeensyROM (settings-sim.mjs) and checks the
 // Special IO rows on the TeensyROM General page: each setting prints next to its key, a switches Special IO On and Off and Off
-// greys the rows but keeps them, b-i, q, r, t and u step a row, and the menu stays on its page, on the TR and the TR+.
+// greys the rows but keeps them, b-i, q, r, t, u and v step a row, and the menu stays on its page, on the TR and the TR+.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { commandExists } from '../lib/toolchain.mjs';
@@ -89,6 +89,24 @@ test('u turns the USB Light Pen on beside sets it fits on the TR+, and the TR sh
   assert.equal(tr.press('a'), 'idle');
   assert.equal(tr.press('u'), 'idle');
   assert.deepEqual([tr.mask, field(tr, 18, 29)], [0, '-- ']);
+});
+
+test('v turns TeensyCPU on beside TDrive KERNAL alone on the TR+, and the TR shows it as --', { skip }, () => {
+  const sim = page('tr-plus');
+  assert.match(sim.screen()[19], /^ {4}.v. {11}TeensyCPU: --$/);
+  assert.equal(sim.press('a'), 'idle');
+  assert.equal(sim.press('h'), 'idle');
+  assert.equal(field(sim, 19, 29), 'Off');
+  assert.equal(sim.press('v'), 'idle');
+  assert.deepEqual([sim.mask, field(sim, 19, 29)], [32 | 8192, 'On '], 'TDrive KERNAL and TeensyCPU');
+  assert.deepEqual([field(sim, 7, 14), field(sim, 8, 14)], ['-- ', '-- '], 'nothing else fits beside it');
+  assert.equal(sim.press('v'), 'idle');
+  assert.deepEqual([sim.mask, field(sim, 19, 29)], [32, 'Off']);
+  const tr = page('tr');
+  assert.equal(tr.press('a'), 'idle');
+  assert.equal(tr.press('h'), 'idle');
+  assert.equal(tr.press('v'), 'idle');
+  assert.deepEqual([tr.mask, field(tr, 19, 29)], [32, '-- ']);
 });
 
 // The User Interface/other settings have a page of their own, next after TeensyROM General.

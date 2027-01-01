@@ -35,7 +35,7 @@ MODES = {'take': 0, 'arm': 1, 'stop': 2}
 # Common_Defs.h enum DMA_States, in order.
 DMA_STATES = ('DisableReady', 'ActiveReady', 'TransferReady', 'TransferExecuting',
               'TransferComplete', 'BeginStartStates', 'StartDisable', 'StartAsynch',
-              'StartAsynch_Wait_LRd', 'StartAsynch_Wait_LWr', 'StartImmediate')
+              'StartAsynch_Wait_LRd', 'StartAsynch_Wait_LWr', 'StartImmediate', 'StartDriven')
 INFO_STATE, INFO_LOCK_ARMED, INFO_READ, INFO_SLICE = 0x1F, 0x20, 0x40, 0x80
 # DMAControl.c's timing record kinds: no access or slice mark sets both top bits.
 TIMING = 0xC0
