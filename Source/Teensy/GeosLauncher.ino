@@ -121,11 +121,11 @@ FLASHMEM static bool GeosCopyFile(const char *From, const char *To)
 // TimeLib's year() and friends run from boot with no sync provider set, so the RTC is read directly
 FLASHMEM static struct GeosDate GeosToday()
 {
-   int8_t Timezone = (int8_t)IO1[rwRegTimezone];
+   int8_t Timezone = SettingGet(stgTimezone);
    tmElements_t Now;
 
    breakTime(Teensy3Clock.get() + (int16_t)Timezone * 30 * 60, Now);
-   return (struct GeosDate){ (uint8_t)(tmYearToCalendar(Now.Year) % 100), Now.Month, Now.Day, Now.Hour, Now.Minute };
+   return (struct GeosDate){ (uint8_t)(tmYearToCalendar(Now.Year) % 100), Now.Month, Now.Day, Now.Hour, Now.Minute, Now.Second };
 }
 
 FLASHMEM static bool GeosPatchFile(const struct GeosLauncher *Launcher, const char *Path, char *Error, size_t ErrorSize)
@@ -265,25 +265,27 @@ FLASHMEM static bool GeosUseC128Boot(const uint8_t *ImageEnd, StructMenuItem *It
    return SetC128Type(Item);
 }
 
-// GEOS needs the TR's registers for its disk and mouse, and the plain REU handler has none: either REU setting
-// gets the REU that has them
+// GEOS runs beside the REU wherever there is one, whatever Special IO is set to: on the TR+, as "REU+USB Mouse/Disk", the REU
+// with the TR's registers that GEOS's disk and mouse need, which GEOS's own CONFIGURE then finds. On the TR, beside GeoRAM.
 FLASHMEM uint8_t GeosIOHandler()
 {
 #ifdef Fab04_REU
-   if (IO1[rwRegNextIOHndlr] == IOH_REU || IO1[rwRegNextIOHndlr] == IOH_REU_TRPage) return IOH_REU_TRPage;
-#endif
+   return IOH_REU_TRPage;
+#else
    return IOH_GeoRAM;
+#endif
 }
 
-FLASHMEM static bool GeosStart(const struct GeosLauncher *Launcher, const char *Name, StructMenuItem *Item)
+// Name is the copy GEOS starts from, OriginalName the disk it was made from
+FLASHMEM static bool GeosStart(const struct GeosLauncher *Launcher, const char *Name, const char *OriginalName, StructMenuItem *Item)
 {
-   char Path[MaxNamePathLength];
-   struct GeosDisk Disk;
+   char Path[MaxNamePathLength], OriginalPath[MaxNamePathLength];
+   struct GeosDisk Disk, Original;
    uint32_t Length = 0;
    const uint8_t *Boot = NULL;
    struct GeosDate Now = GeosToday();
    bool Changed, ClockSet, Built;
-   File Image;
+   File Image, OriginalImage;
 
    FreeCrtChips();
    GeosPath(Path, sizeof Path, Launcher, Name);
@@ -294,12 +296,16 @@ FLASHMEM static bool GeosStart(const struct GeosLauncher *Launcher, const char *
       return false;
    }
    GeosDiskOn(Launcher, &Image, &Disk);
-   Built = GeosRefreshDriver(&Disk, &Changed) && GeosPrepareConfigure(&Disk, RAM_Image, RAM_ImageSize, &Changed) &&
+   GeosPath(OriginalPath, sizeof OriginalPath, Launcher, OriginalName);
+   OriginalImage = SD.open(OriginalPath, FILE_READ);
+   if (OriginalImage) GeosDiskOn(Launcher, &OriginalImage, &Original);
+   Built = GeosRefreshDriver(&Disk, &Changed) && GeosPrepareConfigure(&Disk, OriginalImage ? &Original : NULL, RAM_Image, RAM_ImageSize, &Changed) &&
            (Launcher->Machine == GeosC128
          ? GeosBuildC128Boot(&Disk, &Now, GeosIOHandler() == IOH_GeoRAM ? GEOS_REGS_BESIDE_GEORAM : GEOS_REGS_BESIDE_REU, RAM_Image, RAM_ImageSize, &Boot, &Length, &ClockSet)
          : GeosBuildBootPrg(&Disk, &Now, RAM_Image, RAM_ImageSize, &Length, &ClockSet));
    if (!Built) SendMsgPrintfln(PSTR("%s:\r\n%s"), Name, Disk.Error);
    Image.close();
+   OriginalImage.close();
    if (!Built) return false;
    if (!TRBlockMount(Path, Boot, Boot ? Length : 0))
    {
@@ -318,7 +324,7 @@ FLASHMEM static bool GeosStart(const struct GeosLauncher *Launcher, const char *
 FLASHMEM bool LaunchGeos(const struct GeosLauncher *Launcher, StructMenuItem *Item)
 {
    char Names[GEOS_MAX_IMAGES][MaxItemNameLength], BootName[MaxItemNameLength + sizeof GEOS_COPY_TAG] = "";
-   uint8_t Count;
+   uint8_t Count, Used = 0;
    bool BootDiskFound = false;
 
    if (Launcher->Machine == GeosC128 && !HostIsC128())
@@ -332,12 +338,16 @@ FLASHMEM bool LaunchGeos(const struct GeosLauncher *Launcher, StructMenuItem *It
       return false;
    }
    Count = GeosListImages(Launcher, Names);
-   for (uint8_t i = 0; i < Count && !*BootName; i++) BootDiskFound |= GeosSetUpImage(Launcher, Names[i], BootName);
+   for (uint8_t i = 0; i < Count && !*BootName; i++)
+   {
+      BootDiskFound |= GeosSetUpImage(Launcher, Names[i], BootName);
+      Used = i;
+   }
    if (!BootDiskFound)
    {
       SendMsgPrintfln(PSTR("Copy your %s boot disk image\r\n(.D81) to %s\r\non the SD card, then select this again."),
                       Launcher->Title, Launcher->Folder);
       return false;
    }
-   return *BootName && GeosStart(Launcher, BootName, Item);
+   return *BootName && GeosStart(Launcher, BootName, Names[Used], Item);
 }

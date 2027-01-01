@@ -20,6 +20,7 @@
 
 //IO Handler for TeensyROM
 
+#include "../ClockDate.h"
 #include "../MenuItemName.h"
 
 void IO1Hndlr_TeensyROM(uint8_t Address, bool R_Wn);
@@ -52,8 +53,12 @@ char SerialStringBuf[MaxPathLength+6] = "err"; // used for message passing to C6
 volatile uint8_t doReset = true;
 const unsigned char *HIROM_Image = NULL;
 const unsigned char *LOROM_Image = NULL;
-volatile uint8_t eepDataToWrite;
-volatile uint16_t eepAddrToWrite;
+volatile uint8_t MirrorRegToSave; //the IO1 register whose byte rsWriteEEPROM stores
+#ifndef MinimumBuild
+volatile uint8_t MultiIORequest;    //wRegMultiIOToggle's row (RegMultiIORows), for MultiIOChange() (IOH_MultiIO.c)
+char MultiIODescr[IOS_DescribeSize] = "";   //rsstMultiIO
+void MultiIOLoadSaved();            //IOH_MultiIO.c
+#endif
 StructMenuItem *MenuSource;
 uint16_t SelItemFullIdx = 0;  //logical full index into menu for selected item
 uint16_t NumItemsFull;  //Num Items in Current Menu
@@ -545,8 +550,11 @@ void M2SOnPitchChange(uint8_t channel, int pitch)
 FLASHMEM void InitHndlr_TeensyROM()
 {
    IO1[rwRegNextIOHndlr] = EEPROM.read(eepAdNextIOHndlr);  //in case it was over-ridden by .crt
+#ifndef MinimumBuild
+   MultiIOLoadSaved();  //and the Multi IO set, in case a program launch changed it (MultiIO_Remap)
+#endif
    //MIDI handlers for MIDI2SID:
-   if(IO1[rwRegMIDISettings] & rMIDISetNoteOffOnEn)
+   if(SettingGet(stgMIDINoteOnOff))
    {
       usbHostMIDI.setHandleNoteOff      (M2SOnNoteOff);             // 8x
       usbDevMIDI.setHandleNoteOff       (M2SOnNoteOff);             // 8x
@@ -555,12 +563,12 @@ FLASHMEM void InitHndlr_TeensyROM()
    }
 
    //These are for debug only, only note on/off is actually used
-   if(IO1[rwRegMIDISettings] & rMIDISetControlChangeEn)
+   if(SettingGet(stgMIDIControlChange))
    {
       usbHostMIDI.setHandleControlChange(M2SOnControlChange);       // Bx
       usbDevMIDI.setHandleControlChange (M2SOnControlChange);       // Bx
    }
-   if(IO1[rwRegMIDISettings] & rMIDISetPitchChangeEn)
+   if(SettingGet(stgMIDIPitchBend))
    {
       usbHostMIDI.setHandlePitchChange  (M2SOnPitchChange);         // Ex
       usbDevMIDI.setHandlePitchChange   (M2SOnPitchChange);         // Ex
@@ -720,64 +728,35 @@ void IO1Hndlr_TeensyROM(uint8_t Address, bool R_Wn)
             IO1[rRegNumItemsOnPage] = (NumItemsFull > Data*MaxItemsPerPage ? MaxItemsPerPage : NumItemsFull-(Data-1)*MaxItemsPerPage);
             break;
          case rwRegNextIOHndlr:
+#ifdef MinimumBuild
             if (Data & 0x80) Data = LastSelectableIOH; //wrap around to last item if negative
             else if (Data > LastSelectableIOH) Data = 0; //wrap around to first item if above max
-            IO1[rwRegNextIOHndlr]= Data;
-            eepAddrToWrite = eepAdNextIOHndlr;
-            eepDataToWrite = Data;
+#else
+            //a/A step one entry of the list (None and Multi IO: Special IO Off / On) and wrap; other values are set as they are
+            Data = IOS_Step(IO1[rwRegNextIOHndlr], Data, LastSelectableIOH);
+#endif
+            //fall through
+         case rwRegMIDISettings:
+         case rwRegMIDISettings2:
+         case rwRegPwrUpDefaults:
+         case rwRegPwrUpDefaults2:
+         case rwRegPwrUpDefaults3:
+         case rwRegMultiIOCfg2:
+         case rwRegTimezone:
+         case rwRegColorRefStart ... (rwRegColorRefStart+NumColorRefs-1):
+            IO1[Address]= Data;
+            MirrorRegToSave = Address;
             IO1[rwRegStatus] = rsWriteEEPROM; //work this in the main code
             break;
+#ifndef MinimumBuild
+         case wRegMultiIOToggle: //step one row of the Multi IO set (worked in the main code: the IO map check is too slow here)
+            MultiIORequest = Data;
+            IO1[rwRegStatus] = rsMultiIOChange;
+            break;
+#endif
          case rWRegCurrMenuWAIT:
             IO1[rWRegCurrMenuWAIT]=Data;
             IO1[rwRegStatus] = rsChangeMenu; //work this in the main code
-            break;
-         case rwRegMIDISettings:
-            IO1[rwRegMIDISettings]= Data;
-            eepAddrToWrite = eepAdMIDISettings;
-            eepDataToWrite = Data;
-            IO1[rwRegStatus] = rsWriteEEPROM; //work this in the main code
-            break;
-         case rwRegMIDISettings2:
-            IO1[rwRegMIDISettings2]= Data;
-            eepAddrToWrite = eepAdMIDISettings2;
-            eepDataToWrite = Data;
-            IO1[rwRegStatus] = rsWriteEEPROM; //work this in the main code
-            break;
-         case rwRegPwrUpDefaults:
-            IO1[rwRegPwrUpDefaults]= Data;
-            eepAddrToWrite = eepAdPwrUpDefaults;
-            eepDataToWrite = Data;
-            IO1[rwRegStatus] = rsWriteEEPROM; //work this in the main code
-            break;
-         case rwRegPwrUpDefaults2:
-            IO1[rwRegPwrUpDefaults2]= Data;
-            eepAddrToWrite = eepAdPwrUpDefaults2;
-            eepDataToWrite = Data;
-            IO1[rwRegStatus] = rsWriteEEPROM; //work this in the main code
-            break;
-         case rwRegPwrUpDefaults3:
-            IO1[rwRegPwrUpDefaults3]= Data;
-            eepAddrToWrite = eepAdPwrUpDefaults3;
-            eepDataToWrite = Data;
-            IO1[rwRegStatus] = rsWriteEEPROM; //work this in the main code
-            break;
-         case rwRegMultiIOCfg2:
-            IO1[rwRegMultiIOCfg2]= Data;
-            eepAddrToWrite = eepAdMultiIOCfg2;
-            eepDataToWrite = Data;
-            IO1[rwRegStatus] = rsWriteEEPROM; //work this in the main code
-            break;
-         case rwRegTimezone:
-            IO1[rwRegTimezone]= Data;
-            eepAddrToWrite = eepAdTimezone;
-            eepDataToWrite = Data;
-            IO1[rwRegStatus] = rsWriteEEPROM; //work this in the main code
-            break;
-         case rwRegColorRefStart ... (rwRegColorRefStart+NumColorRefs-1):
-            IO1[Address]= Data;
-            eepAddrToWrite = Address-rwRegColorRefStart +eepAdColorRefStart;
-            eepDataToWrite = Data;
-            IO1[rwRegStatus] = rsWriteEEPROM; //work this in the main code
             break;
          case wRegSearchLetterWAIT:
             IO1[wRegSearchLetterWAIT] = Data;
@@ -843,6 +822,12 @@ void IO1Hndlr_TeensyROM(uint8_t Address, bool R_Wn)
                      IOHandler[NextIOH]->Name : (char*)"?IOH";
                }
                   break;
+#ifndef MinimumBuild
+               case rsstMultiIO: //built in the main code whenever the set changes (MultiIOShowSet, IOH_MultiIO.c); a/A changes On / Off alone
+                  IOS_PutOnOff(MultiIODescr, IO1[rwRegNextIOHndlr] == IOH_MultiIO);
+                  ptrSerialString = MultiIODescr;
+                  break;
+#endif
                case rsstSerialStringBuf:
                   //assumes SerialStringBuf built first...(FWUpd msg or BuildInfo)
                   ptrSerialString = SerialStringBuf;
@@ -1025,11 +1010,15 @@ void IO1Hndlr_TeensyROM(uint8_t Address, bool R_Wn)
                case rCtlOpenInHostWAIT:
                   IO1[rwRegStatus] = rsOpenInHost; //work this in the main code
                   break;
+               case rCtlMakeRTCDateStrWAIT:
+                  IO1[rwRegStatus] = rsMakeRTCDateStr; //work this in the main code
+                  break;
                case rCtlMakeStrWAIT_First ... rCtlMakeStrWAIT_Last:
                   IO1[wRegControl] = Data; //preserve for later use
                   IO1[rwRegStatus] = rsMakeFilenameStr; //work this in the main code
                   break;
                case rCtlRTCAdjWAIT_First...rCtlRTCAdjWAIT_Last:
+               case rCtlRTCDateAdjWAIT_First...rCtlRTCDateAdjWAIT_Last:
                   IO1[wRegControl] = Data; //preserve for later use
                   IO1[rwRegStatus] = rsRTCAdjust; //work this in the main code
                   break;

@@ -130,7 +130,7 @@ FLASHMEM void C64TODfromRTC()
    //else IO1[rRegLastHourBCD] =DecToBCD(secsSince1970); //default to AM (bit 7 == 0)
 
    //better, uses existing code...
-   int8_t tz = (int8_t)IO1[rwRegTimezone]; //time zone to signed
+   int8_t tz = SettingGet(stgTimezone);
    time_t t = Teensy3Clock.get() + (int16_t)tz*30*60; //read the RTC time, offset timezone (sign extended, 30 min increments)
    tmElements_t tm;  // time elements
    breakTime(t, tm); // break seconds down to elements
@@ -144,11 +144,19 @@ FLASHMEM void C64TODfromRTC()
    Printf_dbg ("TOD Time: %02x:%02x:%02x %sm\n", (IO1[rRegLastHourBCD] & 0x7f) , IO1[rRegLastMinBCD], IO1[rRegLastSecBCD], (IO1[rRegLastHourBCD] & 0x80) ? "p" : "a");
 }
 
+FLASHMEM time_t TimezoneSecs()
+{
+   return (int8_t)IO1[rwRegTimezone] * 30 * 60;
+}
+
+//Without this, GCC turns the switch into lookup tables in DTCM
+__attribute__((optimize("no-tree-switch-conversion")))
 FLASHMEM void RTCAdjust()
 {
    //Adjust RTC up/down manually
 
    time_t adj = 0; //default to no adjustment
+   int Months = 0;
 
    switch (IO1[wRegControl])
    {
@@ -170,17 +178,36 @@ FLASHMEM void RTCAdjust()
       case rCtlRTCAdj_Sec_Dn_WAIT:
          adj = -1;
          break;
+      case rCtlRTCAdj_Year_Up_WAIT:
+         Months = 12;
+         break;
+      case rCtlRTCAdj_Year_Dn_WAIT:
+         Months = -12;
+         break;
+      case rCtlRTCAdj_Mon_Up_WAIT:
+         Months = 1;
+         break;
+      case rCtlRTCAdj_Mon_Dn_WAIT:
+         Months = -1;
+         break;
+      case rCtlRTCAdj_Day_Up_WAIT:
+         adj = SECS_PER_DAY;
+         break;
+      case rCtlRTCAdj_Day_Dn_WAIT:
+         adj = -SECS_PER_DAY;
+         break;
    }
 
    time_t t = Teensy3Clock.get() + adj; //read the RTC time, add adjustment
+   if (Months) t = ShiftMonths(t + TimezoneSecs(), Months) - TimezoneSecs();
    Teensy3Clock.set(t); // set the RTC
    C64TODfromRTC(); //also update IO1 current time regs
 }
 
 FLASHMEM void WriteEEPROM()
 {
-   Printf_dbg("Wrote $%02x to EEP addr %d\n", eepDataToWrite, eepAddrToWrite);
-   EEPROM.write(eepAddrToWrite, eepDataToWrite);
+   Printf_dbg("Saving IO1 reg %d = $%02x\n", MirrorRegToSave, IO1[MirrorRegToSave]);
+   SettingsSaveMirror(MirrorRegToSave);
 }
 
 //A handler whose string the C64 reads through the pre-selected contract ends here: what
@@ -190,7 +217,7 @@ FLASHMEM void WriteEEPROM()
 //One copy, because the two lines are the contract rather than an implementation detail
 //of any one handler.
 //
-//All three handlers behind an rCtlMake*StrWAIT call it, and in none of them is it
+//Every handler behind an rCtlMake*StrWAIT calls it, and in none of them is it
 //defense in depth for a hypothetical future caller -- it is what the caller on the other
 //side of the wait is already relying on.  Pg_InfoOther.asm used to open-code the select
 //for the build info row, exactly as Pg_InstalledExt.asm did for MakeExtHostStr; both
@@ -254,6 +281,26 @@ FLASHMEM void RTCBackupCheck()
    arm_dcache_flush((void *)&RTCBackupRAMWord, sizeof(uint32_t)); //RAM2 is cached, and a reset drops what has not been written through
 }
 
+//Without a battery the clock restarts in 2019 at every power-on.
+//After RTCBackupCheck, which knows a lost backup by that date.
+FLASHMEM void RTCSetMinimumDate()
+{
+   time_t Clock = Teensy3Clock.get();
+   time_t Earliest = NoEarlierThanBuild(Clock, BuildDateMidnight(__DATE__));
+   if (Earliest != Clock) Teensy3Clock.set(Earliest);
+}
+
+FLASHMEM void MakeRTCDateStr()
+{
+   //The Settings page redraws the date when its clock's AM/PM differs from this read's.
+   //Read before the date: midnight in between then redraws it, not leaves it a day old.
+   C64TODfromRTC();
+   tmElements_t tm;
+   breakTime(Teensy3Clock.get() + TimezoneSecs(), tm);
+   snprintf(SerialStringBuf, sizeof SerialStringBuf, PSTR("%04d-%02d-%02d"), tmYearToCalendar(tm.Year), tm.Month, tm.Day);
+   SelectSerialStringBuf();
+}
+
 //Builds into the caller's buffer.  The C64 reads SerialStringBuf one byte per access
 //from the ISR -- directory names are copied into it for that -- so a caller reached
 //from USB, asynchronously to the C64, must not build there: VersionInfoToken did, and a
@@ -290,8 +337,6 @@ FLASHMEM void MakeIPSSBfromEEPAddr(uint32_t EEPAddress)
 FLASHMEM void MakeFilenameStr()
 {
    //Get filename/value from EEPROM (selected in IO1[wRegControl])
-   uint16_t invalU16;
-
    switch (IO1[wRegControl])
    {
       case rCtlMakeKernalStrWAIT:
@@ -327,16 +372,14 @@ FLASHMEM void MakeFilenameStr()
       }
          break;
       case rCtlMakeEthIPAcqTypeWAIT:
-         if (EEPROM.read(eepAdDHCPEnabled)) sprintf(SerialStringBuf, "DHCP");
+         if (SettingGet(stgDHCP)) sprintf(SerialStringBuf, "DHCP");
          else sprintf(SerialStringBuf, "Static");
          break;
       case rCtlMakeEthDHCPTOWAIT:
-         EEPROM.get(eepAdDHCPTimeout, invalU16);
-         sprintf(SerialStringBuf, "%dmS", invalU16);
+         sprintf(SerialStringBuf, "%dmS", (int)SettingGet(stgDHCPTimeout));
          break;
       case rCtlMakeEthDHCPRespTOWAIT:
-         EEPROM.get(eepAdDHCPRespTO, invalU16);
-         sprintf(SerialStringBuf, "%dmS", invalU16);
+         sprintf(SerialStringBuf, "%dmS", (int)SettingGet(stgDHCPResponseTimeout));
          break;
       case rCtlMakeEthStatIPWAIT:
          MakeIPSSBfromEEPAddr(eepAdMyIP);
@@ -614,8 +657,10 @@ FLASHMEM void KERNALPreStart()
       //Serial.println("IO Handler set by Teensy Menu\n");
       NextIOHndlr = MenuSource[SelItemFullIdx].IOHndlrAssoc;
    }
+   NextIOHndlr = MultiIO_Remap(NextIOHndlr);   //a menu program's Multi IO set, with the default's Kernal Replace (IOH_MultiIO.c)
 
-   if (NextIOHndlr == IOH_KernalReplace)
+   if (NextIOHndlr == IOH_KernalReplace
+       || (NextIOHndlr == IOH_MultiIO && (MultiIOMask & mioKernalReplace)))   //Kernal Replace in the Multi IO set
    {
       InitHndlr_KERNALReplace_PreStart(); //separate function so it doesn't get called twice
       //Serial.println("Bye from KERNALPreStart");
@@ -750,7 +795,7 @@ FLASHMEM void SetAutoLaunch()
       return;
    }
 
-   SendMsgPrintfln("Auto Launch file updated\r  * Currently %sabled\r  * See Settings menu to enable/disable\r", ((EEPROM.read(eepAdPwrUpDefaults2) & rpud2TRAutoLaunch) ? "En":"Dis"));
+   SendMsgPrintfln("Auto Launch file updated\r  * Currently %sabled\r  * See Settings menu to enable/disable\r", (SettingGet(stgAutolaunch) ? "En":"Dis"));
 
    EEPwriteStr(eepAdAutolaunchName, PathMsg);  //set autolaunch filename in EEPROM:
 
@@ -758,8 +803,7 @@ FLASHMEM void SetAutoLaunch()
 
 FLASHMEM void ClearAutoLaunch()
 {  //no longer used (old settings menu)
-   uint newval = EEPROM.read(eepAdPwrUpDefaults2) & ~rpud2TRAutoLaunch;  //disable auto Launch
-   EEPROM.write(eepAdPwrUpDefaults2, newval);
+   SettingSet(stgAutolaunch, false);
 }
 
 FLASHMEM void SetBackgroundSID()
@@ -1575,6 +1619,12 @@ FLASHMEM void PlaySidInHost()
    SendMsgPrintfln(PSTR("Return plays it in the built-in player"));
 }
 
+#ifdef MinimumBuild
+FLASHMEM void MultiIOChange() {}   //no Multi IO in the minimal build
+#else
+void MultiIOChange();   //IOH_MultiIO.c: step a row of the Multi IO set to its next setting (wRegMultiIOToggle)
+#endif
+
 //Unsized so the static_assert below can compare its length against rsNumStatusTypes
 void (*StatusFunction[])() = //match RegStatusTypes order
 {
@@ -1616,6 +1666,8 @@ void (*StatusFunction[])() = //match RegStatusTypes order
    &DeleteFileCheck,     // rsDeleteFileCheck
    &DeleteSelectedFile,  // rsDeleteFile
    &PlaySidInHost,       // rsOpenInHost
+   &MakeRTCDateStr,      // rsMakeRTCDateStr
+   &MultiIOChange,       // rsMultiIOChange
 };
 static_assert(sizeof(StatusFunction) / sizeof(StatusFunction[0]) == rsNumStatusTypes,
               "StatusFunction[] / RegStatusTypes count mismatch");

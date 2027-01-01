@@ -10,7 +10,7 @@
 ## Starting GEOS 128
 1. Put your GEOS 128 boot disk image in `/GEOS128` on the SD card. See [SD card setup](#sd-card-setup).
 2. Plug a USB mouse into the TeensyROM's USB host port.
-3. On a TR+, set Special IO to `512KB REU` or `REU+USB Mouse/Disk` if you want the REU. See [RAM expansion](#ram-expansion-georam-or-reu).
+3. Special IO doesn't matter: a TR+ starts it with the REU, a TR with GeoRAM. See [RAM expansion](#ram-expansion-georam-or-reu).
 4. In the main menu, press `F1` (Teensy Memory), open **Utilities**, and select **GEOS 128 +C128**.
    * The C128 restarts in 128 mode and GEOS 128 starts from your boot disk.
    * GEOS 128 starts in 40 or 80 columns according to the 40/80 DISPLAY key, as it does from a disk drive, and can switch from its own menu.
@@ -33,22 +33,22 @@
 * To start over from your original, delete the `-TR` copy. The next launch makes a new one.
 
 ## RAM expansion: GeoRAM or REU
-GEOS 128 runs beside one of two RAM expansions, chosen by the **Special IO** setting in the Settings menu (`F8`). Either one also carries the TeensyROM's USB mouse and disk, so no other Special IO is needed. See [Selecting and associating Special IO](General_Usage.md#selecting-and-associating-special-io).
+GEOS 128 runs beside one of two RAM expansions, chosen by the board, whatever the **Special IO** setting in the Settings menu (`F8`) is. Either one also carries the TeensyROM's USB mouse and disk, so no other Special IO is needed. See [Selecting and associating Special IO](General_Usage.md#selecting-and-associating-special-io).
 
-| Special IO | RAM expansion | Boards |
-|--|--|--|
-| `512KB REU` or `REU+USB Mouse/Disk` | REU | TR+ only |
-| anything else | GeoRAM | TR and TR+ |
+| Board | RAM expansion |
+|--|--|
+| TR+ | REU, as `REU+USB Mouse/Disk` |
+| TR | GeoRAM |
 
-### REU (recommended on a TR+)
-* Set Special IO to `512KB REU` or `REU+USB Mouse/Disk`, then select GEOS 128. Both give GEOS the same thing: with `512KB REU`, the launch starts `REU+USB Mouse/Disk` and leaves your setting as it is.
+### REU (TR+)
+* Select GEOS 128: on a TR+ it starts with `REU+USB Mouse/Disk`, and Special IO stays as you set it for everything else.
 * GEOS's own `128 CONFIGURE` runs at start-up, finds the REU (128K to 512K, as much as fits, unless **TR+ REU Size** in the TeensyROM settings sets another size) and sets it up as GEOS does a Commodore REU of that size. GEOS knows only the REU as a RAM expansion, so this is the way to give it one.
 * At launch, the TeensyROM loads the REU pre-load/save image into the REU. Choose that file with `<Shift-R>` in the file browser; the Settings menu shows the current one. If the file is not there, the REU starts empty.
 * To save the REU to a new, numbered file beside that one, press and release the Alt button (to the left of the menu button).
 * With an `(SD)` REU size, that file is the REU itself if it is on the SD card, and changes as GEOS runs: see [REU size, and REUs larger than RAM](REU_SD.md#on-the-sd-card).
 
-### GeoRAM
-* With any other Special IO setting, GEOS 128 runs with GeoRAM (128K to 512K, as much as fits).
+### GeoRAM (TR)
+* On a TR, which has no REU, GEOS 128 runs with GeoRAM (128K to 512K, as much as fits).
 * At launch, the TeensyROM loads `SD:/georam.ram` into GeoRAM.
 * **(TR+ only)** To save GeoRAM, press and release the Alt button.
   * The contents are written to `georam.ram` on the SD card, and the LED flashes for about 1.5 seconds once the save is done.
@@ -58,7 +58,9 @@ GEOS 128 runs beside one of two RAM expansions, chosen by the **Special IO** set
 
 ### Either way
 * `128 CONFIGURE` is set up in the `-TR` copy to find the TeensyROM as drive A.
-  * At start-up it finds no other drive. A disk drive on the serial bus (such as a 1571 at device 9) has to be set up again in `128 CONFIGURE` after each boot; saving the configuration does not keep it.
+  * At start-up it looks for a 1541, 1571 or 1581 on the serial bus as device 9 and sets it up as drive B, and with an REU, device 10 as drive C (the desktop shows drive C only when there is a drive B). Turn the drives on before starting GEOS.
+  * The TeensyROM starts as drive A. GEOS does not see a drive on the serial bus that is set to device 8.
+  * A `-TR` copy made by firmware 0.9.1 is brought up to date the next time it starts, which needs the original disk image still in the folder and 12 free blocks in the copy. Until then, a 1581 added as drive B shows the TeensyROM's disk again: do not format it or copy to it.
 * Other configuration programs on the disk are kept from running at start-up, since they look for a disk drive.
 
 ## Date and time

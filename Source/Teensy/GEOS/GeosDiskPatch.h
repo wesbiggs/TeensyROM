@@ -39,7 +39,7 @@ enum GeosSlot
    SlotBlocks    = 30,
 };
 
-struct GeosDate { uint8_t Year, Month, Day, Hour, Minute; };
+struct GeosDate { uint8_t Year, Month, Day, Hour, Minute, Second; };
 
 // A GEOS version the TR sets up: its boot disk's DeskTop and the input driver the TR adds
 struct GeosTarget
@@ -55,6 +55,8 @@ struct GeosTarget
    uint8_t ClockRunCount;
    uint16_t ResetKey;      // where the boot file holds the C128's reset key, or 0
    const char *ConfigureName;
+   const struct GeosCodeRun *ConfigureRuns;
+   uint8_t ConfigureRunCount;
 };
 
 struct GeosBootDisk { bool HasDeskTop, HasDriver; };
