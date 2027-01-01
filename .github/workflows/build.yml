@@ -104,12 +104,7 @@ jobs:
           # instead of growing with every past revision.
           evict-old-files: job
 
-      # personal/all-in: reSID 0.16 (GPL-2.0-or-later) is fetched at a pinned commit, never committed;
-      # WriteSnoop.ino builds the SID emulator in when Source/Teensy/src/reSID/ is there, which makes
-      # the images GPL-2.0-or-later as a whole.
-      - name: Fetch reSID
-        run: python3 tools/snoop/fetch_resid.py --tree .
-
+      # personal/all-in: the tag puts '-all' on the version string and the output names
       - name: Build ${{ matrix.target }}
         run: npm run build:${{ matrix.target }} -- --tag all ${{ env.USE_CCACHE == 'true' && '--ccache' || '' }}
 
