@@ -3,7 +3,7 @@
 // shows it as Special IO On / Off (key a). The set is two bytes in EEPROM (eepAdMultiIOMask1, eepAdMultiIOMask2: MIDI, SwiftLink,
 // REU, GeoRAM, USB Mouse, Debug, Kernal Replace, USB Keyboard Out, see RegMultiIOBits; TDrive's bit is reserved), its settings two
 // more (eepAdMultiIOCfg1, eepAdMultiIOCfg2: the MIDI type, SwiftLink's browser, the REU / GeoRAM size, untested sets allowed). The
-// settings page steps each service (keys h-p, RegMultiIORows). MultiIOMask holds the running set (IOS_Run).
+// settings page steps each service (keys b-i and q, RegMultiIORows). MultiIOMask holds the running set (IOS_Run).
 //
 // At start the handler builds a table of which service answers each IO1 and IO2 register from the IO map in IOServices.h (the
 // same map that decides on the settings page which sets fit), then the IO handlers below pass each access on to that service's
@@ -188,8 +188,8 @@ FLASHMEM static void MIO_MboxService()
 #ifdef Fab04_REU
 // With the REU in the set, its eleven registers go straight to its handler, called by name, before anything else is looked at;
 // only the rest of IO2 (its repeats, the mouse, the keyboard, the descriptor) goes through the table. So the REU's own reads cost
-// the same with other services in IO2 as alone, as on main, where REU+USB Mouse/Disk answers the mouse from the REU's unused
-// registers (Travis, Dec 22 2026: the table step cost SwiftLink about 28 ns on his #14). Fn: IO2Hndlr_REU, or
+// the same with other services in IO2 as alone, as REU+USB Mouse/Disk answers the mouse from the REU's unused registers (a
+// table step measured about 28 ns for SwiftLink). Fn: IO2Hndlr_REU, or
 // IO2Hndlr_SnoopREU beside a KERNAL that owns the bus snoop (REUSnoopShare.c).
 template <MIOAccessFn Fn>
 FASTRUN void IO2Hndlr_MultiIOREUFirst(uint8_t Address, bool R_Wn)
@@ -210,10 +210,10 @@ FASTRUN static void MIO_MouseIO(uint8_t Address, bool R_Wn)
 
 FLASHMEM static void MultiIOPrintSet(const char *Lead, IOSMask Mask, IOSCfg Cfg)
 {
-   Serial.printf("%s $%03x:", Lead, Mask);
-   for (uint8_t s = 0; s < IOS_NumServices; s++) if (Mask & (1u << s)) Serial.printf(" %s", IOSServices[s].Label);
-   if (Mask & mioMIDI) Serial.printf(" (MIDI %s)", IOSSettings[IOS_RowSetting(Mask, Cfg, mrowMIDI)].Label);
-   if (Cfg & miocRAMSizeMask) Serial.printf(" (RAM size %u)", (Cfg & miocRAMSizeMask) >> miocRAMSizeShift);
+   Serial.printf(PSTR("%s $%03x:"), Lead, Mask);
+   for (uint8_t s = 0; s < IOS_NumServices; s++) if (Mask & (1u << s)) Serial.printf(PSTR(" %s"), IOSServices[s].Label);
+   if (Mask & mioMIDI) Serial.printf(PSTR(" (MIDI %s)"), IOSSettings[IOS_RowSetting(Mask, Cfg, mrowMIDI)].Label);
+   if (Cfg & miocRAMSizeMask) Serial.printf(PSTR(" (RAM size %u)"), (Cfg & miocRAMSizeMask) >> miocRAMSizeShift);
    Serial.println();
 }
 
@@ -231,10 +231,10 @@ FLASHMEM void InitHndlr_MultiIO()
    if (!IOS_Fits(Mask, Cfg) || !IOS_Map(Mask, Cfg, MIO_Own1, MIO_Own2))
    {  // only a set the settings page refused gets here (edited EEPROM, another build's bits): run none of it
       for (uint16_t a = 0; a < 256; a++) MIO_Own1[a] = MIO_Own2[a] = IOS_Free;
-      MultiIOPrintSet("Multi IO: this set doesn't fit, nothing runs", Mask, Cfg);
+      MultiIOPrintSet(PSTR("Multi IO: this set doesn't fit, nothing runs"), Mask, Cfg);
       return;
    }
-   MultiIOPrintSet("Multi IO", Mask, Cfg);
+   MultiIOPrintSet(PSTR("Multi IO"), Mask, Cfg);
 
    if (Mask & mioMIDI)
    {
@@ -300,24 +300,24 @@ FLASHMEM void InitHndlr_MultiIO()
       const uint8_t d1 = IOS_Direct(MIO_Own1, IOSD_IO1);
       const uint8_t d2 = IOS_Direct(MIO_Own2, IOSD_IO2);
       if (d1 != IOS_Table) IOHndlr_MultiIO.IO1Hndlr = (d1 == IOS_Free) ? NULL : MIO_IO1Fn[d1];
-      const char *IO2How = "by table";
+      const char *IO2How = PSTR("by table");
 #ifdef Fab04_REU
       if (Mask & mioREU)
       {  // alone in IO2 or not: its registers first (IO2Hndlr_MultiIOREUFirst)
          IOHndlr_MultiIO.IO2Hndlr = (Mask & mioKernalReplace) ? &IO2Hndlr_MultiIOREUFirst<&IO2Hndlr_SnoopREU>
                                                               : &IO2Hndlr_MultiIOREUFirst<&IO2Hndlr_REU>;
-         IO2How = "the REU's registers first, the rest by table";
+         IO2How = PSTR("the REU's registers first, the rest by table");
       }
       else
 #endif
-      if (d2 == IOS_Free) { IOHndlr_MultiIO.IO2Hndlr = &MIO_DescIO; IO2How = "the descriptor alone"; }
+      if (d2 == IOS_Free) { IOHndlr_MultiIO.IO2Hndlr = &MIO_DescIO; IO2How = PSTR("the descriptor alone"); }
       else if (d2 != IOS_Table)
       {  // its handler, past one compare for the descriptor's six addresses
          MIO_IO2Sole = MIO_IO2Fn[d2];
          IOHndlr_MultiIO.IO2Hndlr = &IO2Hndlr_MultiIODesc;
-         IO2How = "direct, past the descriptor";
+         IO2How = PSTR("direct, past the descriptor");
       }
-      Serial.printf("Multi IO: IO1 %s, IO2 %s\n", d1 == IOS_Table ? "by table" : "direct", IO2How);
+      Serial.printf(PSTR("Multi IO: IO1 %s, IO2 %s\n"), d1 == IOS_Table ? PSTR("by table") : PSTR("direct"), IO2How);
    }
    MIO_Running = Mask;
 }
@@ -377,7 +377,7 @@ FLASHMEM void MultiIOChange()
       EEPROM.write(eepAdMultiIOCfg1, (uint8_t)Cfg);
       EEPROM.write(eepAdMultiIOCfg2, (uint8_t)(Cfg >> 8));
       IO1[rwRegMultiIOCfg2] = (uint8_t)(Cfg >> 8);   // the REU size row writes this register back whole: keep its copy current
-      MultiIOPrintSet("Multi IO set", IOS_Run(Mask, Cfg), Cfg);
+      MultiIOPrintSet(PSTR("Multi IO set"), IOS_Run(Mask, Cfg), Cfg);
    }
    MultiIOMask = IOS_Run(Mask, Cfg);
    MultiIOCfg = Cfg;

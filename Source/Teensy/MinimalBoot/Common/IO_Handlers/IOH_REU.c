@@ -47,7 +47,7 @@
 #endif
 
 void IO2Hndlr_REU(uint8_t Address, bool R_Wn);  
-static bool REUUnusedReadFF = false;   // Multi IO with the mouse page in IO1: answer like "REU+USB Mouse/Disk" (IOH_MultiIO.c)
+static bool REUUnusedReadFF = false;   // Multi IO with the USB mouse in the set: unused registers read $FF, as "REU+USB Mouse/Disk" (IOH_MultiIO.c)
 void PollingHndlr_REU();                           
 void InitHndlr_REU();                           
 
@@ -500,7 +500,7 @@ FLASHMEM void SpecialBtn_REU(bool Up_nDn)
 FLASHMEM void InitHndlr_REU()
 {
    FreeREU(); // free reu memory
-   REUUnusedReadFF = false;   // Multi IO sets it after this when its mouse page is in IO1
+   REUUnusedReadFF = false;   // Multi IO sets it after this when the USB mouse is in its set
    PendingfBusSnoop = NULL; //not fBusSnoop directly -- may race a pending PRG-load handshake, see HandshakeSnoop
    //set reg defaults:
    uint8_t REURegsInit[REUReg_NumRegs]={0x10, 0x10, 0x00, 0x00, 0x00, 0x00, 0xf8, 0xff, 0xff, 0x1f, 0x3f};

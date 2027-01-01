@@ -193,7 +193,7 @@ enum RegMultiIOBits  // eepAdMultiIOMask1 (bits 0-7) and eepAdMultiIOMask2 (bits
    mioREU              = 0x0004, // REU (TR+ only), of the size in eepAdMultiIOCfg2
    mioGeoRAM           = 0x0008, // GeoRAM, of the size in eepAdMultiIOCfg2
    mioUSBMouse         = 0x0010, // USB mouse in (alone: the TR block device is GEOS's, see GeosIOHandler)
-   mioTDrive           = 0x0020, // TDrive (reserved; no board runs it on this branch): its KERNAL on a TR+ C64, the agent otherwise or with miocTDriveAgent (IOS_Run)
+   mioTDrive           = 0x0020, // TDrive (reserved: no board runs it yet): its KERNAL on a TR+ C64, the agent otherwise or with miocTDriveAgent (IOS_Run)
    //                    0x00C0  reserved
    mioDebug            = 0x0100, // Debug: logs IO1/IO2 accesses, and incoming MIDI while MIDI is off
    mioKernalReplace    = 0x0200, // Kernal Replace, the <Shift-K> file (TR+ only; TDrive would run as the agent beside it)
@@ -215,8 +215,8 @@ enum RegMultiIOCfgMasks  // eepAdMultiIOCfg1 (bits 0-7) and eepAdMultiIOCfg2 (bi
    miocTDriveDMA       = 0x0040,     //    DMA (when ready; nothing reads it yet)
    miocRAMSizeMask     = 0x0F00,     // REU / GeoRAM size: 0 autosize (what RAM the rest of the set leaves), 7-14 (0x0700-0x0E00)
    miocRAMSizeShift    = 8,          //    128 KB-16 MB, 2^(10+value) bytes; 1-6 and 15 unused
-   miocAllowUntested   = 0x8000,     // offer and run sets that fit but no one has tested on hardware (IOS_Allowed); Wes's layout
-   //                                   leaves this no bit yet, so it sits in the top bit of eepAdMultiIOCfg2 for now
+   miocAllowUntested   = 0x8000,     // offer and run sets that fit but no one has tested on hardware (IOS_Allowed); the top bit of
+   //                                   eepAdMultiIOCfg2, beside the REU / GeoRAM size
 };
 
 enum RegMultiIORows  // wRegMultiIOToggle: the rows of the settings page; its keys are in Pg_TRSettings.asm MultiIOKeyRows (IOServices.h IOSRows)
@@ -294,7 +294,7 @@ enum RegMultiIOCfg2Masks
    rmio2RAMSizeMin     =          7, // 128K; 1-6 and 15 are unused, and read as 0
    rmio2RAMSizeMaxRAM  =          9, // 512K, the most kept in RAM and the most GeoRAM can have; above it the REU is on the SD card
    rmio2RAMSizeMax     =         14, // 16M
-                                     // bits 7:4 unused
+                                     // bits 6:4 unused; bit 7 is the Multi IO set's miocAllowUntested (key r)
 };
 
 enum RegMIDISettingsMasks

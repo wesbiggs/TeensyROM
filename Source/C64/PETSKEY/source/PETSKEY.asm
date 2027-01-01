@@ -1695,8 +1695,8 @@ msg_no_io:
    !byte C_LTRED
    !pet "No USB Keyboard Out at $DF0B.", C_RETURN, C_WHITE
    !pet "Start PETSKEY from the TeensyROM menu,", C_RETURN
-   !pet "or set Special IO to USB Keyboard Out", C_RETURN
-   !pet "and load it again.", C_RETURN, 0
+   !pet "or turn Special IO and USB Keyboard", C_RETURN
+   !pet "Out on in Settings, and load it again.", C_RETURN, 0
 
 ; on-screen (the font is ASCII)
 title64:     !text "PETSKEY - C64 KEYBOARD", 0

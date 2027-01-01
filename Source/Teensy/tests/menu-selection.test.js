@@ -46,7 +46,7 @@ test('GEOS starts under the handler the launch pointed its boot ROM at, not the 
 });
 
 test('GEOS gets the REU with the TR\'s registers on a TR+ whatever Special IO is set to, and GeoRAM on a TR', () => {
-  // Multi IO (Wes, Dec 12 2026, per Kelly): the REU whenever it can run, so GeoRAM is for the TR only
+  // the REU whenever it can run, so GEOS gets GeoRAM on the TR only
   const launcher = blankComments(fs.readFileSync(path.join(FIRMWARE_ROOT, 'GeosLauncher.ino'), 'utf8'));
   const body = functionBody(launcher, 'GeosIOHandler');
   const variant = (trPlus) => body.replace(/#ifdef Fab04_REU([\s\S]*?)#else([\s\S]*?)#endif/, (m, plus, tr) => (trPlus ? plus : tr));

@@ -152,7 +152,7 @@
 
 ### 2. Config: TeensyROM General
   * Emulation Selections:
-    * `a/A` Cycle forward/backward through available Special IO to apply when launching a PRG/CRT (see [Selecting and associating Special IO](#selecting-and-associating-special-io))
+    * `a/A` Turn Special IO On or Off: the services set below it run when launching a PRG/CRT (see [Selecting and associating Special IO](#selecting-and-associating-special-io))
       * Current Kernal Replace file is shown **(TR+ only)** — select via `<Shift-K>` from the file browser
       * Current REU Pre-load/save file is shown **(TR+ only)** — select via `<Shift-R>` from the file browser
     * `s/S` Cycle forward/backward through the REU sizes **(TR+ only)**: `Auto (RAM)` (default), `128K`, `256K` or `512K` in RAM, `1MB` to `16MB` on the SD card
@@ -286,7 +286,7 @@ The local date is shown beside the RTC Adjustment heading. A clock that is behin
     * **Swift-Turbo/Modem**: a SwiftLink or Turbo232 cartridge with a modem on the TeensyROM's [Ethernet connection](Ethernet_Usage.md), and the [web browser](Browser_Usage.md).
     * **Swift-Turbo No Web**: the same cartridge and modem without the web browser. It uses about 8 KB of the TeensyROM's memory in place of about 355 KB.
   * RAM expansions:
-    * **GeoRAM** **(TR only)**: Berkeley Softworks geoRAM, 128K to 512K (as much as fits). A TR+ uses its REU instead, so the Special IO list leaves GeoRAM out there; a GeoRAM setting saved before still runs. Its window is at `$DE00` and its registers at `$DFFE`/`$DFFF`. The TeensyROM's USB mouse and [block device](TR_Block_Device.md) registers sit beside it at `$DF00`, and the mouse's also at `$DF30`.
+    * **GeoRAM**: Berkeley Softworks geoRAM, 128K to 512K (as much as fits). GEOS on a TR+ uses the REU instead (REU+USB Mouse/Disk, below). Its window is at `$DE00` and its registers at `$DFFE`/`$DFFF`. The TeensyROM's USB mouse and [block device](TR_Block_Device.md) registers sit beside it at `$DF00`, and the mouse's also at `$DF30`.
       * Loads `SD:/georam.ram` at launch. **(TR+ only)** Press and release the Alt button to save it there; the previous save is kept as `georam.bak`.
     * **512KB REU** **(TR+ only)**: a Commodore REU (1700/1764/1750) at `$DF00`, 128K to 512K (as much as fits). **TR+ REU Size** in the [TeensyROM Settings Menu](#2-config-teensyrom-general) configures another size, up to 16M, kept on the SD card (not REU cycle compliant) when it is over 512K: see [REU size, and REUs larger than RAM](REU_SD.md).
       * Loads the REU pre-load/save image at launch (choose it with `<Shift-R>` in the file browser). Press and release the Alt button to save the REU to a new, numbered file beside it. An REU on the SD card changes the image itself as it runs.

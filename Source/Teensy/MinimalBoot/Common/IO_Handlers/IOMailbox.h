@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Multi IO's command mailbox: a C64 program sends the same two-byte $64xx commands the TR takes over USB serial, USB host serial
-// and TCP, and reads the replies, through two IO2 registers beside the descriptor (Travis, Dec 24 2026):
+// and TCP, and reads the replies, through two IO2 registers beside the descriptor:
 //
 //   $DF3E read   status: MBX_Idle ($A0) with nothing pending, plus the bits below. A fixed idle value, so a program can tell the
 //                mailbox exists (with 'T' 'R' at $DF38-$DF39) before it sends anything

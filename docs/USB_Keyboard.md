@@ -23,9 +23,9 @@ IDE has no Serial + MIDI + keyboard USB type, so its menu has no PETSKEY either.
 3. PETSKEY shows the keyboard, with what each key types, and types over USB. Its status
    line shows whether a computer has set up the keyboard.
 
-A copy of PETSKEY loaded from a disk or the SD card needs USB Keyboard Out running first.
-The Settings page has no row for it in Multi IO yet, so for now start PETSKEY from the TR
-menu. PETSKEY finds the registers on its own and says so if they are not there.
+A copy of PETSKEY loaded from a disk or the SD card needs USB Keyboard Out running first:
+on the TeensyROM General settings page, turn Special IO On (`a`) and USB Keyboard Out On
+(`q`). PETSKEY finds the registers on its own and says so if they are not there.
 
 **SHIFT three times** in a row, each press within about half a second of the last,
 switches **C=** between Alt and Command (the GUI key: Command on a Mac, Windows on a PC);

@@ -5,9 +5,9 @@
 // and eepAdMultiIOMask2, RegMultiIOBits in Menu_Regs.h), its settings two more (eepAdMultiIOCfg1 and eepAdMultiIOCfg2,
 // RegMultiIOCfgMasks: the MIDI type, whether SwiftLink has the browser, the REU / GeoRAM size, whether untested sets are allowed).
 //
-// TDrive (teensyrom-tdrive) is not on this branch: its bit in the set (mioTDrive), its cfg bits (miocTDriveMask) and its IO
-// registers stay reserved for it, so it can be added as a service without moving anything. No board runs it here, so no set with
-// it is offered and the settings page has no row for it (key h).
+// TDrive is not in this firmware yet: its bit in the set (mioTDrive), its cfg bits (miocTDriveMask) and its IO registers stay
+// reserved for it, so it can be added as a service without moving anything. No board runs it, so no set with it is offered and
+// the settings page has no row for it (key h).
 //
 // Two kinds of set: what the user picks (IOSMask in the EEPROM layout, with one TDrive bit) and what runs (IOS_Run: the TDrive bit
 // becomes TDrive KERNAL or the agent). The compatibility list (IOSPossibleSets) and the settings page go by the first; the IO map,
@@ -118,12 +118,12 @@ enum enumIOSDirect
 
 struct stcIOSService
 {
-   const char *Label;      // for the serial log
+   char        Label[15];  // for the serial log; in the entry, so the table and its text are all in flash
    uint8_t     Resources;  // enumIOSResource
    uint8_t     Direct;     // enumIOSDirect
 };
 
-static const stcIOSService IOSServices[IOS_NumServices] =   // in bit order of a running set
+static const stcIOSService IOSServices[IOS_NumServices] PROGMEM =   // in bit order of a running set
 {
    { "MIDI",           IOSR_IRQ,                                      IOSD_IO1 },
    { "SwiftLink",      IOSR_CycleHook | IOSR_NMI,                     IOSD_IO1 },
@@ -139,7 +139,7 @@ static const stcIOSService IOSServices[IOS_NumServices] =   // in bit order of a
 };
 
 // ---- The IO map ------------------------------------------------------------------------------------------------------------
-// The Multi IO layout (Wes, Dec 22 2026, adapted from Kelly's notes), offsets into IO1 ($DE00) and IO2 ($DF00):
+// The Multi IO layout, offsets into IO1 ($DE00) and IO2 ($DF00):
 //   MIDI       IO1 $04-$07 Datel, $00-$03 Sequential and Namesoft, $08-$09 Passport (IOH_MIDI.c)
 //   SwiftLink  IO1 $00-$03 ACIA, $07 Turbo232 enhanced speed (IOH_Swiftlink.c)
 //   REU        IO2 $00-$0A registers; $0B-$FF only repeat them (a 1764/1750 decodes 5 address lines), so others may take them
@@ -153,7 +153,7 @@ static const stcIOSService IOSServices[IOS_NumServices] =   // in bit order of a
 //              descriptor
 //   Agent      reserved: IO1 $0A-$FF the agent, IO2 $40-$47 mailbox, $80-$FF window. The agent is 246 bytes, all of IO1 from $0A,
 //              so its mailbox can't share the KERNAL build's
-//   USB Kbd    IO2 $0B-$0E (IOH_UsbKbd.c), just past the REU's registers, in its repeats (Wes, Dec 23 2026). No ID bytes: PETSKEY reads
+//   USB Kbd    IO2 $0B-$0E (IOH_UsbKbd.c), just past the REU's registers, in its repeats. No ID bytes: PETSKEY reads
 //              the descriptor
 //   Kernal R.  none: it answers the KERNAL ROM's reads through the bus snoop (IOH_KernalReplace.c)
 //   Debug      none
@@ -286,14 +286,15 @@ static inline bool IOS_Fits(IOSMask Run, IOSCfg Cfg)
 }
 
 // ---- Possible sets -----------------------------------------------------------------------------------------------------------
-// The IO register compatibility list (Wes, Dec 22 2026), as eepAdMultiIOMask1 values: one table, so the check stays generic.
+// The IO register compatibility list, as eepAdMultiIOMask1 values: one table, so the check stays generic.
 //   Any MIDI + P({Mouse, TDrive}): the REU shares the IRQ line, so it is out
 //   SwiftLink + P({REU, Mouse, TDrive})
 //   P({REU, Mouse, TDrive})
 //   GeoRAM + P({Mouse})
 // Passport MIDI ($DE08-$DE09) could sit beside SwiftLink too, but that would need the MIDI type in the check, so it is left out.
-// TDrive's sets stay listed for when it is added; no board offers its bit here (IOS_BoardBits). The second byte's services fit any
-// of these: Debug and USB Keyboard Out answer no register, and Kernal Replace turns TDrive into the agent (IOS_Run). A set must
+// TDrive's sets stay listed for when it is added; no board offers its bit (IOS_BoardBits). The second byte's services fit any
+// of these: Debug answers no register, USB Keyboard Out's sit in the REU's repeats, and Kernal Replace answers none but turns
+// TDrive into the agent (IOS_Run). A set must
 // also fit the IO map (IOS_Fits on its running set), which with the Multi IO layout every listed set does; the check stays so the
 // table and the map can't drift apart.
 static const uint8_t IOSPossibleSets[] PROGMEM =
@@ -352,7 +353,7 @@ struct stcIOSSetting
 {
    IOSMask     Bits;
    IOSCfg      Cfg;
-   const char *Label;
+   char        Label[14];   // in the entry, so the table and its text are all in flash
 };
 
 struct stcIOSRow
@@ -364,14 +365,14 @@ struct stcIOSRow
    uint8_t  Width;     // of its field on the page: its longest label
 };
 
-static const stcIOSSetting IOSSettings[] =
+static const stcIOSSetting IOSSettings[] PROGMEM =
 {
    { 0, 0, "Off" }, { mioMIDI, miocMIDIDatel, "Datel/Siel" }, { mioMIDI, miocMIDISequential, "Sequential" },
       { mioMIDI, miocMIDIPassport, "Passport/Sent" }, { mioMIDI, miocMIDINamesoftIRQ, "Namesoft IRQ" },   //  0 b MIDI
    { 0, 0, "Off" }, { mioSwiftLink, miocSwiftNoWeb, "On" }, { mioSwiftLink, 0, "Web" },                   //  5 c SwiftLink: On is
    //    a terminal without the browser (a 64 KB queue), Web adds ATBROWSE and its 320 KB queue
-   { 0, 0, "Off" }, { mioREU, 0, "On" },                                                                  //  8 d REU (no size: it
-   //    takes what RAM the rest of the set leaves, up to 512 KB, and upstream PR 135's /reu.cfg can set it too)
+   { 0, 0, "Off" }, { mioREU, 0, "On" },                                                                  //  8 d REU (no size on
+   //    the row: it takes TR+ REU Size, s/S, which is autosize unless set)
    { 0, 0, "Off" }, { mioGeoRAM, 0, "On" },                                                               // 10 e GeoRAM
    { 0, 0, "Off" }, { mioKernalReplace, 0, "On" },                                                        // 12 g Kernal Replace
    { 0, 0, "Off" },                                                                                       // 14 h TDrive: reserved
@@ -381,7 +382,7 @@ static const stcIOSSetting IOSSettings[] =
    { 0, 0, "Off" }, { mioUSBKbdOut, 0, "On" },                                                            // 21 q USB Keyboard Out
 };
 
-static const stcIOSRow IOSRows[mrowNum] =   // in RegMultiIORows order
+static const stcIOSRow IOSRows[mrowNum] PROGMEM =   // in RegMultiIORows order
 {
    { mioMIDI,          miocMIDITypeMask,  0, 5, 13 },
    { mioSwiftLink,     miocSwiftMask,     5, 3,  3 },
@@ -413,7 +414,7 @@ static inline void IOS_SetRow(IOSMask *Mask, IOSCfg *Cfg, uint8_t Row, uint8_t n
    const stcIOSRow &R = IOSRows[Row];
    const stcIOSSetting &S = IOSSettings[R.First + n];
    *Mask = (*Mask & ~R.Bits) | S.Bits;
-   if (n || R.Bits == 0) *Cfg = (*Cfg & ~R.CfgMask) | S.Cfg;   // a row of cfg bits only (p) clears them at its first setting
+   if (n || R.Bits == 0) *Cfg = (*Cfg & ~R.CfgMask) | S.Cfg;   // a row of cfg bits only (r) clears them at its first setting
 }
 
 // wRegMultiIOToggle: Row steps to its next setting that leaves a set that fits and is allowed (IOS_Allowed). Turning a service Off
@@ -451,8 +452,9 @@ static inline bool IOS_RowCanRun(IOSMask Mask, IOSCfg Cfg, uint8_t Row)
 // ---- Saved settings ----------------------------------------------------------------------------------------------------------
 // The set and cfg as they can run. A set saved by another board or build may not fit here, or be untested here while untested
 // sets are hidden: that runs nothing, rather than a set that collides. eepSettingsVer 0x17 cleared these bytes when Multi IO
-// arrived; after that, a bit this build doesn't know, a reserved MIDI or SwiftLink value or an unused size reads as nothing
-// picked, so bytes a later layout left run nothing rather than something else.
+// arrived; after that, a set bit this build doesn't know reads as nothing picked, so bytes a later layout left run nothing
+// rather than something else. A reserved MIDI type reads as Datel, reserved SwiftLink and cfg bits are dropped, and an unused
+// size reads as autosize.
 static inline IOSCfg IOS_SavedCfg(uint8_t Lo, uint8_t Hi)
 {
    IOSCfg Cfg = (IOSCfg)(Lo | ((IOSCfg)Hi << 8)) & IOS_SavedCfgBits;

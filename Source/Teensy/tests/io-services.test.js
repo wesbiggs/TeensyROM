@@ -36,7 +36,7 @@ function run(board, lines) {
   return ran.stdout.split(/\r?\n/).filter(Boolean);
 }
 
-// a picked set (EEPROM layout): one TDrive bit, reserved on this branch
+// a picked set (EEPROM layout): one TDrive bit, reserved
 const MIDI = 1, SWIFT = 2, REU = 4, GEORAM = 8, MOUSE = 16, TDRIVE = 32, DEBUG = 256, KREPL = 512, KBDOUT = 1024;
 // a running set (IOS_Run): TDrive as its KERNAL or the agent (reserved registers in the IO map)
 const KERNAL = 32, AGENT = 64;
@@ -62,7 +62,7 @@ const steps = (board, mask, cfg, row, n) => {
 const stepsAny = (board, mask, cfg, row, n) =>
   steps(board, mask, cfg | ALLOW, row, n).map((l) => { const [m, c] = l.split(' ').map(Number); return `${m} ${c & ~ALLOW}`; });
 
-// Wes's compatibility list (Dec 22 2026), as eepAdMultiIOMask1 values
+// the compatibility list, as eepAdMultiIOMask1 values
 const LISTED = [0x00, 0x01, 0x11, 0x21, 0x31, 0x02, 0x06, 0x12, 0x16, 0x22, 0x26, 0x32, 0x36, 0x04, 0x10, 0x14, 0x20, 0x24, 0x30,
   0x34, 0x08, 0x18];
 const possibleFirstByte = (board, cfg) => {
@@ -247,7 +247,7 @@ test('the saved size is the REU or GeoRAM\'s largest, up to what the board allow
 });
 
 // A page with one service in it goes straight to that service's handler, unless that handler answers more of the page than the
-// map gives it (GeoRAM's IO2, the mouse's IO1); a page with two goes through the table. (Running sets.)
+// map gives it (GeoRAM's IO2); a page with two goes through the table. (Running sets.)
 test('a page with one service goes straight to its handler', { skip }, () => {
   assert.deepEqual(run('tr-plus', ['direct 0 0', `direct ${MIDI} 0`, `direct ${SWIFT | REU} 0`, `direct ${KERNAL | SWIFT} 0`,
     `direct ${KERNAL | REU} 0`, `direct ${KERNAL | SWIFT | REU} 0`, `direct ${MOUSE} 0`, `direct ${GEORAM | MOUSE} 0`,
@@ -264,8 +264,7 @@ function sourceHex(file, name) {
 }
 
 // Multi IO hands each register to the service the map names, so the map has to agree with where the handlers themselves answer.
-// TDrive isn't on this branch, but the map keeps its registers (teensyrom-tdrive's TD_MboxBase, VIO_WIN_OFS, TD_AgentBase and
-// TD_AgentRegs) for it.
+// TDrive isn't in this firmware yet, but the map keeps its registers for it: its mailbox, window and agent.
 test('the IO map agrees with the registers the handlers answer, and keeps TDrive\'s', { skip }, () => {
   const mbox = 0x0a, win = 0x80, agent = 0x0a, agentRegs = 0x40;
   const enhanced = sourceHex('IO_Handlers/IOH_Swiftlink.c', 'IORegEnhancedSpeed');
@@ -291,7 +290,7 @@ test('the IO map agrees with the registers the handlers answer, and keeps TDrive
   assert.deepEqual(agentSet.filter((r) => r.service === 'TDrive Agent'), [{ page: 'IO1', lo: agent, hi: 0xff, service: 'TDrive Agent' },
     { page: 'IO2', lo: agentRegs, hi: agentRegs + 7, service: 'TDrive Agent' },
     { page: 'IO2', lo: win, hi: 0xff, service: 'TDrive Agent' }]);
-  // USB Keyboard Out at IO2 $0B-$0E (Wes, Dec 23 2026), just past the REU's registers, in its repeats, clear of SwiftLink's IO1
+  // USB Keyboard Out at IO2 $0B-$0E, just past the REU's registers, in its repeats, clear of SwiftLink's IO1
   const kbd = runs('tr-plus', KBDOUT | SWIFT | REU);
   assert.deepEqual(kbd.filter((r) => r.service === 'USB Kbd Out'), [{ page: 'IO2', lo: 0x0b, hi: 0x0e, service: 'USB Kbd Out' }]);
   assert.ok(kbd.filter((r) => r.service === 'REU').every((r) => r.hi < 0x0b || r.lo > 0x0e), 'the REU repeats around it');
@@ -337,8 +336,8 @@ test('saved bytes that were never written, from another layout, or a set that ca
     [`${GEORAM | MOUSE} ${ALLOW}`, '0 0', '0 0'], 'an untested set runs only while untested sets are allowed');
 });
 
-test('USB Keyboard keeps its upstream number, and Multi IO comes after it', { skip }, () => {
-  // upstream PR 124 puts USB Keyboard right after USB Mouse; a saved Special IO is a number, so nothing after it may move. Upstream's
+test('USB Keyboard keeps its number, and Multi IO comes after it', { skip }, () => {
+  // PR 124 put USB Keyboard right after USB Mouse; a saved Special IO is a number, so nothing after it may move.
   // Swift-Turbo No Web (after SwiftLink) moved them all up one, with eepSettingsVer 0x6416 to reset the saved numbers
   assert.deepEqual(run('tr-plus', ['num IOH_USBMouse', 'num IOH_UsbKbd', 'num IOH_MultiIO']), ['12', '13', '14']);
   assert.deepEqual(run('tr', ['num IOH_USBMouse', 'num IOH_UsbKbd', 'num IOH_MultiIO']), ['9', '10', '11']);

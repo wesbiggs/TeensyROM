@@ -14,7 +14,7 @@ Three Special IO settings carry them. Each answers at `$DF30`, and also at an ol
 | REU+USB Mouse/Disk **(TR+ only)** | `$DE00`, beside the block device |
 | Multi IO with USB Mouse on | `$DF30`, its own page in the Multi IO layout, without the block device |
 
-The TR menu's Minesweeper starts USB Mouse In, and its GEOS launches start GeoRAM or REU+USB Mouse/Disk. No other Special IO or cartridge type carries the registers.
+The TR menu's Minesweeper runs as Multi IO with the USB mouse, and its GEOS launches start GeoRAM or REU+USB Mouse/Disk. No other Special IO or cartridge type carries the registers.
 
 ## Finding them
 If `TRM` (`$54 $52 $4D`) is at `$DF33`-`$DF35`, all eight registers start at `$DF30`. Otherwise there is no TeensyROM mouse, or the firmware is older than `$DF30`.
