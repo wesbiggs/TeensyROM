@@ -143,7 +143,7 @@ FASTRUN void KDS_Run()
 //Phi2 high of the CPU's write to $00/$01
 FASTRUN void KDS_Begin()
 {
-   if (DMA_State != DMA_S_DisableReady)
+   if (DMA_State != DMA_S_DisableReady && DMA_State != DMA_S_Parked)
    {  //another DMA user (REU, remote memory access) owns the line
       HIRAM_State = KDS_Guess;
       return;

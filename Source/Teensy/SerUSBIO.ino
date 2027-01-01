@@ -624,9 +624,17 @@ FLASHMEM void ProcessCommand()
       case SampleWatchToken: //Count C64 writes to one address
          SampleWatchCommand();
          return;
+      case KeyboardGrabToken: //Park the C64 and read its keyboard for the host
+         KeyboardGrabCommand();
+         return;
    #ifdef SnoopTapBuild
       case SnoopTapToken: //Set the snooped pages, take what was recorded
          SnoopTapCommand();
+         return;
+   #endif
+   #ifdef BusStreamBuild
+      case BusStreamToken: //Start or stop streaming every bus cycle
+         BusStreamCommand();
          return;
    #endif
       case ReadC64MemToken: //Write to C64 mem via DMA
@@ -651,11 +659,17 @@ FLASHMEM void ProcessCommand()
          LaunchFile();
          return;
       case C64PauseOnToken: //pause C64 via DMA, during next bad line
+         #ifdef Fab04_FullDMACapable
+         if (KeyGrabTakesPause(true)) { SendU16(AckToken); return; }
+         #endif
          DMA_State = DMA_S_StartAsynch; 
          isFrozen = true;  //led will flash on/off
          SendU16(AckToken);
          return;
       case C64PauseOffToken: //un-pause C64 DMA
+         #ifdef Fab04_FullDMACapable
+         if (KeyGrabTakesPause(false)) { SendU16(AckToken); return; }
+         #endif
          DMA_State = DMA_S_StartDisable;
          isFrozen = false;
          SetLEDOn;
@@ -1675,6 +1689,50 @@ FLASHMEM void SampleWatchCommand()
    SendU32(Stats.Locked);
    SendU32(Stats.Unlocked);
    SendU32(F_CPU_ACTUAL);
+}
+
+// Command:
+// Lend the C64's keyboard to the host (KeyboardGrab.h).  The first request parks the CPU and saves
+// CIA 1, each one scans the keys, and mode 0 puts CIA 1 back and lets the CPU go on.
+//
+// Workflow:
+// Receive <-- KeyboardGrabToken (0x64F6)
+// Send --> AckToken 0x64CC
+// Receive <-- Mode (0 = give the keyboard back, 1 = want it, or its keys once more)
+// Send --> AckToken 0x64CC, or 0x9b7f and the reason
+// Send --> with mode 1, keys pressed (8): matrix columns PA0 to PA7, row PBn in bit n, 1 = pressed
+// The first AckToken keeps firmware without this command, which answers "Unk cmd", from reading the
+// mode as a command of its own.
+FLASHMEM void KeyboardGrabCommand()
+{
+   SendAckNow();
+   uint32_t Mode;
+   if (!GetUInt(&Mode, 1)) return;   // SerialAvailabeTimeout has sent FailToken and "Timeout!"
+   uint8_t Reply[10] = {AckToken & 0xFF, AckToken >> 8};
+   const char *Refused = NULL;
+   if (Mode > 1) Refused = PSTR("Mode must be 0 or 1");
+   else if (Mode == 0)
+   {
+      if (!KeyGrabEnd()) Refused = PSTR("CIA 1 not restored: DMA timed out");
+   }
+   else
+   {
+      if (!KeyGrab.Held) Refused = KeyGrabStart();
+      if (!Refused && !KeyGrabScan(Reply + 2))
+      {
+         KeyGrabEnd();
+         Refused = PSTR("Keyboard lost: DMA timed out");
+      }
+      KeyGrab.AskedmS = millis();
+   }
+   if (Refused)
+   {
+      SendU16(FailToken);
+      CmdChannel->println(Refused);
+      return;
+   }
+   CmdChannel->write(Reply, Mode ? 10 : 2);
+   FlushCmdChannel(CmdChannel);
 }
 
 #ifdef SnoopTapBuild

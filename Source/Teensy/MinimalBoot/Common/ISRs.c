@@ -20,6 +20,7 @@
 
 #ifdef Fab04_FullDMACapable
    extern void DMATransferISR();
+   extern void DMADrivenTransfer();
 #endif
 
 // The USB controller's registers sit behind the same CPU bus port as the GPIO isrPHI2
@@ -56,8 +57,15 @@ extern "C" FASTRUN IMXRT_REGISTER32_t *usb1_regs_in_phi2_window()
 extern "C" FASTRUN IMXRT_REGISTER32_t *usb1_prime_in_phi2_window()
 {
    __asm__ volatile("dsb" ::: "memory");
+#ifdef BusStreamBuild
+   const bool Hurried = BusStreamHurry;   //usb_isr may be in here on top of loop()
+   BusStreamHurry = true;
+#endif
    if (!usb1_wait_for_window(nSToCyc(nS_USBPrimeDeadline), nSToCyc(nS_USBPrimeMaxWait)))
       usb1_wait_for_window(nSToCyc(nS_USBAccessDeadline), UINT32_MAX);
+#ifdef BusStreamBuild
+   BusStreamHurry = Hurried;
+#endif
    return &IMXRT_USB1;
 }
 #endif
@@ -207,11 +215,24 @@ FASTRUN void isrExtResetDetect()
    __attribute__((always_inline)) inline void DbgDblSample_Vic(uint16_t, uint32_t) {}
 #endif
 
+#if defined(Fab04_FullDMACapable) && !defined(MinimumBuild)
+__attribute__((always_inline)) inline void DMARunDriven()
+{
+   DMADrivenTransfer();
+#ifdef BusStreamBuild
+   BusStream.Skip |= BusStreamGapDMA;
+#endif
+}
+#endif
+
 void DMAWaitAssertReady()
 {
    WaitUntil_nS(nS_DMAAssert); 
    SetDMAAssert;
    DbgSnoopTap_AsynchAssert();
+#if defined(Fab04_FullDMACapable) && !defined(MinimumBuild)
+   if (DMA_DrivenStart) { DMARunDriven(); return; }
+#endif
    DMA_State = DMA_AutoRun ? DMA_S_TransferExecuting : DMA_S_TransferReady;
 }
 
@@ -221,6 +242,9 @@ FASTRUN void isrPHI2()
    StartCycCnt = ARM_DWT_CYCCNT;
    uint32_t CycSinceLast = StartCycCnt-LastCycCnt;
    LastCycCnt = StartCycCnt;
+#ifdef BusStreamBuild
+   BusStream.Entered = StartCycCnt;
+#endif
    
    if (CycSinceLast > nSToCyc(nS_MaxAdj)) // If we're late, adjust...
    {
@@ -243,6 +267,9 @@ FASTRUN void isrPHI2()
 #ifdef Fab04_FullDMACapable
    if (DMA_State == DMA_S_TransferExecuting) 
    {
+#ifdef BusStreamBuild
+      BusStream.Skip |= BusStreamGapDMA;
+#endif
 #if !defined(MinimumBuild) || defined(FeatVMHost)  //temporary exclusion of minimal mode DMAs; the extension image has them
       DMATransferISR();
       return;
@@ -268,10 +295,24 @@ FASTRUN void isrPHI2()
    // Tight path from the GPIO6 read to the GPIO9 read: at the default values nS_PLAprop has already
    // passed when its wait below is reached, so everything in between delays the GPIO9 read and the
    // data drive.
+#ifdef BusStreamBuild
+   BusStreamDrove = 0;
+   if (fBusSnoop != NULL) if (fBusSnoop(Address, R_Wn))
+   {
+      BusStream.Skip |= BusStreamGapSnoop;
+      if (LastCycCnt != BusStream.Entered) BusStream.Skip |= BusStreamGapDMA;  //REU_FF00_W_Check ran a transfer
+      return;
+   }
+#else
    if (fBusSnoop != NULL) if (fBusSnoop(Address, R_Wn)) return;
+#endif
    
 #ifdef Fab04_GlobalKernalReplace
+#ifdef BusStreamBuild
+   if (fKernRepl != NULL) if (fKernRepl(Address, R_Wn)) { BusStream.Skip |= BusStreamGapSnoop; return; }
+#else
    if (fKernRepl != NULL) if (fKernRepl(Address, R_Wn)) return;
+#endif
 #endif
    
    while ((ARM_DWT_CYCCNT - StartCycCnt) < PLApropCyc);
@@ -318,6 +359,9 @@ FASTRUN void isrPHI2()
    if (fBusSnoopLate != NULL) fBusSnoopLate(Address, R_Wn);
 #endif
    DbgSnoopTap_AfterHandlers(R_Wn);
+#ifdef BusStreamBuild
+   BusStreamTap(GPIO_6, GPIO_9);
+#endif
    DbgDblSample_Sel(GPIO_9);
 
    
@@ -375,6 +419,13 @@ FASTRUN void isrPHI2()
                DbgSnoopTap_ImmediateAssert();
                DMA_State = DMA_S_ActiveReady;
                return;
+#if defined(Fab04_FullDMACapable) && !defined(MinimumBuild)
+            case DMA_S_StartDriven:
+               WaitUntil_nS(nS_DMAAssert);
+               SetDMAAssert;
+               DMARunDriven();
+               return;
+#endif
          }
       }
       

@@ -66,7 +66,11 @@ stcIOHandlers IOHndlr_SwiftLinkLite =
 #define eepAdBMTitle(BMNum) (eepAdBookmarks+(BMNum)*(eepBMTitleSize+eepBMURLSize)) //EEPROM addr of bookmark title, BMNum zero based
 #define eepAdBMURL(BMNum)   (eepAdBMTitle(BMNum)+eepBMTitleSize)                    //EEPROM addr of bookmark URL
 #define BytesPerDot        (25*1024) //dot every 25k when downloading
+#ifdef BusStreamBuild
+#define RxQueueNumBlocks    24      //the bus stream's ring takes the other 128k
+#else
 #define RxQueueNumBlocks    40      //Swift-Turbo/Modem: 40*8k=320k, holds a web page while the user reads it
+#endif
 #define RxQueueLiteBlocks    1      //Swift-Turbo No Web
 #define RxQueueBlockSize   (1024*8)
 #define NMITimeoutuS      7000    //DbgMsgs_SW only: if Rx data reg not read within this time from NMI assert, deassert NMI anyway.  7000uS is just under 1200 baud to read status reg
