@@ -74,6 +74,13 @@ const uint32_t Def_nS_BusStreamRead = 340;
 const uint32_t Max_nS_BusStreamRead = 500;
 uint32_t BusStreamReadnS = Def_nS_BusStreamRead;
 
+// Starting a USB transfer (ENDPTPRIME) blocks the GPIO bus for about 700 nS, so usb1_prime_in_phi2_window() waits for
+// a moment early enough for that to be over when the next cycle is decoded: before nS_USBPrimeDeadline. A read that is
+// recorded takes longer than that, and then the next cycle is answered late: a program that loads gets a wrong byte.
+// So while it waits, reads are taken at the early end of what works, and the interrupt is done in time.
+volatile bool BusStreamHurry;
+const uint32_t nS_BusStreamHurry = 300;
+
 __attribute__((always_inline)) inline void BusStreamOpen()
 {
    if (BusStream.Head - BusStream.Tail >= BusStream.Slots) { BusStream.Put = NULL; return; }
@@ -118,11 +125,11 @@ __attribute__((always_inline)) inline int32_t BusStreamMissed(uint32_t Entered)
    return Missed;
 }
 
-// Transferred: a DMA transfer ran after this cycle, before the interrupt returned
-__attribute__((always_inline)) inline void BusStreamRecord(uint32_t Entered, uint16_t Address, uint8_t Data, uint8_t Flags, bool Transferred)
+// In two halves, so that the long one is over before the data is read. False: nothing to record
+__attribute__((always_inline)) inline bool BusStreamAhead(uint32_t Entered)
 {
    const int32_t Missed = BusStreamMissed(Entered);
-   if (Missed < 0) return;
+   if (Missed < 0) return false;
    if (Missed > 0)
    {
       const uint32_t Gap = ((uint32_t)Missed << 8) | BusStreamGap | BusStream.Skip;
@@ -131,8 +138,14 @@ __attribute__((always_inline)) inline void BusStreamRecord(uint32_t Entered, uin
       else BusStreamPut(Gap);
       BusStream.Cycle += Missed;
    }
-   BusStream.Skip = Transferred ? BusStreamGapDMA : 0;
    if (BusStream.Put == NULL) BusStreamOpen();
+   return true;
+}
+
+// Transferred: a DMA transfer ran after this cycle, before the interrupt returned
+__attribute__((always_inline)) inline void BusStreamRecord(uint16_t Address, uint8_t Data, uint8_t Flags, bool Transferred)
+{
+   BusStream.Skip = Transferred ? BusStreamGapDMA : 0;
    if (BusStream.Put == NULL) BusStream.Dropped++;
    else BusStreamPut(((uint32_t)Address << 16) | ((uint32_t)Data << 8) | Flags);
    BusStream.Cycle++;
@@ -143,24 +156,25 @@ __attribute__((always_inline)) inline void BusStreamRecord(uint32_t Entered, uin
 // Last in the Phi2 high half of isrPHI2. GPIO_6 and GPIO_9 are the words this cycle was decoded from.
 __attribute__((always_inline)) inline void BusStreamTap(uint32_t GPIO_6, uint32_t GPIO_9)
 {
-   if (!BusStream.On) return;
+   if (!BusStream.On || !BusStreamAhead(BusStream.Entered)) return;
    uint8_t Flags = 0;
-   uint32_t Bus = BusStreamDrove;
    if (GP6_R_Wn(GPIO_6)) Flags |= BusStreamRead;
-   if (Bus & BusStreamDroveAny) Flags |= BusStreamDriven;
-   else
-   {
-      // the C64's memory answers a read much later than its CPU puts out a write
-      if (Flags) WaitUntil_nS(BusStreamReadnS);
-      else WaitUntil_nS(nS_DataSetup);
-      Bus = ReadGPIO7;
-      if (!GP6_Phi2(ReadGPIO6)) Flags |= BusStreamLate;
-   }
    if (GP9_BA(GPIO_9)) Flags |= BusStreamBA;
    if (!GP9_IO1n(GPIO_9) || !GP9_IO2n(GPIO_9)) Flags |= BusStreamIO;
    if (!GP9_ROML(GPIO_9) || !GP9_ROMH(GPIO_9)) Flags |= BusStreamROM;
    if (DMA_State != DMA_S_DisableReady && DMA_State != DMA_S_Parked) Flags |= BusStreamDMA;
-   BusStreamRecord(BusStream.Entered, GP6_Address(GPIO_6), GP7_DataByte(Bus), Flags, LastCycCnt != BusStream.Entered);
+   uint32_t Bus = BusStreamDrove;
+   if (Bus & BusStreamDroveAny) Flags |= BusStreamDriven;
+   else
+   {
+      __asm__ volatile("" ::: "memory");   // all of the above first
+      // the C64's memory answers a read much later than its CPU puts out a write
+      if (!(Flags & BusStreamRead)) WaitUntil_nS(nS_DataSetup);
+      else WaitUntil_nS(BusStreamHurry && BusStreamReadnS > nS_BusStreamHurry ? nS_BusStreamHurry : BusStreamReadnS);
+      Bus = ReadGPIO7;
+      if (!GP6_Phi2(ReadGPIO6)) Flags |= BusStreamLate;
+   }
+   BusStreamRecord(GP6_Address(GPIO_6), GP7_DataByte(Bus), Flags, LastCycCnt != BusStream.Entered);
 }
 
 #endif

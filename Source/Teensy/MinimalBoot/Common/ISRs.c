@@ -57,8 +57,15 @@ extern "C" FASTRUN IMXRT_REGISTER32_t *usb1_regs_in_phi2_window()
 extern "C" FASTRUN IMXRT_REGISTER32_t *usb1_prime_in_phi2_window()
 {
    __asm__ volatile("dsb" ::: "memory");
+#ifdef BusStreamBuild
+   const bool Hurried = BusStreamHurry;   //usb_isr may be in here on top of loop()
+   BusStreamHurry = true;
+#endif
    if (!usb1_wait_for_window(nSToCyc(nS_USBPrimeDeadline), nSToCyc(nS_USBPrimeMaxWait)))
       usb1_wait_for_window(nSToCyc(nS_USBAccessDeadline), UINT32_MAX);
+#ifdef BusStreamBuild
+   BusStreamHurry = Hurried;
+#endif
    return &IMXRT_USB1;
 }
 #endif
