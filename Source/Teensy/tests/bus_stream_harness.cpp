@@ -35,7 +35,10 @@ static void Start(uint32_t Slots)
 
 static void Record(double When, bool Transferred = false)
 {
-   if (BusStreamAhead((uint32_t)(uint64_t)When)) BusStreamRecord(0x1234, Data++, BusStreamRead | BusStreamBA, Transferred);
+   const int32_t Missed = BusStreamMissed((uint32_t)(uint64_t)When);
+   if (Missed < 0) return;
+   BusStreamSkipTo(Missed);
+   BusStreamRecord(0x1234, Data++, BusStreamRead | BusStreamBA, Transferred);
 }
 
 static void Print(const BusStreamPacket &P, uint32_t Entries)

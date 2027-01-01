@@ -80,6 +80,7 @@ uint32_t BusStreamReadnS = Def_nS_BusStreamRead;
 // So while it waits, reads are taken at the early end of what works, and the interrupt is done in time.
 volatile bool BusStreamHurry;
 const uint32_t nS_BusStreamHurry = 300;
+const uint32_t nS_BusStreamCountFirst = 260;   // the latest start of BusStreamMissed() that is over by nS_BusStreamHurry
 
 __attribute__((always_inline)) inline void BusStreamOpen()
 {
@@ -125,21 +126,16 @@ __attribute__((always_inline)) inline int32_t BusStreamMissed(uint32_t Entered)
    return Missed;
 }
 
-// In two halves, so that the long one is over before the data is read. False: nothing to record
-__attribute__((always_inline)) inline bool BusStreamAhead(uint32_t Entered)
+// Missed: from BusStreamMissed, not negative. Opening a packet fills its header in RAM2, which can hold up the GPIO
+// reads after it for more than 150 nS, so this comes after the data has been read.
+__attribute__((always_inline)) inline void BusStreamSkipTo(int32_t Missed)
 {
-   const int32_t Missed = BusStreamMissed(Entered);
-   if (Missed < 0) return false;
-   if (Missed > 0)
-   {
-      const uint32_t Gap = ((uint32_t)Missed << 8) | BusStreamGap | BusStream.Skip;
-      if (BusStream.Put == NULL) BusStreamOpen();
-      if (BusStream.Put == NULL) BusStream.Dropped += Missed;
-      else BusStreamPut(Gap);
-      BusStream.Cycle += Missed;
-   }
    if (BusStream.Put == NULL) BusStreamOpen();
-   return true;
+   if (Missed == 0) return;
+   if (BusStream.Put == NULL) BusStream.Dropped += Missed;
+   else BusStreamPut(((uint32_t)Missed << 8) | BusStreamGap | BusStream.Skip);
+   BusStream.Cycle += Missed;
+   if (BusStream.Put == NULL) BusStreamOpen();
 }
 
 // Transferred: a DMA transfer ran after this cycle, before the interrupt returned
@@ -156,7 +152,7 @@ __attribute__((always_inline)) inline void BusStreamRecord(uint16_t Address, uin
 // Last in the Phi2 high half of isrPHI2. GPIO_6 and GPIO_9 are the words this cycle was decoded from.
 __attribute__((always_inline)) inline void BusStreamTap(uint32_t GPIO_6, uint32_t GPIO_9)
 {
-   if (!BusStream.On || !BusStreamAhead(BusStream.Entered)) return;
+   if (!BusStream.On) return;
    uint8_t Flags = 0;
    if (GP6_R_Wn(GPIO_6)) Flags |= BusStreamRead;
    if (GP9_BA(GPIO_9)) Flags |= BusStreamBA;
@@ -165,7 +161,11 @@ __attribute__((always_inline)) inline void BusStreamTap(uint32_t GPIO_6, uint32_
    if (DMA_State != DMA_S_DisableReady && DMA_State != DMA_S_Parked) Flags |= BusStreamDMA;
    uint32_t Bus = BusStreamDrove;
    if (Bus & BusStreamDroveAny) Flags |= BusStreamDriven;
-   else
+   // Counting before the read saves time at the end of the cycle, for USB. An interrupt that began late reads first
+   const bool CountFirst = (Flags & (BusStreamRead | BusStreamDriven)) == BusStreamRead
+                        && ARM_DWT_CYCCNT - StartCycCnt < nSToCyc(nS_BusStreamCountFirst);
+   int32_t Missed = CountFirst ? BusStreamMissed(BusStream.Entered) : 0;
+   if (!(Flags & BusStreamDriven))
    {
       __asm__ volatile("" ::: "memory");   // all of the above first
       // the C64's memory answers a read much later than its CPU puts out a write
@@ -174,6 +174,9 @@ __attribute__((always_inline)) inline void BusStreamTap(uint32_t GPIO_6, uint32_
       Bus = ReadGPIO7;
       if (!GP6_Phi2(ReadGPIO6)) Flags |= BusStreamLate;
    }
+   if (!CountFirst) Missed = BusStreamMissed(BusStream.Entered);
+   if (Missed < 0) return;
+   BusStreamSkipTo(Missed);
    BusStreamRecord(GP6_Address(GPIO_6), GP7_DataByte(Bus), Flags, LastCycCnt != BusStream.Entered);
 }
 
