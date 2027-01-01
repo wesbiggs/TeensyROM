@@ -4,7 +4,7 @@
   python3 -m unittest discover -s tools/bench
 """
 import unittest
-from snooptap import (ASSERT, ASSERT_DETAIL, CYCLE, CYCLE_DETAIL, LATE_DECODE, LATE_DECODE_PC, LATE_ENTRY,
+from snooptap import (DMA_STATES, ASSERT, ASSERT_DETAIL, CYCLE, CYCLE_DETAIL, LATE_DECODE, LATE_DECODE_PC, LATE_ENTRY,
                       LATE_ENTRY_PC, decode)
 
 HZ = 816_000_000
@@ -12,7 +12,7 @@ HZ = 816_000_000
 
 class Decode(unittest.TestCase):
     def test_plain_accesses_and_slices_read_as_before(self):
-        rows = decode([(100, 0xDF02, 0x14, 0x00), (200, 0xDF07, 0, 0x40 | 7), (300, 0x6000, 0x40, 0x80)], HZ)
+        rows = decode([(100, 0xDF02, 0x14, 0x00), (200, 0xDF07, 0, 0x40 | DMA_STATES.index('StartAsynch')), (300, 0x6000, 0x40, 0x80)], HZ)
         self.assertEqual([t for _, t in rows],
                          ['W $DF02 = $14  dma=DisableReady', 'R $DF07          dma=StartAsynch',
                           'SLICE $6000 length low byte $40'])

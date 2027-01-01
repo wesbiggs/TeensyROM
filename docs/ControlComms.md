@@ -48,7 +48,7 @@ The TeensyROM divides commands into two availability tiers:
 #### Always-Available Commands
 These commands are processed regardless of what handler is active, even if the TeensyROM is "busy":
   * Core control (LaunchFile, ResetC64, VersionInfo, FWCheck)
-  * DMA memory access (WriteC64Mem, WriteC64Spans, ReadC64Mem) and SampleWatch — TR+ only
+  * DMA memory access (WriteC64Mem, WriteC64Spans, ReadC64Mem), SampleWatch and KeyboardGrab — TR+ only
   * REU memory access (WriteREU) — TR+ only
   * C64 pause control (C64PauseOn, C64PauseOff)
   * Mouse and touch input (MouseInput), refused unless the Special IO running carries the USB mouse
@@ -135,9 +135,11 @@ A C64 reset the TeensyROM doesn't see (reset detect disabled in Settings) doesn'
 |*WriteREUToken     | 0x64FA  | Write REU emulation's memory, off the C64 bus (TR+ Only)|
 |*SampleWatchToken  | 0x64F9  | Count the C64's writes to one address (TR+ Only)|
 |*MouseInputToken   | 0x64F7  | Mouse or touch input from the host, into the USB mouse's registers |
+|*KeyboardGrabToken | 0x64F6  | Park the C64 and read its keyboard for the host (TR+ Only)|
 |*SnoopTapToken     | 0x64F8  | Record bus cycles on chosen pages and send them back (TR+ Only, `DbgSnoopTap` builds only)|
 |TDriveGetToken    | 0x64E3  | Read what a TDrive unit has mounted (see [TDrive Get / Set](#tdrive-get--set)) |
 |TDriveSetToken    | 0x64E4  | Mount a disk image on a TDrive unit, or unmount (see [TDrive Get / Set](#tdrive-get--set)) |
+|*BusStreamToken    | 0x64F5  | Stream every bus cycle to the host (TR+ Only, `DbgBusStream` builds only)|
 |DebugToken        | 0x6467  | Internal debug use only |
 
 *- Always available with full FW (others return "Busy!" if not ready for commands)
@@ -547,6 +549,35 @@ Each call resets the counts. Watching again keeps the last store's time unless t
 
 ---
 
+### Keyboard Grab (TR+ Only)
+Lends the C64's keyboard to the host, for a menu that the host shows over whatever the C64 is running. The CPU is parked, CIA 1's port registers are saved and set up for a scan, and each request scans the keyboard matrix by DMA. The running program sees none of the keys, and goes on where it was once the host gives the keyboard back.
+
+The CPU isn't held by /DMA, as a pause does: a C128's RAM, and some C64s', loses its contents while the CPU stands still. An NMI takes it to a loop of its own in RAM, for which the vector at `$0318` and up to 38 bytes are borrowed: they start in page `$03`, or `$02`, at the low byte of the vector they replace, so at `$0347` with a C64's own. (With the KERNAL banked out it is the vector at `$FFFA`, and the bytes are in page `$FD`.) The program gets them back before it goes on, and its registers and memory configuration too. A C128 runs at 1 MHz meanwhile. (`Source/Teensy/KeyboardPark.h`)
+
+**Workflow:**
+| Direction | Data |
+|---|---|
+| Receive | `KeyboardGrabToken` — `0x64F6` |
+| Send | `AckToken 0x64CC` |
+| Receive | Mode (`0` = give the keyboard back, `1` = want the keyboard, or its keys once more) |
+| Send | `AckToken 0x64CC`; `FailToken 0x9B7F` and a line of text on failure |
+| Send | Mode `1` only: the keys pressed (8), matrix columns PA0 to PA7 with row PB*n* in bit *n*, `1` = pressed |
+
+The sender waits for the first `AckToken` before it sends the mode. The host asks again for each scan, 50 times a second for example. Each one takes about 0.2 mS. If it hasn't asked for 3 seconds, the C64 goes on by itself.
+
+* A program that can't take an NMI at that moment is tried again for up to 60 mS. After that a C64 is held by /DMA for the grab, as for a pause (which needs I/O banked in), and on a C128 the command fails and the program goes on.
+* The program needs 34 free bytes on its stack.
+* One NMI of CIA 2 that comes due during the grab is lost; the later ones aren't.
+* `$DC00` can't be read back, only its pins. A bit that a joystick in port 2 holds low at the moment of the grab is restored as `1`.
+* The CIA timers and the SID keep running, as during a pause: a sounding note goes on, and an interrupt that came due is taken on release.
+* Rows that a joystick in port 1 holds low are left out. RESTORE isn't in the matrix: pressing it interrupts the program on release.
+* A reset or a launch that resets the C64 ends the grab, and a pause: CIA 1 isn't put back. The next mode `1` takes the keyboard from whatever runs then.
+* During the grab, C64PauseOn and C64PauseOff only decide whether the C64 stays paused after it. WriteC64Mem and ReadC64Mem work, and leave the CPU parked, but the borrowed bytes read as the loop, and writing there crashes the C64. WriteC64Spans is refused, as during a pause.
+
+**Handler:** `KeyboardGrabCommand()`
+
+---
+
 ### Snoop Tap (TR+ Only, `DbgSnoopTap` builds only)
 Records the C64's bus cycles on chosen pages into a ring of the last 1,024 entries, and sends the ring to the host. It runs in `isrPHI2` after the IO handlers, so recording a page never delays the cartridge's answer on it, and it keeps recording while Sample Watch holds the bus snoop slot; a cycle a snoop handler, or the global Kernal replacement, claims (returns true for) is not recorded. A page flagged as a trigger and for writes freezes the ring 64 entries after its first write, so what led up to that write survives until the host takes it. Only images built with `DbgSnoopTap` defined in `TeensyROM.h` answer it. `tools/bench/snooptap.py` is its client.
 
@@ -580,6 +611,53 @@ Bus timing costs `isrPHI2` time: a check on every cycle, a GPIO read on every cy
 Each call clears the trigger and the counts it sends; page cycles that arrive while it sends are counted, as skipped, in the next call's reply.
 
 **Handler:** `SnoopTapCommand()`
+
+---
+
+### Bus Stream (TR+ Only, `DbgBusStream` builds only)
+Sends every C64 bus cycle that `isrPHI2` sees to the USB serial host, about 4 MB/s, and says where any are missing. A host can rebuild the C64's picture and sound from it, as [tr-sidecar](https://github.com/wesbiggs/tr-sidecar/blob/main/docs/bus-stream.md) does. Only images built with `DbgBusStream` defined in `TeensyROM.h` answer it. It works over USB serial only: any other client gets `FailToken` and a line of text.
+
+**Workflow:**
+| Direction | Data |
+|---|---|
+| Receive | `BusStreamToken` — `0x64F5` |
+| Receive | Mode (`0` = stop, `1` = start), nS from Phi2 rising to reading the data of a C64 read (Hi, Low; `0` = default, 340; at most 500) |
+| Send | Mode `1`: `AckToken 0x64CC`, then packets until it is stopped; `FailToken 0x9B7F` and a line of text if that time is over 500, the C64 bus is not clocking or memory is short |
+| Send | Mode `0`: `BSSE`, cycles counted (4), cycles dropped because the ring was full (4), packets sent (4): Low byte first |
+
+**Packets** are 2,048 bytes, every field Low byte first:
+
+| Offset | Size | Field |
+|---|---|---|
+| 0 | 4 | `BSS1` |
+| 4 | 4 | Packet number, from 0 |
+| 8 | 4 | Number of the first cycle in this packet, counting the missing ones. Goes back to 0 after 2^32, about 70 minutes, as do the cycles counted that a stop sends |
+| 12 | 4 | Cycles dropped so far because the ring was full |
+| 16 | 4 | Longest time between two passes of the main loop since the last packet, in µs |
+| 20 | 2 | Packets waiting |
+| 22 | 2 | Packets the ring holds |
+| 24 | 4 | ARM cycles per second |
+| 28 | 4 | C64 cycle, in 1/256 ARM cycles |
+| 32 | 504 × 4 | Entries: flags, data, address (Low, Hi) |
+
+| Flag | Meaning |
+|---|---|
+| `0x01` | Read cycle |
+| `0x02` | BA high: the 6510 has the bus |
+| `0x04` | Phi2 was already low when the data was read, so address and data can't be trusted |
+| `0x08` | The TR answered this read, and the data is what it put out |
+| `0x10` | IO1 or IO2 selected |
+| `0x20` | ROML or ROMH selected |
+| `0x40` | The TR holds /DMA, or is about to |
+| `0x80` | Not a cycle: the other three bytes (Low first) count cycles that were not recorded. With `0x01`, a DMA transfer ran in at least one of them; with `0x02`, a bus snoop handler or the global Kernal replacement took at least one; with neither, `isrPHI2` was not run in time |
+
+* Only the Phi2 high half of each cycle is in the stream, so the VIC's own fetches in the low half are not.
+* The bytes of a DMA transfer are not in it, only the number of cycles it took.
+* Other commands work during a stream. Their replies, and any text the TR prints, arrive between two packets.
+* The ring takes up to 128 KiB of the heap while the stream is on, and holds about 32 mS. A `DbgBusStream` image gives SwiftLink a receive queue of 192 KiB instead of 320, to leave room for it. A cartridge that only fits in memory without the ring starts as one that is too big does: from SD the TR reboots to MinimalBoot, which ends the stream, and from USB it is refused.
+* The stream goes on through a C64 reset, and stops by itself when the host has not read for 3 seconds. Time the TR spends inside one command that takes over a second is not counted.
+
+**Handler:** `BusStreamCommand()`
 
 ---
 

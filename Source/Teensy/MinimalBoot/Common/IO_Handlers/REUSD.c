@@ -344,6 +344,9 @@ static MASKEDRUN void REUSDRunHeld(bool Paused)
    __disable_irq();
    REUSD_MissPending = false;
    DirectREU();
+#ifdef BusStreamBuild
+   BusStream.Skip |= BusStreamGapDMA;
+#endif
    // DirectREU let the C64 go: a host pause that came during the hold takes it again
    DMA_State = Paused ? DMA_S_StartAsynch : DMA_S_DisableReady;
    __enable_irq();
