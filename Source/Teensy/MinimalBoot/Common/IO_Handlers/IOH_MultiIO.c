@@ -347,8 +347,8 @@ FLASHMEM static void MultiIOShowSet(IOSMask Picked, IOSCfg Cfg)
    IOS_Describe(MultiIODescr, IO1[rwRegNextIOHndlr] == IOH_MultiIO, Picked, Cfg);   // rsstMultiIO
 }
 
-static IOSCfg MultiIOSavedCfg() { return IOS_SavedCfg(EEPROM.read(eepAdMultiIOCfg1), EEPROM.read(eepAdMultiIOCfg2)); }
-static IOSMask MultiIOSavedMask(IOSCfg Cfg)
+FLASHMEM static IOSCfg MultiIOSavedCfg() { return IOS_SavedCfg(EEPROM.read(eepAdMultiIOCfg1), EEPROM.read(eepAdMultiIOCfg2)); }
+FLASHMEM static IOSMask MultiIOSavedMask(IOSCfg Cfg)
 {
    return IOS_SavedMask(EEPROM.read(eepAdMultiIOMask1), EEPROM.read(eepAdMultiIOMask2), Cfg);
 }
