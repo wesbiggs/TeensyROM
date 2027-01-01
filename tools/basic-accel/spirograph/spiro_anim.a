@@ -1,0 +1,273 @@
+; Double-buffered rotation for spirorotate2.asm and spirorotate3.asm, after spiro_core.a.
+; Buffer 0: bank 0, screen $0400, bitmap $2000. Buffer 1: bank 1, screen $4400, bitmap $6000.
+; $D018 = $18 serves both, so a flip is only the bank bits of $DD00.
+
+; the first buffer on show, both bitmaps clear
+animinit:
+        lda #0
+        sta VIS
+        jsr clear0
+        jsr clear1
+        jmp show
+
+; clears the hidden buffer and points drawcurve at it
+beginframe:
+        lda VIS
+        bne +
+        lda #$40
+        sta BUFOR
+        jmp clear1
++       lda #0
+        sta BUFOR
+        jmp clear0
+
+; shows the buffer just drawn, at the bottom of the screen, then moves the rotation on a degree
+endframe:
+        lda VIS
+        eor #1
+        sta VIS
+-       lda $d011           ; past line 255, wait for the next frame
+        bmi -
+-       lda $d012
+        cmp #251
+        bcc -
+        jsr show
+        clc
+        lda ACC
+        adc STEP
+        sta ACC
+        lda ACC+1
+        adc STEP+1
+        sta ACC+1
+        lda ACC+2
+        adc STEP+2
+        sta ACC+2
+        inc FR
+        bne +
+        inc FR+1
++       rts
+
+; A = degrees a frame, -128 to 127: SPD, and STEP = A * DEGSTEP
+setspeed:
+        sta SPD
+        bpl +
+        eor #$ff
+        clc
+        adc #1
++       pha
+        sta MA
+        lda #<DEGSTEP
+        sta MB
+        jsr mul8
+        lda M16
+        sta STEP
+        lda M16+1
+        sta STEP+1
+        pla
+        sta MA
+        lda #>DEGSTEP
+        sta MB
+        jsr mul8
+        clc
+        lda STEP+1
+        adc M16
+        sta STEP+1
+        lda M16+1
+        adc #0
+        sta STEP+2
+        lda SPD
+        bpl +
+        sec
+        lda #0
+        sbc STEP
+        sta STEP
+        lda #0
+        sbc STEP+1
+        sta STEP+1
+        lda #0
+        sbc STEP+2
+        sta STEP+2
++       rts
+
+show:
+        lda $dd00
+        and #$fc
+        ldx VIS
+        ora BANKBITS,x
+        sta $dd00
+        rts
+BANKBITS !byte 3, 2
+
+; back to bank 0 for the text screen
+animdone:
+        lda $dd00
+        ora #3
+        sta $dd00
+        rts
+
+; ANG += the frame's rotation
+addrot:
+        clc
+        lda ANG
+        adc ACC+1
+        sta ANG
+        lda ANG+1
+        adc ACC+2
+        sta ANG+1
+        rts
+
+!macro clearbitmapat .base {
+        lda #0
+        tax
+-
+!for p, 0, 30 {
+        sta .base + p * 256, x
+}
+        inx
+        bne -
+        ldx #$3f
+-       sta .base + $1f00, x
+        dex
+        bpl -
+        rts
+}
+clear0: +clearbitmapat $2000
+clear1: +clearbitmapat $6000
+
+; screen RAM of both buffers to A
+fillscreens:
+        pha
+        lda #<$0400
+        sta PTR
+        lda #>$0400
+        sta PTR+1
+        pla
+        pha
+        jsr fill4
+        lda #<$4400
+        sta PTR
+        lda #>$4400
+        sta PTR+1
+        pla
+        jmp fill4
+
+; FR frames over D24 jiffies, printed as frames per second with two decimals
+printfps:
+        lda D24             ; none: 0
+        ora D24+1
+        ora D24+2
+        bne +
+        lda #0
+        jmp printa
++       lda FR              ; N32 = FR * 6000
+        sta MA
+        lda #<6000
+        sta MB
+        jsr mul8
+        lda M16
+        sta N32
+        lda M16+1
+        sta N32+1
+        lda #0
+        sta N32+2
+        sta N32+3
+        lda FR+1
+        sta MA
+        lda #<6000
+        sta MB
+        jsr mul8
+        clc
+        lda N32+1
+        adc M16
+        sta N32+1
+        lda N32+2
+        adc M16+1
+        sta N32+2
+        lda FR
+        sta MA
+        lda #>6000
+        sta MB
+        jsr mul8
+        clc
+        lda N32+1
+        adc M16
+        sta N32+1
+        lda N32+2
+        adc M16+1
+        sta N32+2
+        bcc +
+        inc N32+3
++       lda FR+1
+        sta MA
+        lda #>6000
+        sta MB
+        jsr mul8
+        clc
+        lda N32+2
+        adc M16
+        sta N32+2
+        lda N32+3
+        adc M16+1
+        sta N32+3
+        ; N32 / D24, the quotient in N32
+        lda #0
+        sta R24
+        sta R24+1
+        sta R24+2
+        ldx #32
+-       asl N32
+        rol N32+1
+        rol N32+2
+        rol N32+3
+        rol R24
+        rol R24+1
+        rol R24+2
+        sec
+        lda R24
+        sbc D24
+        sta TMP
+        lda R24+1
+        sbc D24+1
+        sta TMP2
+        lda R24+2
+        sbc D24+2
+        bcc +
+        sta R24+2
+        lda TMP2
+        sta R24+1
+        lda TMP
+        sta R24
+        inc N32
++       dex
+        bne -
+        lda N32             ; hundredths: whole part, point, two digits
+        sta NUM
+        lda N32+1
+        sta NUM+1
+        lda #100
+        sta DEN
+        jsr div16
+        pha
+        lda NUM
+        sta N24
+        lda NUM+1
+        sta N24+1
+        lda #0
+        sta N24+2
+        jsr printnum
+        lda #'.'
+        jsr CHROUT
+        pla
+        sta NUM
+        lda #0
+        sta NUM+1
+        lda #10
+        sta DEN
+        jsr div16
+        pha
+        lda NUM
+        ora #$30
+        jsr CHROUT
+        pla
+        ora #$30
+        jmp CHROUT

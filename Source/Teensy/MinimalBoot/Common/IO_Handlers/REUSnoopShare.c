@@ -35,3 +35,12 @@ FASTRUN void IO2Hndlr_SnoopREU(uint8_t Address, bool R_Wn)
    fBusSnoop = (fBusSnoop == &REU_FF00_W_Check) ? &REUShare_Snoop   // armed: watch for $FF00, keep serving the KERNAL meanwhile
                                                  : reuShareBase;    // not armed, or cleared by an immediate start
 }
+
+// A $FF00 trigger left armed when the snoop's owner stops watching for it (TeensyCPU taking a program from the 6510): the trigger
+// is dropped and the displaced snoop (KernalCheck) put back on its own. True if one was armed.
+FLASHMEM bool REUShareDisarm()
+{
+   if (fBusSnoop != &REUShare_Snoop) return false;
+   fBusSnoop = reuShareBase;
+   return true;
+}

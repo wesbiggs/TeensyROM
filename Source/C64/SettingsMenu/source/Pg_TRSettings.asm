@@ -51,10 +51,11 @@ ShowTRSettings:
    lda TblEscC+EscNameColor
    sta $0286  ;set text color
 
-   ;rows 5-9, 14, 15 and 17: Special IO and the Multi IO set. rsstMultiIO holds twelve fields, each ending in a 0: Special IO On or
-   ;Off (a), then the setting of each RegMultiIORows row in order (Off, On, a MIDI type, a TDrive, or -- where it can't fit beside the
-   ;rest; r: whether sets no one has tested are offered; t: TDrive KERNAL by DMA, -- on the TR). The services at the top take b-i,
-   ;and j-p are kept for services still to come, so the rows further down start at q.
+   ;rows 5-9, 14, 15, 17 and 18: Special IO and the Multi IO set. rsstMultiIO holds thirteen fields, each ending in a 0: Special IO
+   ;On or Off (a), then the setting of each RegMultiIORows row in order (Off, On, a MIDI type, a TDrive, or -- where it can't fit
+   ;beside the rest; r: whether sets no one has tested are offered; t: TDrive KERNAL by DMA, -- on the TR; v: TeensyCPU, a TR+
+   ;service beside TDrive KERNAL alone). The services at the top take b-i, and j-p are kept for services still to come, so the rows
+   ;further down start at q.
    ;Print each field next to its key in turn; while Special IO is Off the settings are kept, and shown in dark grey.
    lda #rsstMultiIO
    sta rwRegSerialString+IO1Port   ;selects message and resets to start of string
@@ -74,6 +75,7 @@ ShowTRSettings:
    +MultiIOField 15, 29 ;r untested sets: Hide / Allow
    +MultiIOField 14, 29 ;q USB Keyboard Out
    +MultiIOField 17, 29 ;t TDrive DMA
+   +MultiIOField 18, 29 ;v TeensyCPU
    lda TblEscC+EscNameColor
    sta $0286  ;set text color back
 
@@ -136,6 +138,11 @@ StepMultiIORow
 +  cmp #'t'  ;t: step the TDrive DMA row of the Multi IO set (a cfg bit: Off / On)
    bne +
    lda #mrowTDriveDMA
+   jmp StepMultiIORow
+
++  cmp #'v'  ;v: step the TeensyCPU row of the Multi IO set, as b-i do theirs
+   bne +
+   lda #mrowTeensyCPU
    jmp StepMultiIORow
 
 +  cmp #'s'  ;REU Size Increment
@@ -217,6 +224,7 @@ MsgTRSettings:
    !tx EscC,EscArgSpaces+4, EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "r",   ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, "  Untested IO combos:", ChrReturn
    !tx EscC,EscArgSpaces+2, EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "s/S", ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, "        TR+ REU Size:", ChrReturn
    !tx EscC,EscArgSpaces+4, EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "t",   ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, "          TDrive DMA:", ChrReturn
+   !tx EscC,EscArgSpaces+4, EscC,EscOptionColor, ChrFillRight, ChrRvsOn, "v",   ChrRvsOff, ChrFillLeft, EscC,EscSourcesColor, "           TeensyCPU:", ChrReturn
    ;User Interface/other settings: their own page (Pg_UserInterface.asm)
    !tx 0
 
