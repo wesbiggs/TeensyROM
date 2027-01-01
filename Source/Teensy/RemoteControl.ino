@@ -79,6 +79,36 @@ bool DoC64IRQ()
    return true;
 }
 
+#ifdef Fab04_FullDMACapable
+// A tap or sideways swipe on a TR+ touch screen, for the TR menu (MainMenu.asm's TouchToKey): a swipe is a
+//  cursor key, a tap goes as its text row and column.  Taken whatever runs, so one from before the menu
+//  doesn't act in it later.
+FLASHMEM void TRMenuTouch()
+{
+   int32_t GX, GY;
+   const uint8_t Gesture = usbHostTouch.TakeMenuGesture(GX, GY);
+   if (Gesture == TouchGesture_None || CurrentIOHandler != IOH_TeensyROM) return;
+   if (Gesture == TouchGesture_Left || Gesture == TouchGesture_Right)
+   {
+      IO1[rwRegScratch] = Gesture == TouchGesture_Left ? 0x9d : 0x1d;  //CRSR left, CRSR right
+      InterruptC64(ricmdKey);
+      return;
+   }
+   const int32_t MinX = usbHostTouch.MinX, MaxX = usbHostTouch.MaxX, MinY = usbHostTouch.MinY, MaxY = usbHostTouch.MaxY;
+   if (MaxX <= MinX || MaxY <= MinY) return;
+   const LightPenGeom G = (TimingVidTODClks & rvtcNTSC) ? LightPen_NTSC : LightPen_PAL;
+   uint8_t Saved[4];
+   EEPROM.get(eepAdTouchCal, Saved);
+   LightPenTouchCal C;
+   if (!LightPen_TouchCalFromBytes(G, Saved, MinX, MaxX, MinY, MaxY, C)) C = LightPen_TouchDefault(G, MinX, MaxX, MinY, MaxY);
+   uint8_t Col, Row;
+   if (!LightPen_TouchTextCell(C, GX, GY, Col, Row)) return;
+   IO1[rwRegScratch] = Row;
+   IO1[rwRegTouchCol] = Col;
+   InterruptC64(ricmdTouch);
+}
+#endif
+
 FLASHMEM bool RemotePauseSID()
 {  //assumes TR is not "busy" (Handler active)
    return InterruptC64(ricmdSIDPause);

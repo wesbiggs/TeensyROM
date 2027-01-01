@@ -830,7 +830,7 @@ stcIOHandlers IOHndlr_REU_TRPage =
 
 FLASHMEM void InitHndlr_REU_TRPage()
 {
-   InitUSBMouse();
+   InitUSBMouseTouchIO1();   // the touch registers sit past the block device, at $DE80
    InitTRBlock();
    InitHndlr_REU();
 }

@@ -36,6 +36,10 @@
    USBHIDParser hid1(myusbHost);
    USBHIDParser hid2(myusbHost);
    USBHIDParser hid3(myusbHost);  //need all 3?
+#ifdef Fab04_FullDMACapable
+   #include "IO_Handlers/LightPenTouch.h"
+   LightPenTouchInput usbHostTouch(myusbHost);  //USB Touchscreen Light Pen: before the mouse, so a touch panel's own mouse is its
+#endif
    MouseController usbHostMouse(myusbHost);
 
    USBSerial USBHostSerial(myusbHost);   //update HostSerialType to match, defined in PN532_UHSU.h
@@ -113,6 +117,9 @@ struct stcIOHandlers
       #include "IO_Handlers/RAMBanks.c"
       #include "IO_Handlers/USBMouse.c"
       #include "IO_Handlers/IOH_USBMouse.c"
+   #ifdef Fab04_FullDMACapable
+      #include "IO_Handlers/IOH_LightPen.c"
+   #endif
       #include "IO_Handlers/TRBlockIO.c"
       #include "IO_Handlers/IOH_GeoRAM.c"
    #ifdef Fab04_REU
@@ -190,6 +197,9 @@ stcIOHandlers* IOHandler[] =  //Synch order/qty with enum enumIOHandlers
       &IOHndlr_None,               //IOH_UsbKbd: held in every build, so a saved Multi IO keeps its number; None without the keyboard USB type
    #endif
       &IOHndlr_MultiIO,            //IOH_MultiIO,
+   #ifdef Fab04_FullDMACapable
+      &IOHndlr_LightPen,           //IOH_LightPen,
+   #endif
       
    //*not* manually selectable, see LastSelectableIOH
                                    

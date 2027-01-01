@@ -643,6 +643,9 @@ FLASHMEM void ProcessCommand()
          CmdChannel->println(PSTR("No REU on this board"));
          return;
    #endif
+      case MouseInputToken: //host mouse or touch input, into the USB mouse's registers
+         MouseInputCommand();
+         return;
       case ResetC64Token:   //Reset C64
          CmdChannel->println("Reset cmd received");  //UI looks for this string, do not change.
          BtnPressed = true;
@@ -1452,6 +1455,59 @@ FLASHMEM void PrintSDError(const char *What)
    CmdChannel->printf(", data 0x%02x\n", SD.sdfs.sdErrorData());
 }
 #endif
+
+// Command:
+// A virtual mouse or touch surface on the host, added to the USB mouse's registers at $DF30
+// (USBMouse.c, docs/TR_USB_Mouse.md).  On the TR+ a touch is also a USB touch screen's report
+// (LightPenTouch.h), for the light pen, the touch registers and the TR menu, whatever runs.
+//
+// Workflow:
+// Receive <-- MouseInputToken (0x64F7)
+// Send --> AckToken 0x64CC
+// Receive <-- Flags (1), buttons (1), X (Hi,Low), Y (Hi,Low), wheel (1)
+// Send --> AckToken 0x64CC, or 0x9b7f and the reason
+// The first AckToken keeps firmware without this command, which answers "Unk cmd", from reading
+// the input as commands of its own: a sender waits for it.
+FLASHMEM void MouseInputCommand()
+{
+   SendAckNow();
+   uint32_t Flags, Buttons, X, Y, Wheel;
+   // on a time-out SerialAvailabeTimeout has sent FailToken and "Timeout!"
+   if (!GetUInt(&Flags, 1) || !GetUInt(&Buttons, 1) || !GetUInt(&X, 2) || !GetUInt(&Y, 2) || !GetUInt(&Wheel, 1)) return;
+   const char *Refused = NULL;
+   // bit 0 absolute, bit 1 contact, which only an absolute point has
+   if (Flags > 3 || Flags == 2) Refused = PSTR("Flags must be 0, 1 or 3");
+   else if (Buttons & 0x80) Refused = PSTR("Button bit 7 must be 0");
+   const bool MouseRegs = CurrentIOHandler == IOH_USBMouse || CurrentIOHandler == IOH_GeoRAM ||
+   #ifdef Fab04_REU
+                          CurrentIOHandler == IOH_REU_TRPage ||
+   #endif
+                          (CurrentIOHandler == IOH_MultiIO && (MultiIO_Running() & (mioUSBMouse | mioGeoRAM)));
+   #ifdef Fab04_FullDMACapable
+   const bool Touch = Flags & 1;
+   #else
+   const bool Touch = false;
+   #endif
+   if (!Refused && !MouseRegs && !Touch) Refused = PSTR("No USB mouse under this Special IO");
+   if (Refused)
+   {
+      SendU16(FailToken);
+      CmdChannel->println(Refused);
+      return;
+   }
+   #ifdef Fab04_FullDMACapable
+   if (Touch)
+   {  // the panel's reports land from the USB interrupt into the same fields
+      NVIC_DISABLE_IRQ(IRQ_USBHS);
+      asm volatile("dsb\n\tisb" ::: "memory");
+      usbHostTouch.HostReport(Flags & 2, X, Y);
+      asm volatile("" ::: "memory");
+      NVIC_ENABLE_IRQ(IRQ_USBHS);
+   }
+   #endif
+   if (MouseRegs) USBMouse_HostInput(Flags, Buttons, X, Y, (int8_t)Wheel);
+   SendAckNow();
+}
 
 #ifdef Fab04_FullDMACapable
 // Staging for one remote DMA command, from the heap and freed when the command returns.  Not

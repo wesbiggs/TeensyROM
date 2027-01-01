@@ -1,6 +1,7 @@
 ; SPDX-License-Identifier: MIT
 ;
-; GEOS input driver (128, or 64 assembled at its own address) for a USB mouse on a TeensyROM (USBMouse.c has the registers).
+; GEOS input driver (128, or 64 assembled at its own address) for a USB mouse on a TeensyROM (USBMouse.c has the registers),
+;  and on a TR+ for a USB touch screen too: a finger puts the pointer under it and holds the button down.
 
 !cpu 6502
 
@@ -17,6 +18,8 @@ BUTTON_UP     = $80
 NO_DIRECTION  = $ff
 OFF_TOP       = 228     ; the kernal reads a mouseYPos this high as above the top
 
+r0            = $02     ; GEOS's scratch pointer: its stock input drivers use it too
+
 ; beside GeoRAM, and beside the REU, whose unused registers read $FF across $DF0B-$DF1F
 PAGE_BESIDE_GEORAM = $df
 PAGE_BESIDE_REU = $de
@@ -24,8 +27,13 @@ regX          = 0
 regY          = 1
 regButtons    = 2
 regID         = 3
+regFeatures   = 7       ; bit 0: a touch screen (TR+), at TOUCH_X and TOUCH_Y
 regBlockID    = $10     ; the TR block device's, which shares the page and tells it from an REU's
 LEFT_BUTTON   = $01
+TOUCH_DOWN    = $40     ; in regButtons, where regFeatures has FEAT_TOUCH: a finger is on the touch screen
+FEAT_TOUCH    = $01
+TOUCH_X       = $de80   ; the finger's X / 2: 0-159, in IO1 past the block device (REU+USB Mouse/Disk, USB Mouse In)
+TOUCH_Y       = $de81   ; and its Y: 0-199
 
 !ifndef MOUSE_BASE { MOUSE_BASE = $fd00 }
         * = MOUSE_BASE          ; where GEOS loads an input driver
@@ -47,11 +55,14 @@ MouseInit
         sta mouseYPos
 SlowMouse
 SetMouse
-        rts
+noMouse rts                     ; movement while the pointer is off is dropped
+
+trmID   !text "TRM"
+trbID   !text "TRB"
 
 ; The block device's ID picks the page: beside an REU, $DF03-$DF05 are its address registers and can hold anything.
-;  Carry set: what reads there is not a mouse; otherwise every register read points at the page.
-FindRegs
+;  r0 then points at the page, and nothing happens unless "TRM" is there.
+UpdateMouse
         ldx #PAGE_BESIDE_GEORAM
         ldy #2
 -       lda PAGE_BESIDE_GEORAM*256+regBlockID,y
@@ -59,46 +70,52 @@ FindRegs
         bne +
         dey
         bpl -
-        bmi ++
+        !byte $2c               ; BIT abs over the LDX: found beside GeoRAM, so the read lands in its window, harmless
 +       ldx #PAGE_BESIDE_REU
-++      stx mouseID+2
-        stx readX+2
-        stx readY+2
-        stx readButtons+2
-        ldy #2
--
-mouseID lda PAGE_BESIDE_GEORAM*256+regID,y
-        cmp trmID,y
-        bne +
+        stx r0+1
+        ldy #0
+        sty r0
+        ldy #regID+2
+-       lda (r0),y
+        cmp trmID-regID,y
+        bne noMouse
         dey
-        bpl -
-        clc
-        rts
-+       sec
-        rts
-
-trmID   !text "TRM"
-trbID   !text "TRB"
-
-UpdateMouse
-        jsr FindRegs
-        bcs noMouse
-readX   lda PAGE_BESIDE_GEORAM*256+regX
+        cpy #regID
+        bcs -
+        ldy #regX
+        lda (r0),y
         sta deltaX
-readY   lda PAGE_BESIDE_GEORAM*256+regY
+        iny
+        lda (r0),y
         sta deltaY
         bit mouseOn
-        bmi readButtons
-noMouse rts                     ; movement while the pointer is off is dropped
+        bpl noMouse
 
-readButtons
-        lda PAGE_BESIDE_GEORAM*256+regButtons
-        and #LEFT_BUTTON
-        beq +
+        iny
+        lda (r0),y              ; regButtons
+        tax
+        and #TOUCH_DOWN
+        beq mouseButton
+        ldy #regFeatures        ; bit 6 is a finger only where the feature byte says there is a touch screen
+        lda (r0),y
+        lsr
+        bcc mouseButton
+        lda TOUCH_X             ; a finger is down: the pointer goes under it, and the button is down
+        asl
+        sta mouseXPos
+        lda #0
+        rol
+        sta mouseXPos+1
+        lda TOUCH_Y
+        sta mouseYPos
+        ldx #LEFT_BUTTON
+mouseButton
+        txa
+        lsr                     ; LEFT_BUTTON
         lda #0                  ; pressed
-        beq ++
-+       lda #BUTTON_UP
-++      cmp lastButton
+        bcs button
+        lda #BUTTON_UP
+button  cmp lastButton
         beq ++
         sta lastButton
         sta mouseData

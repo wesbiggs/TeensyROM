@@ -150,6 +150,7 @@ __attribute__((always_inline)) inline void TRPageIO(uint8_t Address, bool R_Wn, 
          return;
       }
       if (InIO2 && USBMouse_IO2Read(Address)) return;
+      if (!InIO2 && USBMouse_TouchIO1(Address)) return;   // past the block device's window (USBMouse.c), only where the page is IO1
       Data = TRBlockReadAt(&TRBlockDev, Address);
       if (Data != TRBLOCK_UNSERVED) DataPortWriteWaitLog(Data);
    }

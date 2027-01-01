@@ -2,7 +2,8 @@
 
 // The TR's USB mouse alone (USBMouse.c has the registers), for a program that needs nothing beside it.
 //  In IO1: a driver that probes as tools/geos does looks at $DE00 when no block device answers at $DF10.
-//  In IO2 only $DF30-$DF37, where the mouse answers under every handler that carries it.
+//  In IO2 only $DF30-$DF37, where the mouse answers under every handler that carries it. On the TR+ a touch screen's
+//  finger also reads at IO1 $DE80-$DE81.
 
 void IO1Hndlr_USBMouse(uint8_t Address, bool R_Wn);
 void IO2Hndlr_USBMouse(uint8_t Address, bool R_Wn);
@@ -10,7 +11,7 @@ void IO2Hndlr_USBMouse(uint8_t Address, bool R_Wn);
 stcIOHandlers IOHndlr_USBMouse =
 {
   "USB Mouse In",       //Name of handler
-  &InitUSBMouse,        //Called once at handler startup
+  &InitUSBMouseTouchIO1, //Called once at handler startup
   &IO1Hndlr_USBMouse,   //IO1 R/W handler
   &IO2Hndlr_USBMouse,   //IO2 R/W handler
   NULL,                 //ROML Read handler, in addition to any ROM data sent
@@ -21,7 +22,7 @@ stcIOHandlers IOHndlr_USBMouse =
 
 void IO1Hndlr_USBMouse(uint8_t Address, bool R_Wn)
 {
-   if (R_Wn) USBMouseIORead(Address);   // it drives the bus whatever R/W says
+   if (R_Wn && !USBMouse_TouchIO1(Address)) USBMouseIORead(Address);   // it drives the bus whatever R/W says
 }
 
 void IO2Hndlr_USBMouse(uint8_t Address, bool R_Wn)

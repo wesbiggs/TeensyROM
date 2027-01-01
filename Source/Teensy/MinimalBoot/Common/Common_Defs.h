@@ -100,6 +100,7 @@ static_assert(sizeof(strVersionNumber) <= 41, "strVersionNumber must fit the 40-
 #define WriteREUToken     0x64FA
 #define SampleWatchToken  0x64F9
 #define SnoopTapToken     0x64F8  // DbgSnoopTap builds only
+#define MouseInputToken   0x64F7
 #define ReadC64MemToken   0x64FD
 #define RetryToken        0x9B7E
 #define FailToken         0x9B7F
@@ -179,7 +180,9 @@ enum InternalEEPROMmap
    eepAdMultiIOCfg2   = 4244, // (1:uint8_t)    REU / GeoRAM size: RegMultiIOCfgMasks 8-15 (0: autosize)
    eepAdTDriveSD      = 4245, // (1:uint8_t)    TDrive device number of the SD unit: bits 0-4, 0 = automatic or 8-30; bits 5-7 reserved
    eepAdTDriveUSB     = 4246, // (1:uint8_t)    the same for the USB unit (eepAdTDriveSD + 1)
-   eepAdNext          = 4247, // Next address to be used
+   eepAdTouchCal      = 4247, // (4:uint8_t x4) USB Touchscreen Light Pen calibration: the two touches' X, Y as shares of the panel's range, 0-255; all 0 = none
+   eepAdLightPenFlags = 4251, // (1:uint8_t)    USB Light Pen settings: bit 0 dithering, 1 touch off, 2 mouse off, 3 pointer on, 4-5 button (0 off, 1 left, 2 up, 3 left held)
+   eepAdNext          = 4252, // Next address to be used
    eepAdUnused        = eepAdNext, // Reserved for future use, initialized to 0
    eepAdUnusedSize    = (4284-eepAdUnused), //Max size = 4284 (emulated in flash)
 };
@@ -221,6 +224,12 @@ volatile uint8_t DMA_State = DMA_S_DisableReady;
 //lands, rather than waiting on thread mode for each step.  Only a job that stages its transfer
 //before starting DMA may set it: a pause started while it is set would run the last staged transfer.
 volatile bool DMA_AutoRun = false;
+#if defined(Fab04_FullDMACapable) && !defined(MinimumBuild)
+//An IO handler's own bus job, run by DMATransferISR in place of the staged transfer.  Set it only
+//with DMA_AutoRun, in the same masked step that starts the DMA, and clear it when the job ends: the
+//job owns every cycle until it sets DMA_S_StartDisable (IOH_LightPen.c).
+void (*volatile DMAJob)() = NULL;
+#endif
 
 bool (*fBusSnoop)(uint16_t Address, bool R_Wn) = NULL;    //Bus snoop routine, return true to skip out of phi2 isr
 #if defined(Fab04_FullDMACapable) && !defined(MinimumBuild)

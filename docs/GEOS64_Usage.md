@@ -5,6 +5,7 @@
   * GEOS itself is not included: you supply the disk image.
 * Runs on the TR and the TR+, with firmware 0.9.0.1 or later.
 * The USB mouse is not a 1351 mouse: only GEOS, with the TR mouse driver the TeensyROM adds, sees it.
+* **(TR+ only)** A USB touch screen works too, through the same driver: touch to place the pointer and click, tap twice to double click, and drag to drag. See [TR_USB_Mouse.md](TR_USB_Mouse.md#touch-screen-tr). If the picture doesn't fill the panel, calibrate it once with the light pen test's **C** key (see [TR_Light_Pen.md](TR_Light_Pen.md#touch-screen)); GEOS uses the saved calibration.
 * On a C128, GEOS 128 starts the same way: see [GEOS 128 on the TeensyROM](GEOS128_Usage.md).
 
 ## Starting GEOS 64

@@ -658,6 +658,10 @@ void DMATransferISR()
 {
    // called from Phi2 isr when (DMA_State == DMA_S_TransferExecuting)
    
+#ifndef MinimumBuild
+   if (DMAJob != NULL) { DMAJob(); return; }  // an IO handler's own job runs the bus instead
+#endif
+
    if (!GP9_BA(ReadGPIO9)) return;  // bus not available, skip until it is
 
    //skip cycles, re-align to edge and in case first after BA

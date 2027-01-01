@@ -29,6 +29,7 @@
    PageIdentifyLoc    = C64ScreenRAM+40*25-1 ;bottom right corner, identifies current screen
    PageIdentifyColor  = C64ColorRAM+40*25-1  ;to make it match background color
    PILSIDScreen       = $f0
+   ChrTouch           = $f0  ;CheckForIRQGetIn's stand-in key for a touch screen tap; no key gives it
 
 ;******************************* Main Code Start ************************************   
 
@@ -367,6 +368,10 @@ JSDelay:
 
 ReadKeyboard:
    jsr CheckForIRQGetIn
+   beq WaitForJSorKey
+   cmp #ChrTouch  ;a tap on a TR+ touch screen
+   bne +
+   jsr TouchToKey
    beq WaitForJSorKey
    
    ;inc BorderColorReg ;update border on key press
@@ -782,6 +787,20 @@ smcIRQFlagged
    bne -
    jsr PrintVoiceMutes 
    jmp -
+
++  cmp #ricmdKey  ;a key from the TR (a touch screen swipe)
+   bne +
+   lda rwRegScratch+IO1Port
+   rts
+
++  cmp #ricmdTouch  ;a tap on a touch screen: keep where, and say so as ChrTouch
+   bne +
+   lda rwRegScratch+IO1Port
+   sta TouchRow
+   lda rwRegTouchCol+IO1Port
+   sta TouchCol
+   lda #ChrTouch
+   rts
 
 +  cmp #ricmdLaunch
    bne -    ;no command or false irq
@@ -1556,6 +1575,57 @@ EndReturn
    ;rts
    
    
+; A tap on a TR+ touch screen (TouchRow, TouchCol): on the highlighted item it opens it (returns ChrReturn),
+;  on another it moves the highlight there (returns 0), and on an F-key command at the bottom it returns
+;  that key.  Anything else returns 0.
+TouchToKey:
+   lda TouchRow
+   sec
+   sbc #3  ;items start on row 3
+   bcc TouchBottom
+   cmp rRegNumItemsOnPage+IO1Port
+   bcs TouchBottom
+   cmp rwRegCursorItemOnPg+IO1Port
+   bne +
+   lda #ChrReturn  ;the highlighted one: open it
+   rts
++  pha
+   lda rwRegCursorItemOnPg+IO1Port
+   jsr InverseRow  ;unhighlight the current
+   pla
+   sta rwRegCursorItemOnPg+IO1Port
+   jsr InverseRow  ;highlight the tapped one
+   lda #0
+   rts
+
+TouchBottom:  ;MsgMainOptions1/2: F1 at row 23 cols 0-14, F5 15-28; F3 at row 24 cols 0-14, F7 15-21
+   ldx TouchCol
+   lda TouchRow
+   cmp #23
+   bne +
+   lda #ChrF1
+   cpx #15
+   bcc TouchKeyDone
+   lda #ChrF5
+   cpx #29
+   bcc TouchKeyDone
+   bcs TouchNone
++  cmp #24
+   bne TouchNone
+   lda #ChrF3
+   cpx #15
+   bcc TouchKeyDone
+   lda #ChrF7
+   cpx #22
+   bcc TouchKeyDone
+TouchNone:
+   lda #0
+TouchKeyDone:
+   rts
+
+TouchRow !byte 0
+TouchCol !byte 0
+
 CharAutostartKey:   
    !byte $c3, $c2, $cd, $38, $30    ; CBM8O - Autostart key: 5 chars
 

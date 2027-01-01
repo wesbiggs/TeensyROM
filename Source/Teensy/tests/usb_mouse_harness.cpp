@@ -4,8 +4,11 @@
 //   report X Y B [W] the USB host delivers a report into the mouse controller, W the wheel
 //   unplug, plug   the mouse leaves or returns
 //   poll           the main loop's PollUSBMouse
-//   init           InitUSBMouse, as the handler starts
+//   init           InitUSBMouse, as a handler with the mouse in IO2 only starts (Multi IO, GeoRAM)
+//   hinit          IOH_USBMouse's own start (InitUSBMouseTouchIO1): the touch registers at IO1 $80 on the TR+
 //   settings BYTE  the Settings menu's power-up defaults byte 3, which init reads the divider from
+//   host F B X Y W the remote protocol's MouseInputCommand delivers flags F, buttons B (both hex),
+//                  X and Y (decimal, the 16-bit values sent) and wheel W
 //   r OFFSET       an IO read, printing the byte driven or "open"
 //   io1 r|w OFFSET a read or write through IOH_USBMouse's IO1 handler, printing as r does
 //   io2 r|w OFFSET the same through its IO2 handler
@@ -13,6 +16,9 @@
 //                  that axis (0 X, 1 Y, 2 the wheel) lands first and prints "race BYTE"
 //   spurious AXIS  the next compare-exchange on AXIS's ready word fails without a reason,
 //                  as a weak one may
+// Built with -DFab04_FullDMACapable, as for the TR+, a USB touch screen too:
+//   panel MINX MAXX MINY MAXY   the touch screen's range (PAL; no calibration saved)
+//   touch 0|1 X Y               a touch report
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -46,6 +52,23 @@ static struct MouseController : USBHIDInput
    uint8_t getButtons() { return Buttons; }
    void mouseDataClear() { X = Y = Wheel = 0; Buttons = 0; Available = false; }
 } usbHostMouse;
+
+#ifdef Fab04_FullDMACapable
+static struct
+{
+   bool Down = false, Event = false;
+   int32_t X = 0, Y = 0, MinX = 0, MaxX = 0, MinY = 0, MaxY = 0;
+   bool Available() const { return Event; }
+   void Clear() { Event = false; }
+} usbHostTouch;
+static struct
+{
+   template <typename T> void get(int, T &Value) { memset(&Value, 0, sizeof Value); }  // nothing saved
+} EEPROM;
+#define eepAdTouchCal 4247
+#define rvtcNTSC 0x10
+static uint8_t TimingVidTODClks = 0;  // PAL
+#endif
 
 static int Driven;
 static void DataPortWriteWaitLog(uint8_t Data) { Driven = Data; }
@@ -125,7 +148,7 @@ int main()
    while (fgets(Line, sizeof Line, stdin))
    {
       int X, Y, Wheel = 0;
-      unsigned Value;
+      unsigned Value, Flags;
       char Dir;
       if (sscanf(Line, "report %d %d %x %d", &X, &Y, &Value, &Wheel) >= 3)
       {
@@ -135,10 +158,23 @@ int main()
          usbHostMouse.Buttons = Value;
          usbHostMouse.Available = true;
       }
+#ifdef Fab04_FullDMACapable
+      else if (sscanf(Line, "panel %d %d %d %d", &usbHostTouch.MinX, &usbHostTouch.MaxX, &usbHostTouch.MinY, &usbHostTouch.MaxY) == 4) {}
+      else if (sscanf(Line, "touch %u %d %d", &Value, &X, &Y) == 3)
+      {
+         usbHostTouch.Down = Value != 0;
+         usbHostTouch.X = X;
+         usbHostTouch.Y = Y;
+         usbHostTouch.Event = true;
+      }
+#endif
+      else if (sscanf(Line, "host %x %x %d %d %d", &Flags, &Value, &X, &Y, &Wheel) == 5)
+         USBMouse_HostInput(Flags, Value, (uint16_t)X, (uint16_t)Y, (int8_t)Wheel);
       else if (!strncmp(Line, "unplug", 6)) usbHostMouse.Plugged = false;
       else if (!strncmp(Line, "plug", 4)) usbHostMouse.Plugged = true;
       else if (!strncmp(Line, "poll", 4)) PollUSBMouse();
       else if (!strncmp(Line, "init", 4)) InitUSBMouse();
+      else if (!strncmp(Line, "hinit", 5)) IOHndlr_USBMouse.InitHndlr();
       else if (sscanf(Line, "settings %x", &Value) == 1) IO1[rwRegPwrUpDefaults3] = Value;
       else if (sscanf(Line, "race %u", &Value) == 1) RaceAxis = Value;
       else if (sscanf(Line, "spurious %u", &Value) == 1) SpuriousAxis = Value;
