@@ -147,7 +147,12 @@ void setup()
    //  Reset assertion forces both ExRom/Game low (from C64/128)
    SetExROMAssert; //emulate 8k cart ROM
    SetGameDeassert;
-   delay(100);
+   //At power-up an Ultimate 64 looks for its SIDs at this release, and misses any it hasn't got to
+   //  when reset asserts again. That takes it up to ~260mS by its source; 150mS missed an ARMSID.
+   //  RTCBackupCheck() clears the power-on bit, so a return from MinimalBoot gets the short release.
+   //An Ultimate 64 Elite II starts looking about 1 S after power-on. The Serial.begin() waits in both
+   //  images keep this release later than that, so don't remove them without moving it.
+   delay((SRC_SRSR & SRC_SRSR_IPP_RESET_B) ? 400 : 100);
    
    SetResetAssert; //assert reset until main loop()
 
@@ -214,6 +219,7 @@ void setup()
    BigBuf = (uint32_t*)malloc(BigBufSize*sizeof(uint32_t));
 
    RTCBackupCheck();
+   RTCSetMinimumDate();
    char BuildInfo[sizeof SerialStringBuf];
    MakeBuildInfo(BuildInfo, sizeof BuildInfo);
    Serial.printf("\n%s\n%s is on-line\n", BuildInfo, strVersionNumber);
@@ -470,6 +476,29 @@ FLASHMEM void ReleaseC64ForReset()
    }
 }
 
+FLASHMEM void EthernetShutdown()
+{  //Stops the Ethernet stack and frees its RAM2. The next EthernetInit() starts it again.
+   //Every object that holds a socket is reset here: one left out keeps its socket index, which is someone else's socket after the restart.
+   client.stop();
+   client = EthernetClient(); //stop() keeps the index of a socket that was already closed
+   udp.stop();
+#ifdef FeatTCPListen
+   tcpClient.stop();
+   tcpClient = EthernetClient();
+   NetListenEnable = false; //loop() asks tcpServer for a client while this is set
+#endif
+   Ethernet.end();
+#ifdef Fab04_KernalReplace
+   if (FnetLoopPoll) { FnetLoopPoll = false; NVIC_ENABLE_IRQ(IRQ_PIT); } //else a start before the next loop() pass is polled from the PIT and from loop()
+#endif
+}
+
+FLASHMEM void EthernetShutdownUnlessListening()
+{  //The setting counts as well as the running listener: at menu start the time sync comes before the listener's start
+   if (NetListenEnable || SettingGet(stgTCPListen)) return;
+   EthernetShutdown();
+}
+
 FLASHMEM void SetUpMainMenuROM()
 {
    PendingfBusSnoop = fBusSnoop = NULL;
@@ -499,6 +528,7 @@ FLASHMEM void SetUpMainMenuROM()
    FreeGeoRAM();
    TRBlockUnmount();
    FreeSwiftlinkBuffs();
+   EthernetShutdownUnlessListening();
 #ifdef USB_MIDI_SERIAL_KEYBOARD
    UsbKbd_End();
 #endif

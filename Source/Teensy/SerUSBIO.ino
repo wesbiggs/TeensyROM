@@ -58,24 +58,31 @@
 #endif
 
 
+#ifdef Dbg_SerMem
+FLASHMEM void CmdChannelPrintln(const char *Msg)
+{
+   CmdChannel->println(Msg);
+}
+#endif
+
 FLASHMEM void ServiceSerial(Stream *ThisCmdChannel)
 {  //ThisCmdChannel->available() confirmed before calling
-   CmdChannel = ThisCmdChannel;
-
    if (CurrentIOHandler == IOH_TR_BASIC) return; //special case, handler will take care of serial input
    
-   uint8_t CharIn = CmdChannel->read();
+   uint8_t CharIn = ThisCmdChannel->read();
+
+   //The USB host port carries only the framed 'd' protocol (docs/ControlComms.md): a console
+   //device plugged in there (a Meatloaf, for one) prints text whenever it likes, and a stray
+   //letter in that text must not run a console command, nor claim CmdChannel: the TR's status
+   //messages keep going to whoever last commanded it, not to the console device. The TR's own
+   //USB port and TCP only ever hear a sender that opened them on purpose.
+   if (ThisCmdChannel == &USBHostSerial && CharIn != 0x64) return;
+
+   CmdChannel = ThisCmdChannel;
    switch (CharIn)
    {
       case 0x64: //'d' remote command identifier (first byte)
          ProcessCommand();
-         break;
-      case 'e': //Reset EEPROM to defaults
-         SetEEPDefaults();
-         CmdChannel->println("Applied upon reboot");
-         break;
-      case 'b': //bus analysis
-         BusAnalysis();
          break;
    #ifdef Dbg_SerBusLat
       case 'U': //bus latency of USB controller and GPIO accesses
@@ -329,7 +336,7 @@ FLASHMEM void ServiceSerial(Stream *ThisCmdChannel)
          break;       
    #endif
          
-   // f, x
+   // f, g, h, x
    #ifdef Dbg_SerMem 
       case 'f': //show build info+free mem
          {
@@ -377,6 +384,13 @@ FLASHMEM void ServiceSerial(Stream *ThisCmdChannel)
                TotalStructSize, TotalStructSize/1024, (uint32_t)TeensyROMMenu);
             CmdChannel->printf("TeensyROMMenu/sub (%d) Items: %d (%dk) of Flash\n\n", FileCount, TotalSize, TotalSize/1024);
          }
+         break;
+      case 'g': //Ethernet start
+         CmdChannel->println(EthernetInit(CmdChannelPrintln) ? PSTR("Ethernet started") : PSTR("Ethernet start failed"));
+         break;
+      case 'h': //Ethernet shut down: frees its RAM2 (see it with x)
+         EthernetShutdown();
+         CmdChannel->println(PSTR("Ethernet shut down"));
          break;
       case 'x': 
          { 
@@ -482,7 +496,7 @@ FLASHMEM void ServiceSerial(Stream *ThisCmdChannel)
    #ifdef Dbg_SerTimChg
       case 't': //timing commands, 2 letters and 3-4 numbers
          CmdChannel->printf("-----\n");
-         {  //the letter can arrive after the 't' too, and read as a top-level command ('e' resets the EEPROM). A bare 't' lists
+         {  //the letter can arrive after the 't' too, and read as a top-level command (before 'de', a stray 'e' reset the EEPROM). A bare 't' lists
             //  after this wait, and host tools take 0.3 S of quiet after the "-----" as the end of the listing: keep it well under
             uint32_t StartTOMillis = millis();
             while(!CmdChannel->available() && (millis() - StartTOMillis) < 100) CmdInputPoll();
@@ -690,7 +704,26 @@ FLASHMEM void ProcessCommand()
          return;
       case FWCheckToken: //Check firmware type
          SendU16(FWFullToken);
-         return;   
+         return;
+      //"de" and "db", typeable at a terminal; refused from the USB host port, where a
+      //console device's own text can form any printable token pair by accident
+      case SetEEPDefaultsToken: //Reset EEPROM settings to defaults
+         if (CmdChannel == &USBHostSerial)
+         {
+            SendU16(FailToken);
+            return;
+         }
+         SetEEPDefaults();
+         CmdChannel->println("Applied upon reboot");
+         return;
+      case BusAnalysisToken: //Sample and report C64 bus activity
+         if (CmdChannel == &USBHostSerial)
+         {
+            SendU16(FailToken);
+            return;
+         }
+         BusAnalysis();
+         return;
    }
 
 
@@ -703,7 +736,7 @@ FLASHMEM void ProcessCommand()
 
    if (CurrentIOHandler != IOH_TeensyROM && !ASIDAllowed)
    {
-      //left unread, the time bytes would each run as a command of their own: 'e' resets EEPROM
+      //left unread, the time bytes would each run as a command of their own: a 0x64 can reset or launch
       uint32_t RefusedTime;
       if (TokenVal == SetRTCToken) GetUInt(&RefusedTime, 4);
       SendU16(FailToken);
