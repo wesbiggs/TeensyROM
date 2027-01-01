@@ -1,7 +1,7 @@
 #!/bin/bash
 # Rebuilds personal/all-in, Wes's own firmware with everything he is working on: tdrive (Multi IO and
-# TDrive), with the branches in BRANCHES merged in, then personal/tools (this script, the CI step
-# that fetches reSID, the rerere cache).
+# TDrive), with the branches in BRANCHES merged in, then personal/tools (this script, the personal
+# build's settings and CI steps, the rerere cache).
 #
 #   tools/personal/rebuild-all-in.sh              rebuild from origin's branches, test, leave it local
 #   tools/personal/rebuild-all-in.sh --push       the same, then force-push personal/all-in
@@ -16,7 +16,9 @@ set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 
 BASE=tdrive
-BRANCHES=(feat/lightpen-on-multiio firmware/teensycpu-on-tdrive snoop/on-0.9.1 personal/tools)
+# name@from: take only the branch's commits after origin/<from> (a branch made on upstream, not on
+# tdrive), rebased onto tdrive in a local tmp/ branch
+BRANCHES=(feat/lightpen-dma firmware/teensycpu-on-tdrive feat/tr-sidecar@main personal/tools)
 # TRCustomBasicCommands needs KickAssembler; leave it out where that can't be fetched
 SKIP_C64=${SKIP_C64:-}
 
@@ -59,7 +61,17 @@ fi
 # this clone's record of where origin/tdrive has been). Merging it as it is would bring in the old
 # tdrive commits a second time. The branch on origin is left as it is.
 source_of() {
-  local b=$1 fp
+  local b=$1 fp from
+  if [[ "$b" == *@* ]]; then
+    from=${b#*@}; b=${b%@*}
+    git branch -q -f "tmp/$b" "origin/$b"
+    if ! git rebase -q --onto "origin/$BASE" "origin/$from" "tmp/$b" >&2; then
+      echo "Rebasing tmp/$b onto $BASE stopped on a conflict: resolve it and git rebase --continue, then run this again." >&2
+      exit 1
+    fi
+    git checkout -q --detach
+    echo "tmp/$b"; return
+  fi
   if [ -z "$(git cherry "origin/$BASE" "origin/$b" | grep '^-' || true)" ]; then echo "origin/$b"; return; fi
   fp=$(git merge-base --fork-point "origin/$BASE" "origin/$b" || true)
   if [ -z "$fp" ]; then
@@ -79,6 +91,7 @@ git checkout -q -B personal/all-in "origin/$BASE"
 for b in "${BRANCHES[@]}"; do
   src=$(source_of "$b")
   git checkout -q personal/all-in
+  b=${b%@*}
   echo "== merging $b$([ "$src" = "origin/$b" ] || echo " (rebased onto $BASE)")"
   if ! git merge -q --no-ff --no-edit "$src"; then
     for f in $(git diff --name-only --diff-filter=U | grep -E "$GENERATED" || true); do
