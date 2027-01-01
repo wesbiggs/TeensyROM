@@ -16,6 +16,7 @@ TDrive isn't in this firmware yet. A mask bit, cfg bits, EEPROM bytes and IO reg
     ▐q▌    USB Keyboard Out: Off
     ▐r▌  Untested IO combos: Hide
   ▐s/S▌        TR+ REU Size: Auto (RAM)
+    ▐t▌RR/FC3-101/SS TR+REU: On
 ```
 
 - **a** (or **A**) switches Special IO On or Off. Off runs no Special IO; the rows below turn dark grey but keep their settings, so On brings them back.
@@ -24,6 +25,7 @@ TDrive isn't in this firmware yet. A mask bit, cfg bits, EEPROM bytes and IO reg
 - **r** (Untested IO combos) is Hide or Allow: whether sets that fit but haven't been run on hardware are offered (see Tested sets below). Hide while the set is an untested one clears it.
 - On a TR the REU and Kernal Replace always show `--`.
 - Kernal Replace still loads the file picked with Shift-K below.
+- **s/S** and **t** are the TR+ REU size and the REU beside the freezer cartridges, which sat at b/B and c before the Multi IO rows took those keys. The User Interface/Other settings keep their page on **+**.
 - Debug logs the IO accesses as before and answers none, so it runs beside anything. Its USB MIDI monitor stays off while MIDI is on, since both use the USB MIDI ports.
 - **q** (USB Keyboard Out) is Off or On: the C64 types on whatever the TeensyROM's micro-USB port is plugged into ([USB_Keyboard.md](USB_Keyboard.md)). Its registers sit in the REU's repeats, so it goes beside any set, but beside another service it is an untested set until one has been run on hardware. An Arduino IDE build has no keyboard USB type, so there the row shows `--`.
 
