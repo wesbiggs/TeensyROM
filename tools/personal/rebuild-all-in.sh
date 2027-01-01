@@ -55,22 +55,62 @@ if git cat-file -e "origin/personal/tools:$CACHE" 2>/dev/null; then
   cp -rn "$seed/$CACHE/." .git/rr-cache/
 fi
 
-# A branch that still carries an older copy of tdrive (tdrive was rebased or force-pushed since it
-# was made: some of its commits are already in tdrive under other hashes) is rebased onto tdrive
-# first, in a local tmp/ branch, from where it forked off tdrive's history (git's fork point, from
-# this clone's record of where origin/tdrive has been). Merging it as it is would bring in the old
-# tdrive commits a second time. The branch on origin is left as it is.
+# A branch that still carries an older copy of tdrive (tdrive was rebased or force-pushed since the
+# branch was made: some of its commits are already in tdrive under other hashes) goes in as one
+# squashed commit in a local tmp/ branch: its net change since it forked off tdrive's history (git's
+# fork point, from this clone's record of where origin/tdrive has been), applied onto tdrive with
+# --3way, so rerere can replay earlier resolutions. Replaying its commits one by one over tdrive's
+# own changes conflicts at each step, and merging it as it is would bring the old tdrive commits in a
+# second time. A tmp/ branch made from the same branch and tdrive commits is reused. The branch on
+# origin is left as it is.
+fix_generated_and_count() {
+  for f in $(git diff --name-only --diff-filter=U | grep -E "$GENERATED" || true); do
+    git checkout --ours -- "$f" 2>/dev/null || git show "HEAD:$f" > "$f"; git add "$f"
+  done
+  if git diff --name-only --diff-filter=U | grep -q '^tools/lib/c64-projects.test.mjs$'; then
+    n=$(node -e "console.log(require('./tools/c64-projects.json').projects.length)")
+    python3 - "$n" <<'PY'
+import re, sys
+p = 'tools/lib/c64-projects.test.mjs'; s = open(p).read()
+s = re.sub(r'<<<<<<< [^\n]*\n.*?=======\n.*?>>>>>>> [^\n]*\n', lambda m: "  assert.equal(projects.length, %s);\n" % sys.argv[1], s, flags=re.S)
+open(p, 'w').write(s)
+PY
+    git add tools/lib/c64-projects.test.mjs
+  fi
+}
+
+squash_onto_base() {   # squash_onto_base branch from-commit
+  local b=$1 from=$2 src base
+  src=$(git rev-parse "origin/$b"); base=$(git rev-parse "origin/$BASE")
+  if git rev-parse -q --verify "tmp/$b" >/dev/null &&
+     git log -1 --format=%B "tmp/$b" | grep -q "personal-all-in-source: $b $src" &&
+     git log -1 --format=%B "tmp/$b" | grep -q "personal-all-in-base: $BASE $base"; then
+    echo "tmp/$b"; return
+  fi
+  git checkout -q -B "tmp/$b" "origin/$BASE" >&2
+  git diff --binary "$from" "origin/$b" | git apply --3way --index >&2 2>/dev/null || true
+  fix_generated_and_count >&2
+  if [ -n "$(git diff --name-only --diff-filter=U)" ]; then
+    echo "Applying $b's changes onto $BASE (in tmp/$b) left conflicts rerere hasn't seen:" >&2
+    git diff --name-only --diff-filter=U >&2
+    echo "Resolve them, git add them, then commit with these two lines in the message and run this again:" >&2
+    echo "  personal-all-in-source: $b $src" >&2
+    echo "  personal-all-in-base: $BASE $base" >&2
+    exit 1
+  fi
+  git commit -q -m "$b on $BASE, squashed for personal/all-in
+
+personal-all-in-source: $b $src
+personal-all-in-base: $BASE $base" >&2
+  git checkout -q --detach >&2
+  echo "tmp/$b"
+}
+
 source_of() {
   local b=$1 fp from
   if [[ "$b" == *@* ]]; then
     from=${b#*@}; b=${b%@*}
-    git branch -q -f "tmp/$b" "origin/$b"
-    if ! git rebase -q --onto "origin/$BASE" "origin/$from" "tmp/$b" >&2; then
-      echo "Rebasing tmp/$b onto $BASE stopped on a conflict: resolve it and git rebase --continue, then run this again." >&2
-      exit 1
-    fi
-    git checkout -q --detach
-    echo "tmp/$b"; return
+    squash_onto_base "$b" "origin/$from"; return
   fi
   if [ -z "$(git cherry "origin/$BASE" "origin/$b" | grep '^-' || true)" ]; then echo "origin/$b"; return; fi
   fp=$(git merge-base --fork-point "origin/$BASE" "origin/$b" || true)
@@ -78,13 +118,7 @@ source_of() {
     echo "origin/$b carries an older tdrive and this clone can't tell where it forked: rebase it onto $BASE first." >&2
     exit 1
   fi
-  git branch -q -f "tmp/$b" "origin/$b"
-  if ! git rebase -q --onto "origin/$BASE" "$fp" "tmp/$b" >&2; then
-    echo "Rebasing tmp/$b onto $BASE stopped on a conflict: resolve it and git rebase --continue, then run this again." >&2
-    exit 1
-  fi
-  git checkout -q --detach
-  echo "tmp/$b"
+  squash_onto_base "$b" "$fp"
 }
 
 git checkout -q -B personal/all-in "origin/$BASE"
