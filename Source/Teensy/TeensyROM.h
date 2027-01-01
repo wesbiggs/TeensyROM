@@ -24,9 +24,10 @@
 #define DefSIDName          "DivertigO:   Death Is No Evil" 
 
 #define MaxRAM_ImageSize  (72)   // RAM1 space (in kB) used for CRT & Transfer buffer
-// personal/all-in: 72, not 128. With TeensyCPU, the light pen and the snoop in one image the TR+'s
-//    RAM1 code takes nine 32 KB banks; 128 left -28.8k for the stack. 72 leaves ~28.5k. A PRG still
-//    fits whole; a CRT's chips past 72k are malloc'd in RAM2, as larger CRTs' always were.
+// personal/all-in: 72, not 128. With TeensyCPU and the light pen in one image (the snoop was in it
+//    then too) the TR+'s RAM1 code took nine 32 KB banks, and 128 left -28.8k for the stack; 72 left
+//    ~28.4k. A PRG still fits whole; a CRT's chips past 72k are malloc'd in RAM2, as larger CRTs'
+//    always were.
 // Test case: Random(?) NFC tag with large directory, crash when tapped
 //    20000 free got further, but still crashes.  Less always crashes
 //    *Need >24000 RAM1 free for local
