@@ -712,6 +712,19 @@ bool DMAByte(uint8_t *Data)
    return true;
 }
 
+// A CIA's interrupt control register ($DC0D, $DD0D and their mirrors) mostly misses a single DMA write on an NTSC C128:
+// $DD0D took 1 to 7 of 30, with R/W and the address from 60 nS earlier to 15 nS later, and 60 of 60 when a test build
+// wrote it in four cycles running (R/W falling with the address, without nS_DMARWDelay).  The register sets or clears
+// mask bits, so the same byte again changes nothing.
+#define DMA_ICR_WRITES  8
+__attribute__((always_inline)) inline bool DMAWritesByteAgain(uint32_t *ICRWrites)
+{  // after each DMAByte that wrote, with a count the caller clears when the VIC takes a cycle: they have to be consecutive
+   if (DMA_RnW || ((DMA_StartAddr + (DMA_FixC64Addr ? 0 : DMA_Count)) & 0xFE0F) != 0xDC0D) return false;
+   if (++*ICRWrites < DMA_ICR_WRITES) return true;
+   *ICRWrites = 0;
+   return false;
+}
+
 void DMATransferISR()
 {
    // called from Phi2 isr when (DMA_State == DMA_S_TransferExecuting)
@@ -726,6 +739,7 @@ void DMATransferISR()
    while(GP6_Phi2(ReadGPIO6)); //Find phi2 falling
    while(!GP6_Phi2(ReadGPIO6)); //Find phi2 rising
    
+   uint32_t ICRWrites = 0;
    while (DMA_Count != DMA_Length)
    {
       while(GP6_Phi2(ReadGPIO6)); //Find phi2 falling
@@ -734,7 +748,7 @@ void DMATransferISR()
       
       if (!DMAByte(&DMA_Buffer[DMA_Count])) return;
 
-      DMA_Count++;
+      if (!DMAWritesByteAgain(&ICRWrites)) DMA_Count++;
    }
 #ifndef MinimumBuild  //the extension image runs no locked slices, and has little ITCM left
    if (DMA_AutoRun)
@@ -760,13 +774,15 @@ void DMATransferISR()
 // /DMA goes up right after the last one.  Only the cycles the VIC takes with BA are left undriven.
 FASTRUN void DMADrivenTransfer()
 {
+   uint32_t ICRWrites = 0;
    for (;;)
    {
       if (!DMAByte(&DMA_Buffer[DMA_Count]))
       {
+         ICRWrites = 0;
          while(!GP6_Phi2(ReadGPIO6)); //the VIC's cycle: to its end
       }
-      else if (++DMA_Count == DMA_Length)
+      else if (!DMAWritesByteAgain(&ICRWrites) && ++DMA_Count == DMA_Length)
       {
          if (DMA_Expect != NULL)
          {

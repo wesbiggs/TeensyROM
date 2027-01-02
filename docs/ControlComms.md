@@ -488,6 +488,8 @@ Writes a sequential C64 memory segment with supplied data.
  
 The data is staged in a buffer of its own, so a write never touches a running cartridge's ROM or REU emulation's memory. That buffer comes from the heap, which a large cartridge or REU emulation can have used up, and then the write is refused with `No memory to stage <n> bytes` and its data bytes are discarded. Write C64 Memory Spans and Read C64 Memory stage their data the same way, and are refused the same way, before any data is sent. [Write REU Memory](#write-reu-memory-tr-only) stages nothing, so it is never refused for memory.
 
+A byte for a CIA's interrupt control register (`$DC0D`, `$DD0D` and their mirrors) is written in eight consecutive cycles, here and by Write C64 Memory Spans: an NTSC C128 mostly lost it when it was written once. Earlier firmware writes it once, so a host that has to work with that should have the C64's CPU write it.
+
 **Handler:** `WriteC64MemCommand()`
  
 ---
