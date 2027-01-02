@@ -18,6 +18,13 @@
    #define Fab04_DebugSignals         //For debug only
 #endif
 
+#if defined(DbgBusStream) && defined(Fab04_FullDMACapable) && !defined(MinimumBuild)
+   #define BusStreamBuild             //the bus stream's hooks in isrPHI2 and the data port writes
+   extern volatile uint32_t BusStreamDrove;
+   void BusStreamKeepUp();            //BusStreamUSB.ino
+#else
+   #define BusStreamKeepUp()
+#endif
 #if defined(DbgSnoopTap) && defined(Fab04_FullDMACapable) && !defined(MinimumBuild)
    #define SnoopTapBuild              //the snoop tap's hooks in isrPHI2 and the data port waits
 #endif
@@ -89,6 +96,8 @@ static_assert(sizeof(strVersionNumber) <= 41, "strVersionNumber must fit the 40-
 #define CopyFileToken     0x64FF
 #define GetFileToken      0x64B0
 #define DeleteFileToken   0x64CF
+#define RenameItemToken   0x64CE
+#define DeleteFolderToken 0x64CD
 #define AckToken          0x64CC
 #define GetDirectoryToken 0x64DD  // regular JSON format, to be deprecated
 #define GetDirNDJSONToken 0x64DE  // NDJSON format
@@ -98,6 +107,8 @@ static_assert(sizeof(strVersionNumber) <= 41, "strVersionNumber must fit the 40-
 #define WriteREUToken     0x64FA
 #define SampleWatchToken  0x64F9
 #define SnoopTapToken     0x64F8  // DbgSnoopTap builds only
+#define KeyboardGrabToken 0x64F6
+#define BusStreamToken    0x64F5  // DbgBusStream builds only
 #define ReadC64MemToken   0x64FD
 #define RetryToken        0x9B7E
 #define FailToken         0x9B7F
@@ -198,6 +209,7 @@ enum DMA_States  //used with DMA_State
    DMA_S_TransferReady,    //DMA asserted, ready for action from DMA_S_StartAsynch
    DMA_S_TransferExecuting,//DMA asserted, DMATransferISR hook active, transfer in progress,
    DMA_S_TransferComplete, //DMA asserted, transfer complete
+   DMA_S_Parked,           //DMA not asserted: the CPU runs the keyboard grab's loop, and only its transfers may take the bus
    
    DMA_S_BeginStartStates, //states higher than this request action during phi1 vic cycle
    
@@ -210,7 +222,9 @@ enum DMA_States  //used with DMA_State
 
    //used by REU and CRT pause/bank swap:
    DMA_S_StartImmediate,        //activate immediately (current cycle)            -> DMA_S_ActiveReady
-   
+
+   //used by the keyboard grab, with the CPU held or in a loop that only reads:
+   DMA_S_StartDriven,           //activate, transfer and release at once          -> DMA_DrivenEnd
 };
 
 #define DMA_TIMEOUT_CYCLES  5000
@@ -220,6 +234,10 @@ volatile uint8_t DMA_State = DMA_S_DisableReady;
 //lands, rather than waiting on thread mode for each step.  Only a job that stages its transfer
 //before starting DMA may set it: a pause started while it is set would run the last staged transfer.
 volatile bool DMA_AutoRun = false;
+#if defined(Fab04_FullDMACapable) && !defined(MinimumBuild)
+volatile bool DMA_DrivenStart = false;                  //an asynchronous start goes on as DMA_S_StartDriven does
+volatile uint8_t DMA_DrivenEnd = DMA_S_DisableReady;    //the state that leaves
+#endif
 
 bool (*fBusSnoop)(uint16_t Address, bool R_Wn) = NULL;    //Bus snoop routine, return true to skip out of phi2 isr
 #if defined(Fab04_FullDMACapable) && !defined(MinimumBuild)
@@ -378,6 +396,7 @@ const uint8_t OutputPins[] = {
 #define DMAIsAsserted       (!(CORE_PIN30_PORTREG & CORE_PIN30_BITMASK))  //the output latch: this board holds /DMA low
 #define SetNMIAssert        CORE_PIN25_PORTCLEAR = CORE_PIN25_BITMASK //active low
 #define SetNMIDeassert      CORE_PIN25_PORTSET = CORE_PIN25_BITMASK 
+#define NMIIsAsserted       (!(CORE_PIN25_PORTREG & CORE_PIN25_BITMASK))   //by the TR
 #define SetIRQAssert        CORE_PIN24_PORTCLEAR = CORE_PIN24_BITMASK //active low
 #define SetIRQDeassert      CORE_PIN24_PORTSET = CORE_PIN24_BITMASK 
                             
@@ -576,6 +595,9 @@ __attribute__((always_inline)) inline void DataPortWriteWait(uint8_t Data)
    CORE_PIN10_PORTSET = RegBits;
    CORE_PIN10_PORTCLEAR = ~RegBits & GP7_DataMask;
    DbgSnoopTap_Driven();
+#ifdef BusStreamBuild
+   BusStreamDrove = RegBits | 0x80000000;  //BusStreamDroveAny
+#endif
    
    //WaitUntil_nS(nS_DataHold);  
    uint32_t Cyc_DataHold = nSToCyc(nS_DataHold); //avoid calculating every time

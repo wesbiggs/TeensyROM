@@ -34,10 +34,14 @@
 #include "MinimalBoot/Common/Menu_Regs.h"
 #include "MinimalBoot/Common/C64Spans.h"
 #include "MinimalBoot/Common/DMAControl.c"
+#ifdef BusStreamBuild
+   #include "BusStream.h"
+#endif
 #include "MinimalBoot/Common/DriveDirLoad.h"
 #include "LoadedListing.h"
 #include "GEOS/GeosTargets.h"
 #include "Unzip/Unzip.h"
+#include "FileOps/FileOps.h"
 #include "MainMenuItems.h"
 #ifdef VM_EXTENSIONS_ENABLED
    // Before IOHandlers.h: PollingHndlr_TeensyROM is where the record is shown.
@@ -81,6 +85,9 @@ bool RemoteChangedLoadedDir = false; //a remote file command wrote in the direct
 uint8_t nfcState = nfcStateBitDisabled; //default disabled unless set in eeprom and passes init
 Stream *CmdChannel  = &Serial; 
 bool isFrozen = false;
+#ifdef Fab04_FullDMACapable
+   #include "KeyboardGrab.h"
+#endif
 void (*fSpecialBtnChange)(bool Up_nDn);    //Pointer to function called when Special Button Changes
 
 #ifdef Fab04_SpecialButton
@@ -309,6 +316,7 @@ void loop()
       detachInterrupt( digitalPinToInterrupt(DotClk_Debug_PIN) );
 #endif
       SetResetAssert;
+      ReleaseC64ForReset();
 #ifdef DbgIOTraceLog
       TraceLogMarker(IOTLMrkResetAssert);
 #endif
@@ -317,7 +325,11 @@ void loop()
       PrintResetSnapshot();
 #endif
       FlushCmdChannel(CmdChannel);
+#ifdef BusStreamBuild
+      BusStreamDelay(50);
+#else
       delay(50); 
+#endif
       uint32_t NextInterval = 10000, beginWait = millis();
       bool LEDState = true, DefEEPReboot = false;
       while(ReadButton==0)
@@ -341,7 +353,11 @@ void loop()
    #ifdef DbgIOTraceLog
       TraceLogMarker(IOTLMrkResetRelease);  //before the debounce, C64 is already running
    #endif
+   #ifdef BusStreamBuild
+      BusStreamDelay(50);  //debounce
+   #else
       delay(50);  //debounce
+   #endif
 #else
       SetResetDeassert;
    #ifdef DbgIOTraceLog
@@ -382,10 +398,15 @@ void loop()
          if ((FrozenLEDState = !FrozenLEDState)) SetLEDOn;
          else SetLEDOff;
       }
-      
+      #ifdef Fab04_FullDMACapable
+      KeyGrabCheckHost();
+      #endif
    }
    
    if (Serial.available()) ServiceSerial(&Serial);
+#ifdef BusStreamBuild
+   if (BusStream.On) BusStreamService();
+#endif
    myusbHost.Task();
    
    if (nfcState == nfcStateEnabled) nfcCheck();
@@ -439,6 +460,22 @@ FLASHMEM void FnetLoopPollService()
    }
 }
 #endif
+
+// Ends a pause or a keyboard grab.  Also from loop() with /RESET down: a cartridge launched directly
+// doesn't come through SetUpMainMenuROM, and a host command can park the C64 after it has.
+FLASHMEM void ReleaseC64ForReset()
+{
+   #ifdef Fab04_FullDMACapable
+   KeyGrabForget();
+   #endif
+   if (isFrozen) SetLEDOn;   // the pause flashes it
+   isFrozen = false;
+   if (DMA_State != DMA_S_DisableReady)
+   {  // the state first: a start still pending in isrPHI2 would take /DMA again
+      DMA_State = DMA_S_DisableReady;
+      SetDMADeassert;
+   }
+}
 
 FLASHMEM void EthernetShutdown()
 {  //Stops the Ethernet stack and frees its RAM2. The next EthernetInit() starts it again.
@@ -525,7 +562,7 @@ FLASHMEM void SetUpMainMenuROM()
          break;
    }
    
-   isFrozen = false;
+   ReleaseC64ForReset();
    doReset = true;
    //Every return to the menu calls this. Clear after setting doReset: the old menu keeps running until the loop
    //  asserts /RESET, and rCtlBootComplete is ignored while doReset is set, so the old menu can't set it again.
@@ -781,6 +818,9 @@ FLASHMEM void SpecialBtn_Pause(bool Up_nDn)
 {
    if (!Up_nDn) //button pressed down
    {
+      #ifdef Fab04_FullDMACapable
+      if (KeyGrabTakesPause(!KeyGrab.WasFrozen)) return;
+      #endif
       if ((isFrozen = !isFrozen))
       {
          DMA_State = DMA_S_StartAsynch; 
