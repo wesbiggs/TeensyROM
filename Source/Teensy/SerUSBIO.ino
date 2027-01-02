@@ -732,7 +732,8 @@ FLASHMEM void ProcessCommand()
       (TokenVal == PingToken         || TokenVal == GetFileToken      ||
        TokenVal == GetDirectoryToken || TokenVal == GetDirNDJSONToken ||
        TokenVal == SendFileToken     || TokenVal == PostFileToken     ||
-       TokenVal == CopyFileToken     || TokenVal == DeleteFileToken);
+       TokenVal == CopyFileToken     || TokenVal == DeleteFileToken   ||
+       TokenVal == RenameItemToken   || TokenVal == DeleteFolderToken);
 
    if (CurrentIOHandler != IOH_TeensyROM && !ASIDAllowed)
    {
@@ -759,6 +760,12 @@ FLASHMEM void ProcessCommand()
          break;
       case DeleteFileToken:
          DeleteFileCommand();
+         break;
+      case RenameItemToken:
+         RenameItemCommand();
+         break;
+      case DeleteFolderToken:
+         DeleteFolderCommand();
          break;
       case GetFileToken:
          GetFileCommand();
