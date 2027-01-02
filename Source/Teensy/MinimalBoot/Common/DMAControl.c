@@ -597,7 +597,7 @@ static FLASHMEM void StartSliceOnStore(uint32_t WaituS)
    SnoopMarkSlice();
 #endif
    SampleLockArmed = true;
-   while (SampleLockArmed && micros() - Began < WaituS);
+   while (SampleLockArmed && micros() - Began < WaituS) BusStreamKeepUp();   // the store starts the slice meanwhile
    if (StartSliceIfNoStore()) SampleStats.Unlocked++;
    else SampleStats.Locked++;
 }
@@ -653,7 +653,12 @@ FLASHMEM bool WriteC64Spans(const C64Span *Spans, uint32_t Count, uint8_t *Paylo
       {
          uint32_t Slice = Spans[Num].Len - Done;
          if (SliceBytes && Slice > SliceBytes) Slice = SliceBytes;
+#ifdef BusStreamBuild
+         const uint32_t GapBegan = micros();
+         if (*Landed) do BusStreamKeepUp(); while (micros() - GapBegan < GapuS);
+#else
          if (*Landed) delayMicroseconds(GapuS);
+#endif
          if (millis() - Began >= DMA_SPANS_CEILING_mS) return false;
          if (!PerformDMA(DMA_WRITE, Spans[Num].Addr + Done, Payload + *Landed, Slice, DMA_ADDR_INCREMENT))
             return false;

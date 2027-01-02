@@ -81,6 +81,11 @@ test('a command that took seconds, its reply still in USB, does not stop the str
     ['64cc', 'on sent 4 read 340', 'on sent 8 read 340']);
 });
 
+test('a command keeps sending, and a host that reads nothing during it does not stop the stream', { skip }, () => {
+  assert.deepEqual(runUsb('cmd 1 0', 'keep 100', 'state', 'host 0', ...Array(400).fill('keep 10000'), 'state', 'host 1', 'pass 100', 'state'),
+    ['64cc', 'on sent 4 read 340', 'on sent 4 read 340', 'on sent 8 read 340']);
+});
+
 test('a read time that would keep loop() from running again is refused', { skip }, () => {
   assert.deepEqual(runUsb('cmd 1 21505', 'state', 'cmd 1 500', 'state'),
     ['9b7f', 'Read time must be 0 to 500 nS', 'off sent 0 read 340', '64cc', 'on sent 0 read 500']);

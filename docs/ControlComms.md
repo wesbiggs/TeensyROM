@@ -628,7 +628,7 @@ Sends every C64 bus cycle that `isrPHI2` sees to the USB serial host, about 4 MB
 | 4 | 4 | Packet number, from 0 |
 | 8 | 4 | Number of the first cycle in this packet, counting the missing ones. Goes back to 0 after 2^32, about 70 minutes, as do the cycles counted that a stop sends |
 | 12 | 4 | Cycles dropped so far because the ring was full |
-| 16 | 4 | Longest time between two passes of the main loop since the last packet, in µs |
+| 16 | 4 | Longest time between two looks at the ring since the last packet, in µs |
 | 20 | 2 | Packets waiting |
 | 22 | 2 | Packets the ring holds |
 | 24 | 4 | ARM cycles per second |
@@ -648,9 +648,9 @@ Sends every C64 bus cycle that `isrPHI2` sees to the USB serial host, about 4 MB
 
 * Only the Phi2 high half of each cycle is in the stream, so the VIC's own fetches in the low half are not.
 * The bytes of a DMA transfer are not in it, only the number of cycles it took.
-* Other commands work during a stream. Their replies, and any text the TR prints, arrive between two packets.
+* Other commands work during a stream. Their replies, and any text the TR prints, arrive between two packets. Packets also arrive while a command runs, such as between the slices of a Write C64 Memory Spans, and then the DMA cycles of that command come before its last reply.
 * The ring takes up to 128 KiB of the heap while the stream is on, and holds about 32 mS. A `DbgBusStream` image gives SwiftLink a receive queue of 192 KiB instead of 320, to leave room for it. A cartridge that only fits in memory without the ring starts as one that is too big does: from SD the TR reboots to MinimalBoot, which ends the stream, and from USB it is refused.
-* The stream goes on through a C64 reset, and stops by itself when the host has not read for 3 seconds. Time the TR spends inside one command that takes over a second is not counted.
+* The stream goes on through a C64 reset, and stops by itself when the host has not read for 3 seconds. Time the TR spends inside a command that waits for the host or writes in slices, or that takes over a second, is not counted.
 
 **Handler:** `BusStreamCommand()`
 

@@ -21,6 +21,9 @@
 #if defined(DbgBusStream) && defined(Fab04_FullDMACapable) && !defined(MinimumBuild)
    #define BusStreamBuild             //the bus stream's hooks in isrPHI2 and the data port writes
    extern volatile uint32_t BusStreamDrove;
+   void BusStreamKeepUp();            //BusStreamUSB.ino
+#else
+   #define BusStreamKeepUp()
 #endif
 #if defined(DbgSnoopTap) && defined(Fab04_FullDMACapable) && !defined(MinimumBuild)
    #define SnoopTapBuild              //the snoop tap's hooks in isrPHI2 and the data port waits

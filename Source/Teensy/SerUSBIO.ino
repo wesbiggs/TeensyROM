@@ -1075,7 +1075,11 @@ FLASHMEM bool SerialAvailabeTimeout()
 {
    uint32_t StartTOMillis = millis();
    
-   while(!CmdChannel->available() && (millis() - StartTOMillis) < SerialTimoutMillis) CmdInputPoll(); // timeout loop
+   while(!CmdChannel->available() && (millis() - StartTOMillis) < SerialTimoutMillis) // timeout loop
+   {
+      CmdInputPoll();
+      BusStreamKeepUp();
+   }
    if (CmdChannel->available()) return(true);
    
    SendU16(FailToken);
@@ -1504,7 +1508,8 @@ FLASHMEM bool ReceiveSpanBytes(uint8_t *Buf, uint32_t Len, uint32_t After, uint3
 {
    for (uint32_t ByteNum = 0; ByteNum < Len; )
    {
-      while (Patient && !CmdChannel->available() && millis() - Began < SpansCeilingmS(Bytes)) CmdInputPoll();
+      BusStreamKeepUp();
+      while (Patient && !CmdChannel->available() && millis() - Began < SpansCeilingmS(Bytes)) { CmdInputPoll(); BusStreamKeepUp(); }
       if (millis() - Began >= SpansCeilingmS(Bytes))
       {
          SendU16(FailToken);

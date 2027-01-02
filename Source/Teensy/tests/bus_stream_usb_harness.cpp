@@ -2,6 +2,7 @@
 // Runs BusStreamUSB.ino on a made-up USB port and clock, one command per stdin line:
 //   cmd MODE NS    the command, sent by the USB host
 //   pass uS        a pass of loop() this long after the last, with a ring that is always full
+//   keep uS        the same from inside a command
 //   host 0|1       the host stops or starts taking what is sent
 //   state          whether the stream is on, packets sent
 // A command prints what it answered.
@@ -57,12 +58,14 @@ int main()
    while (fgets(Line, sizeof Line, stdin))
    {
       unsigned A = 0, B = 0;
+      const bool Keep = sscanf(Line, "keep %u", &A) == 1;
       if (sscanf(Line, "cmd %u %u", &A, &B) == 2) { Args[0] = A; Args[1] = B; NextArg = 0; BusStreamCommand(); }
-      else if (sscanf(Line, "pass %u", &A) == 1)
+      else if (Keep || sscanf(Line, "pass %u", &A) == 1)
       {
          Now += A;
          BusStream.Head = BusStream.Tail + BusStream.Slots;
-         if (BusStream.On) BusStreamService();
+         if (Keep) BusStreamKeepUp();
+         else if (BusStream.On) BusStreamService();
       }
       else if (sscanf(Line, "host %u", &A) == 1) HostReads = A;
       else if (!strncmp(Line, "state", 5)) printf("%s sent %u read %u\n", BusStream.On ? "on" : "off", BusStream.Tail, BusStreamReadnS);

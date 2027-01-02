@@ -6,6 +6,7 @@
 
 static uint8_t *BusStreamAlloc;
 static uint32_t BusStreamStalleduS, BusStreamLookeduS, BusStreamLoopMaxuS;
+static bool BusStreamInCommand;
 
 // One C64 cycle in 1/256 ARM cycles, from the stamps isrPHI2 takes; 0 when Phi2 is not running.
 FLASHMEM static uint32_t BusStreamTimePeriod()
@@ -43,7 +44,8 @@ FASTRUN void BusStreamService()
    if (Serial.availableForWrite() < (int)((BusStreamBatch - 1) * sizeof(BusStreamPacket)))
    {
       // Not the time a long command took: its reply can have filled USB just now, with the host reading all along
-      if (Since < BusStreamAwayuS) BusStreamStalleduS += Since;
+      // A host in the middle of a command may not read until it has sent all of it.
+      if (Since < BusStreamAwayuS && !BusStreamInCommand) BusStreamStalleduS += Since;
       if (BusStreamStalleduS > BusStreamStalluS) BusStreamStop();
       return;
    }
@@ -62,6 +64,15 @@ FASTRUN void BusStreamService()
       BusStreamLoopMaxuS = 0;
    }
    BusStreamStalleduS = 0;
+}
+
+// For a command that takes long, where the host can take packets: after all of one answer and before the next.
+FASTRUN void BusStreamKeepUp()
+{
+   if (!BusStream.On) return;
+   BusStreamInCommand = true;
+   BusStreamService();
+   BusStreamInCommand = false;
 }
 
 // Instead of delay() where the C64 is running or about to: the ring lasts 32 ms, and what is lost
