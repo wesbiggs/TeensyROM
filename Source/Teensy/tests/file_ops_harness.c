@@ -28,6 +28,8 @@ struct Drive
 static const char *Join(struct Drive *D, const char *Path)
 {
    snprintf(D->Full, sizeof D->Full, "%s%s", D->Root, Path);
+   // SdFat takes a path with a slash at its end
+   for (size_t Len = strlen(D->Full); Len > 1 && D->Full[Len - 1] == '/'; Len--) D->Full[Len - 1] = 0;
    return D->Full;
 }
 
