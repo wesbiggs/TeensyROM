@@ -302,13 +302,17 @@
    rsMakeExtHostStr = 0x20
    rsUninstallExtHost = 0x21
    rsShowExtPackages = 0x22
-   rsDeleteFileCheck = 0x23 ;the highlighted SD/USB file: show it, and in rwRegScratch whether it can go
+   rsDeleteFileCheck = 0x23 ;the highlighted SD/USB file or folder: show it, and in rwRegScratch whether it can go
    rsDeleteFile = 0x24 ;remove it and reload the listing; rwRegScratch reports success
    rsOpenInHost = 0x25 ;open the selected file in the installed extension host (today an SD .sid in SIDHost), or say why not
 
    rsMakeRTCDateStr = 0x26 ;the RTC's local date
+   rsRenameCheck = 0x27 ;the highlighted SD/USB file or folder: show it and start the name editor; rwRegScratch says whether it can be renamed
+   rsRenameKey = 0x28 ;one key of the name editor in rwRegScratch; answers there with what to print, or 0
+   rsRename = 0x29 ;rename it to the typed name and reload the listing; rwRegScratch reports success
+   rsFileInfo = 0x2A ;the highlighted item's info page: name, type, size, times; rwRegScratch 1 = N/DEL can act, 2 = look only
 
-   rsNumStatusTypes = 0x27
+   rsNumStatusTypes = 0x2B
 
    rsReady = 0x5a ;FW->64 (Rd) update finished (done, abort, or otherwise)
    rsC64Message = 0xa5 ;FW->64 (Rd) message for the C64, set to continue when finished
@@ -392,7 +396,7 @@
    rCtlBootComplete = 58 ; menu finished booting: sets BootComplete, reported by the version command
    rCtlBootInProgress = 59 ; clears BootComplete: a remote launch on reset returned and the menu is finishing its boot
    rCtlShowExtPackagesWAIT = 60 ; the /VMS packages on SD, sent as one message per row
-   rCtlDeleteFileCheckWAIT = 61 ; show the highlighted SD/USB file and, in rwRegScratch, whether it can be deleted
+   rCtlDeleteFileCheckWAIT = 61 ; show the highlighted SD/USB file or folder and, in rwRegScratch, whether it can be deleted
    rCtlDeleteFileWAIT = 62 ; delete it and reload the listing; rwRegScratch reports success
    rCtlOpenInHostWAIT = 63 ; Shift+S: open the selected file in the installed extension host (reboots), or say why not
 
@@ -405,6 +409,10 @@
    rCtlRTCAdj_Day_Dn_WAIT = 69
    rCtlRTCDateAdjWAIT_Last = 69 ; LAST of that series
    rCtlMakeRTCDateStrWAIT = 70 ; the RTC's local date as YYYY-MM-DD, into SerialStringBuf; also sets the IO1 TOD regs
+   rCtlRenameCheckWAIT = 71 ; N on the info page: show the highlighted SD/USB file or folder and start the name editor
+   rCtlRenameKeyWAIT = 72 ; one key of the name editor, in rwRegScratch; the answer comes back there
+   rCtlRenameWAIT = 73 ; rename it to the typed name and reload the listing; rwRegScratch reports success
+   rCtlFileInfoWAIT = 74 ; Shift+I: the highlighted item's info page; on SD/USB, N renames and DEL deletes
 
 
 
