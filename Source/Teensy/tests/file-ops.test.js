@@ -275,6 +275,7 @@ test('the remote rename replaces nothing and moves no folder into itself', { ski
   refused('/a.prg', '/b.prg', 'File already exists');
   refused('/a.prg', '/A.prg', 'File already exists');
   refused('/games', '/games/x', "Can't move a folder into itself");
+  refused('/games/', '/games/x', "Can't move a folder into itself");
   refused('/games', '//games//sub/x', "Can't move a folder into itself");
   fs.symlinkSync('games', path.join(drive, 'GAMES~1')); // another name for it, as FAT's 8.3 names are
   refused('/games', '/GAMES~1/sub/x', "Can't move a folder into itself");

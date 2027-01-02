@@ -420,7 +420,7 @@ FLASHMEM static bool FileOpsMove(const struct FileOpsIO *IO, const char *From, c
    if (Error[0]) return false;
 
    const char *FromName = strrchr(From, '/'), *ToName = strrchr(To, '/');
-   const bool SamePlace = FromName && ToName && FromName - From == ToName - To &&
+   const bool SamePlace = FromName && FromName[1] && ToName && FromName - From == ToName - To &&
                           strncmp(From, To, (size_t)(ToName - To)) == 0;
    if (SamePlace || !IO->Scan(IO->Ctx, From, FileOpsStopScan, NULL))
    {
